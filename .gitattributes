@@ -1,0 +1,8 @@
+# LF in the working tree regardless of any client's core.autocrlf. This repo is
+# built and run from WSL, and a shell script with CRLF fails under bash with
+# `$'\r': command not found`. Same rule as xkl-ws.
+* text=auto eol=lf
+*.sh text eol=lf
+
+# Never translate reference audio.
+*.wav binary

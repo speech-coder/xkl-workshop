@@ -1,0 +1,25 @@
+# xkl-workshop orchestrator configuration.
+
+listen: ":8080"
+
+# W10: a corpus is a folder of files - same basename, different extension.
+# Point this at a directory of .wav files with optional .tiers.json sidecars.
+# Relative paths resolve against THIS FILE's directory, not the working
+# directory - so the binary can be started from anywhere.
+corpus: "../corpus"
+
+# W22: registered DSP services. Endpoints ONLY.
+#
+# What each service can do is DISCOVERED by calling its /capabilities, never
+# declared here. A registry that hardcodes schemas describes the service it was
+# written against rather than the one running, and the two drift in silence
+# because nothing fails when they disagree.
+#
+# Adding a service is an entry here plus a restart of nothing but itself.
+services:
+  - name: xkl-ws
+    base_url: "http://localhost:3000"
+    health: "/health"
+
+capabilities_refresh: 60s
+service_timeout: 30s

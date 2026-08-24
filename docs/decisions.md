@@ -1,0 +1,644 @@
+# xkl-workshop — decisions
+
+The master record of what is settled for `xkl-workshop`, and why. Reasoning and
+the state of the world that produced these are in
+[`design-review.md`](design-review.md).
+
+Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**,
+which remain authoritative in their own repository. Where this document cites a
+`C` number, it is deferring to a decision already made there, not restating it.
+
+**Status:** W1–W22 decided. Open items are in §3. Do not relitigate §2 without
+recording a superseding W number.
+
+---
+
+## 1. The one-line version
+
+`xkl-ws` stays an independent service and wins every argument about analysis
+data. `xkl-workshop` is a single Go binary with an embedded SPA that owns
+identity, corpora, annotations and search. Corpora are folders of files, the way
+linguists already keep them. SQLite is metadata and a rebuildable index, never a
+blob store. Everything targets Ubuntu Linux first. The `Timeline` object is
+built before anything that draws.
+
+---
+
+## 2. Decisions
+
+### Boundaries and process
+
+#### W1 — `xkl-ws` is authoritative on analysis data formats
+
+Where `xkl-workshop-proposed-implementation.md` and `~/xkl-ws/docs` disagree
+about the shape, encoding, units or semantics of analysis output, **`xkl-ws`
+wins without further discussion.** That covers Arrow schema v2, the tall
+layer table, one IPC stream per layer, `int64` canonical samples, the absence of
+`hop` and `t1`, waveform-by-URL, and the `/analyze` request envelope.
+
+The proposal's flat `{time, f1, f2, f3, pitch}` JSON is **withdrawn**. It
+discarded two facts that cost real effort to establish — a negative formant
+frequency marks a *hidden* formant rather than an error, and `f0 = 0` is a real
+unvoiced reading rather than a null — and it fused two layers with independent
+hop rates into one row.
+
+#### W2 — `xkl-ws` remains an independent repository and process
+
+Not a submodule, not vendored, not linked. `xkl-workshop` consumes it over HTTP
+against the contract in `xkl-ws-implementation.md` §4.7, and `xkl-ws` continues
+along its own M1→M6 milestones and its own `CONTINUING.md` unchanged.
+
+Three reasons, in order of durability:
+
+1. It already has its own history, tests, baselines and continuation guide.
+   Copying it in guarantees divergence.
+2. `xkl-ws/legacy/` is **GPLv2** at the time of writing, so arm's-length
+   separation over HTTP keeps the Go and Svelte licensing story clean. **This
+   reason expires when W20 lands** — the other two do not, and W2 stands on
+   them alone.
+3. C8 already establishes that `xkl-ws` has no concept of a project, version or
+   user. Nesting it in the application that owns all three invites that boundary
+   to erode.
+
+The agreed surface, restated for reference only — `xkl-ws-implementation.md`
+§4.7 is the source of truth:
+
+| Route | Purpose |
+|---|---|
+| `GET /health` | version, uptime, queue depth |
+| `GET /capabilities` | analyzer registry, JSON Schema per analyzer |
+| `POST /analyze` | the generic DAG engine |
+| `POST /waveform` | preset: `analyses: [wave.pcm]` |
+| `POST /spectral-slice` | preset: single frame centred at `t0` |
+| `GET /results/{content_hash}` | immutable fetch of a prior result |
+
+#### W3 — Ubuntu Linux first, everywhere
+
+Every milestone's exit criterion is met on Ubuntu Linux before Windows or macOS
+is attempted, in both `xkl-ws` and `xkl-workshop`. Desktop packaging — Tauri
+plus a Drogon/Arrow sidecar, vcpkg on Windows, signing and notarization on
+macOS, per-platform microphone permissions — is a **separate milestone with its
+own budget**, not a build-target flag. The hosted web deployment ships first.
+
+Consequence: nothing in the design may assume a local filesystem *or* assume its
+absence. See W10.
+
+#### W4 — Names are settled
+
+| Name | Is |
+|---|---|
+| `xkl-ws` | the C++/Drogon DSP service. Independent (W2). |
+| `xkl-workshop` | the Go binary + embedded SvelteKit SPA. |
+| **concierge** | a *package inside* `xkl-workshop` — identity, sessions, preferences, corpus namespace. Not a service. |
+| **tiers** | a *package inside* `xkl-workshop` — annotation tiers, import/export, search. Not a service (W9). |
+
+`nb-ws` and `xkl-text-tiers` are **retired as names**. Where
+`nb-ws-collaboration.md` says "nb-ws owns annotations", read "the `tiers`
+package owns annotations".
+
+#### W5 — Port map
+
+| Port | Process |
+|---|---|
+| `5173` | Vite dev server (frontend only) |
+| `8080` | `xkl-workshop` Go binary — SPA + `/api/*` |
+| `3000` | `xkl-ws` (its existing `config/config.yaml` default; unchanged) |
+| `9000` | `s2-server` in local dev, Garage in production |
+
+The proposal's `localhost:8001` for `xkl-ws` is withdrawn — `xkl-ws` already
+listens on `:3000` and there is no reason to churn it.
+
+---
+
+### The frontend spine
+
+#### W6 — One `Timeline` object is the single source of truth, and it is built first
+
+Every lane — waveform, tiers, spectrogram, F0, energy, spectral slice — derives
+its geometry from one object. No component computes its own
+`(value / duration) * 100`. **wavesurfer.js is a consumer of the timeline, not
+the owner of it**: it is driven by, and reports into, the shared state.
+
+```ts
+// src/lib/timeline/Timeline.ts — no framework imports, pure and unit-tested
+export interface TimelineState {
+  sampleRate: number        // canonical rate of the loaded source
+  totalSamples: number      // int, exact
+  viewStartSample: number   // int, left edge of the viewport
+  samplesPerPixel: number   // zoom; > 0
+}
+
+sampleToX(t: TimelineState, sample: number): number
+xToSample(t: TimelineState, x: number): number   // returns an integer sample
+visibleRange(t: TimelineState, widthPx: number): { from: number; to: number }
+```
+
+**This is built before any lane exists**, with unit tests proving that
+`xToSample(sampleToX(s)) === s` across the zoom range, and that a waveform lane
+and a tier lane agree to the sample under zoom and scroll. It is the spine of the
+entire product thesis; if it is wrong, four panels drift independently and the
+failure is gradual and near-impossible to diagnose.
+
+#### W7 — Units: integer samples in state, milliseconds on the wire
+
+- **Application state and all rendering geometry use integer sample indices.**
+- **Milliseconds appear only at the `xkl-ws` boundary**, because a client cannot
+  know the canonical rate before it asks. This is C9/§4.3 verbatim.
+- **A client never derives a frame index from milliseconds it sent.** The server
+  echoes the resolved sample range in `_manifest`; that is what the client uses.
+- Seconds are a **display format only** — produced by a formatter, never stored.
+
+The proposal's `Interval { start: number; end: number }` in float seconds is
+withdrawn. Replaced by the type in W8.
+
+#### W17 — Components in `src/lib/components/` are pure, enforced by lint
+
+Every component under `src/lib/components/` takes everything through `$props()`
+and imports nothing that assumes a router, a page, an environment or an ambient
+store. Concretely, these imports are **errors**, not warnings:
+
+- `$app/*` — `$app/stores`, `$app/navigation`, `$app/environment`, `$app/paths`
+- `$env/*`
+- `$lib/stores/*`
+
+Composition, routing and data loading live in `src/routes/`, which may import
+anything. Components receive data and callbacks; they do not fetch.
+
+The rule is added **on day one** as an ESLint `no-restricted-imports` override
+scoped to `src/lib/components/**`, because it costs nothing now and is a rewrite
+later. It buys two things: components testable in isolation under Vitest with no
+SvelteKit harness, and the ability to ship the hero components as an ESM bundle
+exporting `render({ model, el })` for anywidget/Marimo embedding.
+
+#### W13 — Wire format: JSON inline for scalar tracks, binary for spectrograms
+
+| Layer kind | Transport to the browser |
+|---|---|
+| F0, energy, ZCR, formant tracks, any scalar-per-frame layer | **JSON, inline** in the `/api/analyze` response |
+| Spectrogram, LP spectrum surfaces, any 2-D layer | **Raw Arrow IPC or a packed binary**, fetched as a separate `ArrayBuffer` |
+
+This is C13's `limits.inline_bytes` rule applied at the orchestrator: a 10 s
+F0 + energy + ZCR set is around 12 KB and should never round-trip through object
+storage, while a wideband 10 s spectrogram is around 2.6 MB quantized and must
+never be JSON. The orchestrator performs the split, so the SPA does not need
+`apache-arrow` on the critical path for the common case.
+
+The Go orchestrator requests Arrow from `xkl-ws` in all cases (W1) and
+transcodes scalar layers to JSON on the way out. Transcoding happens in exactly
+one place, `backend/analysis/`, so the rule cannot drift per endpoint.
+
+#### W14 — Rendering: canvas for aligned lanes, Vega-Lite for detached views
+
+| Use | Renderer |
+|---|---|
+| Waveform, tiers, spectrogram, F0/energy overlays — anything on the shared time axis | **Canvas 2D** (WebGL only if measurement demands it), driven by W6 |
+| Spectral slice at the cursor, F1/F2 vowel scatter, corpus-level plots | **Vega-Lite** |
+
+Vega-Lite re-specs and re-renders on every pan, which is fatal for a lane that
+must track a scroll at 60 fps. It is excellent for the detached analytic views,
+which is where it stays.
+
+---
+
+### Storage
+
+#### W10 — Corpora are folders of files; the database is never a blob store
+
+Waveforms, annotations and analysis output live as **files**, following the
+convention every linguistic corpus already uses: **same basename, different
+extension.** SQLite holds metadata and an index, and nothing that is not a
+scalar.
+
+The distinction that drives the layout is **authored versus derived**:
+
+```
+corpus/italian-vowels/
+  utt001.wav              audio                          authored
+  utt001.tiers.json       annotation tiers (W8)          authored
+  utt001.meta.yaml        speaker, licence, consent      authored
+  utt002.wav
+  utt002.tiers.json
+  ...
+  .xkl/
+    blobs/<content_hash>.arrow    analysis output        derived, disposable
+```
+
+- **Authored files sit beside the waveform with the same basename.** They are
+  what a user would expect to find, copy, diff, and hand to Praat. They are the
+  corpus.
+- **Derived files are content-addressed under `.xkl/blobs/`**, keyed by the same
+  hash `xkl-ws` computes (`sha256(source ‖ type ‖ params ‖ deps)`, §4.6). They
+  are a cache: deletable at any time, regenerable from the authored files, and
+  safe to `.gitignore`. Content addressing is what lets two parameter settings
+  coexist without a naming scheme.
+- **The same path layout is the S3 key layout.** In the hosted profile the
+  corpus root is an object-store prefix and the paths above become keys
+  verbatim. One addressing scheme, two backends — this is what makes W3's
+  "assume neither a filesystem nor its absence" achievable.
+
+Nothing about this is negotiable per-deployment: the desktop and hosted profiles
+differ in *where the root resolves*, never in *what the layout is*.
+
+#### W11 — SQLite is metadata plus a rebuildable index
+
+One SQLite database holds:
+
+- application configuration
+- user identity, preferences, sessions (W12)
+- corpus and waveform metadata: duration, sample rate, channels, format,
+  speaker, licence, consent, retention
+- **a full-text index over annotation tiers, for search across files**
+
+It holds **no waveform samples, no analysis output, and no tier content of
+record.** The `.tiers.json` sidecar is the source of truth; the index is a
+derived view of it.
+
+Because the sidecars can be edited outside the application — by Praat, by a
+script, by hand — the index must be able to detect that it is stale and repair
+itself:
+
+- Every indexed file carries `(path, size, mtime_ns, sha256)`.
+- The corpus is reconciled on open, and on demand.
+- A mismatch re-parses that file. A missing file drops its rows.
+- **The entire index is droppable and rebuildable from the corpus folder**, and
+  there is a command that does exactly that. If rebuilding is ever not possible,
+  something has been stored in the wrong place.
+
+The nb-ws v1 plan of BadgerDB for analysis batches plus SQLite for annotations,
+and its Postgres server profile, are **superseded**: SQLite only, in both
+profiles. Recorded as a deliberate simplification, not an oversight.
+
+#### W8 — Annotation identity and provenance exist from the first annotation ever saved
+
+`nb-ws-collaboration.md` §2.1 identifies this as the one decision that cannot be
+retrofitted: annotations created without stable ids are **permanently
+unmergeable**, because there is no way to distinguish "one annotation whose
+boundary moved" from "two annotations that happen to be near each other". A
+human can guess; software cannot.
+
+Adopted in full, now, at zero cost. `.tiers.json` interval shape:
+
+```jsonc
+{
+  "schema": "xkl.tiers/1",
+  "source": { "basename": "utt001", "sample_rate": 16000, "total_samples": 204800 },
+  "tiers": [
+    {
+      "id": "01J...",                  // UUIDv7 or ULID — never v4 (§2.0)
+      "name": "Phone",
+      "type": "segmental",
+      "intervals": [
+        {
+          "id": "01J...",              // §2.1 — stable across every edit and export
+          "start_sample": 3200,        // int64, canonical rate (W7)
+          "end_sample": 14400,
+          "label": "a",
+
+          "created_by": "gio@…",       // §2.2 — provenance
+          "created_at": "2026-08-22T14:00:00Z",
+          "modified_by": "gio@…",
+          "modified_at": "2026-08-22T14:00:00Z",
+          "tool": "xkl-workshop/0.1",
+
+          "rev": 1,                    // §2.3 — reserved, unused in v1
+          "base_rev": null
+        }
+      ]
+    }
+  ]
+}
+```
+
+And per waveform, in `utt001.meta.yaml`, per §2.5:
+
+```yaml
+licence:   CC-BY-4.0          # SPDX identifier or free text
+consent:   research use, derived-data only
+retention: null               # any expiry the consent carries
+```
+
+v1 only **stores and displays** these; nothing enforces them. But a corpus
+recorded without them cannot later be shared with confidence, because nobody
+will know what was agreed. The engineering point is narrow and the cost is a
+handful of fields.
+
+§2.4 — retention is `max(N most recent, the last synced base)` — is inherited
+but inert in v1, since v1 does not sync.
+
+#### W9 — Annotation tiers are a package inside `xkl-workshop`, not a service
+
+The `tiers` package is compiled into the Go binary. It shares `storage`, `db`
+and `config` with the rest of the orchestrator, and annotation edits are
+transactional with the index in W11 — a network hop between them buys nothing
+and costs consistency.
+
+It sits behind a Go interface so it *could* be extracted later, and it is
+exercised through that interface in tests.
+
+One distinction the proposal blurred and this decision preserves: **tier CRUD,
+import/export and search are orchestrator work; forced alignment and automatic
+annotation are DSP** and belong behind the service registry alongside `xkl-ws`.
+They are not the same component and must not be merged because they both have
+"annotation" in the sentence.
+
+#### W19 — Tier layers may be embedded in Arrow/Parquet exports, one-way, as rows
+
+A corpus export **may** carry its annotation tiers inside the Arrow or Parquet
+file alongside the acoustic layers, so the file is self-contained and DuckDB can
+join labels against acoustics in one query — *"F1 and F2 at the midpoint of
+every /a/ in the corpus"*. That query is a large part of why the format exists,
+and it is impossible when the labels live in a JSON file the engine cannot see.
+
+**The copy is a snapshot, and the flow is one-way.**
+
+```
+.tiers.json  ──export──▶  .arrow / .parquet
+     ▲                          │
+     └──── never read back ─────┘
+```
+
+W10 stands unchanged: `.tiers.json` is the source of truth. The embedded copy is
+never authoritative, never edited, never merged back. The export stamps
+`xkl.tiers.source_sha256` in the schema metadata so a consumer can tell whether
+the snapshot still matches the sidecar — and when it does not, the answer is to
+**re-export, never to reconcile**.
+
+**Embedded as rows, not as a text blob.** This is `xkl-arrow-schema.md` §8's
+"annotations stay as rows", applied to the export:
+
+| Column | Type | Note |
+|---|---|---|
+| `tier` | `dictionary<int32, utf8>` | denormalised onto every row |
+| `tier_type` | `dictionary<int32, utf8>` | segmental / lexical / prosodic / custom |
+| `id` | `utf8` | the W8 UUIDv7 — **required**, see below |
+| `start_sample` | `int64` | canonical rate, the same absolute grid as every other layer (C9) |
+| `end_sample` | `int64` | |
+| `label` | `utf8` | variable length |
+| `created_by` | `dictionary<int32, utf8>` | |
+| `modified_at` | `timestamp[us, UTC]` | |
+
+Three consequences worth stating, because each one is a mistake that looks
+reasonable:
+
+- **Not a text buffer.** Embedding the tiers as one opaque blob buys file-count
+  reduction and nothing else — `zip` already does that. Columns are what make
+  the join work, make a time-range query a range scan, and let an engine filter
+  `WHERE label = 'a'` without parsing anything.
+- **No fixed-width padding.** `simplified-arrow-schema.md` mentions "256 bytes
+  for text annotations"; that is not needed. Arrow `utf8` is variable-length by
+  construction (values buffer + offsets buffer), so a one-character phone label
+  costs one byte. Dictionary-encoding `tier`, `tier_type` and `created_by` makes
+  the repeated columns near-free, which removes any argument for stripping
+  provenance out of the export.
+- **`id` is not optional.** Without it the export is a dead end: a row cannot be
+  traced back to the annotation it came from, and can never be merged on. It is
+  the one column that cannot be reconstructed after the fact — the same
+  reasoning as W8 itself.
+
+**The export flattens, so two things need a home.** `.tiers.json` is nested
+(tiers contain intervals); the export is flat, one row per interval. Tier-level
+attributes are therefore denormalised onto every row (`tier`, `tier_type`), and
+**a tier with zero intervals vanishes entirely** unless it is also recorded in
+schema metadata. Record the full tier list in `xkl.tiers.names` so an empty tier
+survives the round trip as a fact about the corpus.
+
+**This does not replace the SQLite index (W11).** The two answer different
+questions and are complementary, not redundant:
+
+| | Engine | Question |
+|---|---|---|
+| W11 | SQLite over the sidecars | *"where does the word `casa` appear in my corpus?"* — interactive, incremental, always current |
+| W19 | DuckDB over the export | *"what are the formants of every /a/ across 400 files?"* — analytical, joins against acoustics, a point-in-time snapshot |
+
+---
+
+#### W21 — One repository, two trees: `api/` and `ui/`
+
+`xkl-workshop` holds both halves of the application:
+
+```
+api/   Go orchestrator. Identity, corpora, annotation tiers, search, the
+       registry of DSP services, and the embedded SPA.
+ui/    Svelte SPA.
+```
+
+One repository rather than two, because the SPA is **compiled into the Go
+binary** — they ship as one artifact and their versions cannot usefully
+diverge. That is the opposite of W2's reasoning for `xkl-ws`, and deliberately
+so: `xkl-ws` is a separate process with its own release cadence, whereas the
+SPA has no existence apart from the binary that serves it.
+
+The SPA build output is copied to `api/web/` for embedding and is **generated,
+not tracked** — a build artifact in git would be a second source of truth for
+the same bytes.
+
+Naming: the SPA is `xkl-workshop/ui`, not a separately named component. The
+`xkl-ws` documents refer to an `xkl-svelte-ui` and an `xkl-concierge`; those
+predate W4 and are the same two things under older names.
+
+#### W22 — The service registry is YAML for endpoints, `/capabilities` for schemas
+
+**Resolves O2.**
+
+```yaml
+services:
+  - name: xkl-ws
+    base_url: http://localhost:3000
+    health: /health
+```
+
+The orchestrator reads that list, then calls each service's
+`GET /capabilities` at startup and on a timer to learn what analyzers it
+offers, with what parameters and what JSON Schema.
+
+**The YAML never carries schemas.** A registry that hardcodes them describes
+the service it was written against, not the service that is running — and the
+two drift silently, because nothing fails when they disagree. `/capabilities`
+already exists in `xkl-ws` and is specified as the contract a client validates
+against (§4.7), so duplicating it in configuration would create a second
+authority for the same facts.
+
+Consequences worth stating:
+
+- **A service that is down is a service with no analyzers**, not a crash. The
+  orchestrator serves what it can and reports the rest as unavailable.
+- **Capabilities are refreshed, not cached forever.** A service that gains an
+  analyzer becomes usable without restarting the orchestrator.
+- Adding a DSP service is a YAML entry plus a restart of nothing but itself,
+  which is what "register and deploy microservices at runtime" in the original
+  proposal was asking for.
+
+---
+
+### Identity
+
+#### W12 — Email-keyed identity, no passwords, no SuperTokens
+
+SuperTokens is removed entirely. It is not a library — its core is a separate
+service with its own datastore, which contradicts "single Go binary" and
+"SQLite" in the same breath, and in desktop mode authentication is meaningless.
+
+Replaced by a small Go package, `backend/concierge/`, roughly:
+
+- The user supplies an **email address**, which is the identity key. Nothing
+  else. No password, no hashing, no reset flow, no session tokens beyond an
+  opaque cookie.
+- A `users` row is created on first sight of an address.
+- Sessions and preferences hang off `user_id` in the same SQLite database.
+- Everything is behind an `Identity` interface so the trust model can change
+  without touching call sites.
+
+**Stated plainly: in v1 the email is a claim, not a proof.** That is correct for
+the desktop profile and for a single-user or trusted-group deployment, which is
+what v1 targets — and it matches nb-ws v1's "no accounts, no sharing, no merge".
+It is *not* sufficient for a public multi-user deployment on
+`officinavoce.it`, where anyone could type anyone's address.
+
+So, applying the same reserve-the-column logic as §2.3, the schema carries from
+day one:
+
+```sql
+email_verified_at  TEXT     -- RFC3339, NULL in v1
+auth_method        TEXT     -- 'claimed' in v1; 'magic-link' later
+```
+
+Adding magic-link verification later then means adding a handler and a mail
+sender, not a migration that has to guess at history. A magic-link
+implementation over this schema is on the order of 200 lines — still less
+infrastructure than SuperTokens, and it keeps the single-binary property.
+
+Whether the hosted deployment stays private or opens up is the trigger for that
+work; it is not needed to ship v1.
+
+#### W20 — The legacy `xkl` sources are relicensing GPLv2 → MIT, on a coordinated release
+
+> **Authoritative status record:** `~/Notes/Xkl-License-Status-August-2026.md`
+> (private). This entry records the *engineering* consequences; that note
+> records where the agreement actually stands.
+
+The legacy project's authors have agreed to relicense `speech-coder/xkl` from
+GPLv2 to **MIT**. It lands coordinated with the simultaneous release of `xkl`,
+`xkl-ws` and `xkl-workshop`, under the current core maintainer.
+
+**Until it actually lands, `legacy/` is GPLv2 and is treated as GPLv2.** The
+`LICENSE` file in `xkl-ws` is not changed ahead of the upstream change.
+
+**What it changes.** The real benefit is W3: an MIT `libxkl-core` can be shipped
+inside a Tauri desktop bundle with no copyleft obligations on the surrounding
+application and no written-offer-for-source requirement. That removes a genuine
+complication from desktop packaging.
+
+**What it does not change.** W2 — `xkl-ws` stays an independent repository and
+process — was justified by three reasons, of which licensing was only the
+second. The other two are untouched:
+
+1. It has its own history, tests, baselines and continuation guide; copying it
+   in guarantees divergence.
+3. C8 makes it a pure function with no project, version or user concept.
+   Nesting it inside the application that owns all three invites that boundary
+   to erode.
+
+So **MIT does not reopen "should we just link `libxkl-core` into the Go
+binary."** Flagged explicitly because it is the obvious inference to draw, and
+it is the wrong one.
+
+**What must be true before the flip.** Recorded here because a relicense is
+hard to undo and the evidence is cheapest to collect now:
+
+- **Chain of title — settled at the institutional level.** The agreement was
+  reached with **MIT RLE**, the **University of Rome**, and the **MIT Technology
+  Licensing Office**. That covers the 1987–88 `Copyright by Dennis H. Klatt`
+  notices in `legacy/lspecto/lspscrip.c`, `legacy/syn/synscrip.c` and
+  `legacy/syn/synparwav.c`: the work originated in RLE, so MIT holds it as
+  work-for-hire and the TLO is the body empowered to grant it. No estate
+  approach is needed.
+- **Archive the TLO's written grant.** The institutions' normal output is a
+  written licence or release letter, not a minute. Whatever document the TLO
+  issues is the durable artifact — it belongs in the repository, cited from
+  `legacy/xkl/PROVENANCE.md`, because in five years it is the only thing that
+  answers "on what authority?".
+- **Provenance for the f2c-translated routine — still open, and independent of
+  the institutional agreement.** `common/spectrum.c`'s `pcode()`/`srsolv()` is a
+  mechanically translated Fortran routine (`xkl-ws-implementation.md` §3).
+  Neither MIT nor Rome can grant rights in code they did not author, so
+  institutional consent does not reach this: if the upstream Fortran came from a
+  third-party numerical library, its own licence governs regardless. A
+  public-domain source (LINPACK and similar) is fine; a restrictively-licensed
+  one is not. `srsolv` reads like a symmetric linear solver, which makes LINPACK
+  the likely origin — but it needs identifying rather than assuming, because
+  this file **is** in the `libxkl-core` build today.
+
+**Note on `syn/`.** `syn/synparwav.c` is KLSYN93 — `Copyright 1988 by Dennis H.
+Klatt`, the synthesizer of J. Acoust. Soc. Am. Mar. 1980. It originated at MIT
+RLE, so it is squarely inside what the TLO grants; **`POST /synthesize` carries
+no licensing question of its own.** The only thing worth checking, once the
+written grant exists, is that its scope is the repository rather than an
+enumerated file list — The post-Klatt contributors named in the file's edit
+history — `NM` (Feb-93), `DH` (May-94) and `krishna` (1998 RCS) — were all MIT
+people, so they are inside the same grant; **confirmed, no further action.**
+
+By contrast the f2c provenance question above is genuinely open, because it
+concerns code **no party to the agreement authored**, and it applies to a file
+compiled today.
+
+---
+
+### Requests, uploads, secrets
+
+#### W15 — Synchronous below the inline limit; cancellable always
+
+- Analyses whose result is under C13's `limits.inline_bytes` are served
+  **synchronously** from `POST /api/analyze`.
+- Anything above it returns a **job id** with a `GET /api/jobs/{id}` poll route.
+  No SSE, no WebSocket in v1.
+- **Every request the SPA issues carries an `AbortController`**, and in-flight
+  requests are **coalesced by content hash**. This is not an optimisation: a
+  user dragging the zoom slider fires and abandons dozens of requests, and
+  without coalescing they all reach `xkl-ws`.
+
+The proposal's "no SSE needed — discrete computation tasks" is accepted; its
+implication that nothing is long-running is not.
+
+#### W16 — The browser uploads directly to object storage in the hosted profile
+
+The orchestrator mints a presigned `PUT` (it holds the credentials — C14) and
+the browser uploads **directly to Garage**. The orchestrator receives the
+resulting key and writes metadata. Audio is never streamed through the Go
+process.
+
+In the desktop profile the same call resolves to a local corpus path and the
+"upload" is a file copy. The SPA sees one interface either way.
+
+`xkl-ws` holds **no S3 credentials** in either profile, per C14. Its existing
+SigV4 `S3Client` stays off by default and exists for standalone CLI use.
+
+#### W18 — No secret in a tracked file
+
+Production Garage credentials come from the environment, or from an untracked
+local override, never from a file in git. Dev credentials for `s2-server`
+(`devkey` / `devsecret123`) may stay in `config/` because they are not secrets.
+
+The immediate action this decision was written for: the live key found in
+`~/s3-client/test_s3.py` is **rotated**, and that file is rewritten to read from
+the environment.
+
+---
+
+## 3. Still open
+
+Decide before the code that depends on them, not before v1 starts.
+
+| | Open question | Blocks |
+|---|---|---|
+| **O1** | Annotation import/export: Praat `TextGrid` first, then TIMIT `.PHN`/`.WRD`, then LaBB-CAT. Which is the round-trip *contract* — can we guarantee lossless export of what we import, given W8 adds ids that TextGrid cannot carry? | tier export; likely a sidecar id map |
+| ~~**O2**~~ | ~~Service-registry YAML shape.~~ **Resolved by W22:** YAML registers endpoints; schemas come from `/capabilities`. | — |
+| **O3** | Full-text search engine for W11: SQLite FTS5 versus a plain normalised table with `LIKE`. FTS5 is the default answer; confirm it is compiled into the Go driver in use. Scope is the *interactive* path only — analytical queries go to DuckDB over the W19 export, so this does not need to serve corpus-wide joins. | tier search |
+| **O4** | Whether the hosted deployment is private or public. Public triggers W12's magic-link work and W8/§2.5 enforcement at the share boundary. | nothing in v1 |
+| **O5** | `nb-ws-collaboration.md` §3 (v2 sharing and merge) remains open in full. W8 is what keeps it *possible*; none of it is scheduled. | v2 |
+
+## 4. Deferred, deliberately
+
+Tauri and desktop packaging (W3) · accounts beyond W12 · the service registry
+beyond one hardcoded entry (O2) · Praat/TIMIT import-export (O1) · the
+spectrogram lane until W6's kernel is proven · `POST /synthesize` and everything
+KLSYN93.

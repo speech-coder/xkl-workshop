@@ -1,0 +1,256 @@
+// Package server is the orchestrator's HTTP surface.
+//
+// It owns identity, corpora and annotation tiers; it owns no DSP. Analysis
+// requests are forwarded to whichever registered service offers the analyzer
+// (W22), which keeps this process free of the legacy numerics entirely.
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/speech-coder/xkl-workshop/api/config"
+	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/registry"
+)
+
+type Server struct {
+	cfg    config.Config
+	corpus *corpus.Corpus
+	reg    *registry.Registry
+	log    *slog.Logger
+	client *http.Client
+}
+
+// New takes its dependencies rather than building them, so a test can supply
+// a corpus in a temp directory and a registry pointing at a stub.
+func New(cfg config.Config, c *corpus.Corpus, r *registry.Registry, log *slog.Logger) *Server {
+	return &Server{
+		cfg:    cfg,
+		corpus: c,
+		reg:    r,
+		log:    log,
+		client: &http.Client{Timeout: cfg.ServiceTimeout},
+	}
+}
+
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/services", s.services)
+	mux.HandleFunc("GET /api/corpus", s.listCorpus)
+	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
+	mux.HandleFunc("POST /api/analyze", s.analyze)
+	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
+	return s.withLogging(mux)
+}
+
+func (s *Server) withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		// Log only what someone would act on: method, path, status, duration.
+		s.log.Info("request",
+			"method", r.Method, "path", r.URL.Path,
+			"status", rec.status, "ms", time.Since(start).Milliseconds())
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg, detail string) {
+	body := map[string]string{"error": msg}
+	if detail != "" {
+		body["detail"] = detail
+	}
+	writeJSON(w, code, body)
+}
+
+// --- routes ---------------------------------------------------------------
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	// Own health only. Whether a DSP service is up is /api/services - a
+	// liveness probe that fails because a downstream is down turns one
+	// service's outage into everyone's.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok",
+		"corpus": s.corpus.Root(),
+	})
+}
+
+func (s *Server) services(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"services": s.reg.Statuses(),
+	})
+}
+
+func (s *Server) listCorpus(w http.ResponseWriter, r *http.Request) {
+	items, err := s.corpus.List()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot read corpus", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"root":  s.corpus.Root(),
+		"items": items,
+	})
+}
+
+func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
+	path, err := s.corpus.Resolve(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such item", err.Error())
+		return
+	}
+	// ServeFile handles range requests, which is what lets the SPA seek
+	// without downloading the whole file.
+	http.ServeFile(w, r, path)
+}
+
+// analyze forwards to whichever service offers the requested analyzer, with
+// the corpus item resolved to a file:// URI on the way.
+func (s *Server) analyze(w http.ResponseWriter, r *http.Request) {
+	s.forward(w, r, "/analyze")
+}
+
+func (s *Server) spectralSlice(w http.ResponseWriter, r *http.Request) {
+	s.forward(w, r, "/spectral-slice")
+}
+
+// forward rewrites a workshop request into a DSP-service request.
+//
+// The client names a corpus ITEM; the service wants a URI. Doing that
+// translation here is what keeps the corpus layout private to the orchestrator
+// and keeps xkl-ws a pure function of (uri, analyses, params, range) - C8.
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, path string) {
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "body must be JSON", err.Error())
+		return
+	}
+
+	itemRaw, ok := body["item"]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "item is required",
+			"name a corpus item; the orchestrator resolves it to a source URI")
+		return
+	}
+	var item string
+	if err := json.Unmarshal(itemRaw, &item); err != nil {
+		writeError(w, http.StatusBadRequest, "item must be a string", err.Error())
+		return
+	}
+	file, err := s.corpus.Resolve(item)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such item", err.Error())
+		return
+	}
+
+	// Pick the service. For /analyze that is whoever offers the first
+	// requested analyzer; for a slice preset there is no analyses array, so
+	// fall back to any service offering the spectrum types.
+	svc, err := s.pickService(body, path)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "no service can handle this", err.Error())
+		return
+	}
+
+	// Rebuild the envelope with source.uri filled in, preserving everything
+	// else the client sent.
+	delete(body, "item")
+	source := map[string]any{"uri": "file://" + filepath.ToSlash(file)}
+	if raw, ok := body["source"]; ok {
+		var existing map[string]any
+		if err := json.Unmarshal(raw, &existing); err == nil {
+			for k, v := range existing {
+				if k != "uri" {
+					source[k] = v
+				}
+			}
+		}
+	}
+	srcJSON, _ := json.Marshal(source)
+	body["source"] = srcJSON
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot build request", err.Error())
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		strings.TrimSuffix(svc.BaseURL, "/")+path, strings.NewReader(string(payload)))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot build request", err.Error())
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if a := r.Header.Get("Accept"); a != "" {
+		req.Header.Set("Accept", a)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "analysis service unreachable", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	// Pass the response through unchanged - including its status. A 400 from
+	// the DSP service is a 400 here: rewriting it would hide which layer
+	// rejected the request.
+	for _, h := range []string{"Content-Type", "ETag", "Cache-Control", "Retry-After"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		s.log.Warn("truncated response from service", "service", svc.Name, "err", err)
+	}
+}
+
+func (s *Server) pickService(body map[string]json.RawMessage, path string) (config.Service, error) {
+	if raw, ok := body["analyses"]; ok {
+		var analyses []struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &analyses); err == nil && len(analyses) > 0 {
+			if svc, ok := s.reg.FindAnalyzer(analyses[0].Type); ok {
+				return svc, nil
+			}
+			return config.Service{}, fmt.Errorf(
+				"no reachable service offers %q; GET /api/services shows what is available",
+				analyses[0].Type)
+		}
+	}
+	// Presets like /spectral-slice carry no analyses array. Any reachable
+	// service that does spectra will do.
+	for _, st := range s.reg.Statuses() {
+		if st.Reachable {
+			return config.Service{Name: st.Name, BaseURL: st.BaseURL}, nil
+		}
+	}
+	return config.Service{}, fmt.Errorf("no DSP service is reachable")
+}

@@ -1,0 +1,28 @@
+# Build output
+/api/xkl-workshop
+/api/bin/
+/ui/build/
+/ui/.svelte-kit/
+/ui/node_modules/
+
+# The SPA build is copied into the Go tree for embedding; it is generated.
+/api/web/
+
+# Local configuration and anything holding a secret. W18: no secret ever
+# lands in a tracked file.
+*.local.yaml
+.env
+.env.*
+
+# Corpora are data, not source. They live outside the repo.
+/corpus/
+
+# Editors and OS
+.DS_Store
+*.swp
+
+# bun
+
+# npm lockfile: this project uses bun (bun.lock). A stray package-lock.json
+# means something invoked npm, and two lockfiles disagree eventually.
+/ui/package-lock.json

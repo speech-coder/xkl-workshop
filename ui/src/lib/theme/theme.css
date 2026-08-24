@@ -1,0 +1,102 @@
+/*
+ * The palette, as tokens.
+ *
+ * Every colour in the app resolves through one of these. That is the whole
+ * point: a lane that hardcodes #16161a is invisible in light mode and nobody
+ * finds out until they switch, whereas a lane that says var(--surface) is
+ * correct in both by construction.
+ *
+ * Light is defined on bare :root so it is the fallback that always exists.
+ * Dark is applied twice — once for the system preference, once for the
+ * explicit choice — because the two are genuinely different conditions and a
+ * viewer who picks Light on a dark-mode OS has to win.
+ */
+:root {
+	color-scheme: light;
+
+	--bg: #fbfbfd;
+	--surface: #ffffff;
+	--surface-hover: rgb(0 0 0 / 0.04);
+	--surface-sunken: rgb(0 0 0 / 0.025);
+	--border: #d9d9e3;
+	--text: #1a1a22;
+	--muted: #63636f;
+	--faint: #9a9aa6;
+
+	--accent: rgb(88 56 224);
+	--accent-soft: rgb(88 56 224 / 0.12);
+	--accent-text: rgb(70 42 190);
+	--danger: #c0392b;
+
+	/* The waveform and its cursor. wavesurfer needs concrete strings rather
+	   than CSS variables, so the lane reads these back out via
+	   getComputedStyle — they still live here, in one place. */
+	--wave: rgb(88 56 224 / 0.40);
+	--wave-progress: rgb(88 56 224 / 0.75);
+	--wave-cursor: rgb(88 56 224);
+
+	--tick: rgb(0 0 0 / 0.18);
+	--tick-major: rgb(0 0 0 / 0.38);
+}
+
+/* System preference, unless an explicit Light overrides it. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) {
+		color-scheme: dark;
+
+		--bg: #0f0f12;
+		--surface: #16161a;
+		--surface-hover: rgb(255 255 255 / 0.05);
+		--surface-sunken: rgb(255 255 255 / 0.02);
+		--border: #2a2a32;
+		--text: #e6e6ee;
+		--muted: #8a8a99;
+		--faint: #6a6a78;
+
+		--accent: rgb(109 74 255);
+		--accent-soft: rgb(109 74 255 / 0.18);
+		--accent-text: rgb(180 160 255);
+		--danger: #ff8080;
+
+		--wave: rgb(109 74 255 / 0.35);
+		--wave-progress: rgb(109 74 255);
+		--wave-cursor: rgb(109 74 255);
+
+		--tick: rgb(255 255 255 / 0.16);
+		--tick-major: rgb(255 255 255 / 0.34);
+	}
+}
+
+/* Explicit dark, regardless of what the system says. */
+:root[data-theme='dark'] {
+	color-scheme: dark;
+
+	--bg: #0f0f12;
+	--surface: #16161a;
+	--surface-hover: rgb(255 255 255 / 0.05);
+	--surface-sunken: rgb(255 255 255 / 0.02);
+	--border: #2a2a32;
+	--text: #e6e6ee;
+	--muted: #8a8a99;
+	--faint: #6a6a78;
+
+	--accent: rgb(109 74 255);
+	--accent-soft: rgb(109 74 255 / 0.18);
+	--accent-text: rgb(180 160 255);
+	--danger: #ff8080;
+
+	--wave: rgb(109 74 255 / 0.35);
+	--wave-progress: rgb(109 74 255);
+	--wave-cursor: rgb(109 74 255);
+
+	--tick: rgb(255 255 255 / 0.16);
+	--tick-major: rgb(255 255 255 / 0.34);
+}
+
+html,
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: system-ui, sans-serif;
+}
