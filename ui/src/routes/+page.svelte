@@ -3,7 +3,9 @@
 	import TierLane, { type Interval } from '$lib/components/TierLane.svelte';
 	import TimeLane from '$lib/components/TimeLane.svelte';
 	import FormantLane from '$lib/components/FormantLane.svelte';
+	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
+	import { handleKey, gotoMs, type NavState } from '$lib/timeline/keys';
 	import {
 		apply,
 		readStoredMode,
@@ -13,13 +15,22 @@
 	} from '$lib/theme/theme';
 	import {
 		createTimeline,
-		zoomAt,
 		scrollBySamples,
 		sampleToMs,
 		sampleToSeconds,
 		type TimelineState
 	} from '$lib/timeline/timeline';
-	import { analyze, audioUrl, listCorpus, spectralSlice, type CorpusItem } from '$lib/api/client';
+	import {
+		analyze,
+		ApiError,
+		audioUrl,
+		listCorpus,
+		frameIndexAt,
+		sliceWindowFits,
+		spectralSlice,
+		type CorpusItem,
+		type Layer
+	} from '$lib/api/client';
 
 	/**
 	 * The route owns the TimelineState. Lanes receive it and report
@@ -35,11 +46,13 @@
 
 	/**
 	 * Every lane reserves the same name column, so sampleToX(t, n) lands on the
-	 * same screen pixel in all of them. Held here rather than in the lanes
+	 * same screen pixel in all of them. Wide enough for the time lane's
+	 * "TIME: 5400000 ms" at its longest, since that column is a readout and
+	 * not only a label. Held here rather than in the lanes
 	 * because it is a property of the page, not of any one lane, and getting it
 	 * wrong misaligns the time axis from the waveform it is labelling.
 	 */
-	const GUTTER_PX = 112;
+	const GUTTER_PX = 148;
 
 	let items = $state<CorpusItem[]>([]);
 	let selected = $state<string | null>(null);
@@ -53,8 +66,26 @@
 	let timeline = $state<TimelineState>(createTimeline(16000, 16000, 1000));
 	let cursorSample = $state<number | null>(null);
 
+	// w and e in the original: the ends of the selected region.
+	let selectionStart = $state<number | null>(null);
+	let selectionEnd = $state<number | null>(null);
+	let helpOpen = $state(false);
+	let waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
+
 	let tiers = $state<{ name: string; intervals: Interval[] }[]>([]);
+	/**
+	 * The full energy layer, kept alongside the decimated intervals the lane
+	 * draws. The readout answers for the frame the cursor is on; the boxes
+	 * show every twenty-fifth frame, so reading a box would be wrong by up to
+	 * a quarter of a second.
+	 */
+	let energyLayer = $state<Layer | null>(null);
 	let slice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+	/** Why there is no slice, when that is an ordinary fact rather than a fault. */
+	let sliceNote = $state<string | null>(null);
+
+	/** The slice window, in one place: the readout and the fit test must agree. */
+	const SLICE_WINDOW_MS = 25.6;
 
 	// ssr = false, so this runs in the browser and can read storage directly:
 	// the mode is known before the first render rather than corrected after it.
@@ -105,10 +136,15 @@
 		if (!selected) return;
 		error = null;
 		slice = null;
+		sliceNote = null;
+		energyLayer = null;
 		cursorSample = null;
+		selectionStart = null;
+		selectionEnd = null;
 		analyze(selected, [{ type: 'energy' }])
 			.then((res) => {
 				const m = res._manifest;
+				energyLayer = res.layers[0] ?? null;
 				timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, laneWidth);
 				// One synthetic tier until the tiers package exists, so the
 				// alignment claim has something to align against.
@@ -120,6 +156,98 @@
 				];
 			})
 			.catch((e) => (error = String(e)));
+	});
+
+	/**
+	 * Keyboard navigation, the Motif xkl bindings. The decisions all live in
+	 * keys.ts; this only supplies the current state, applies what comes back,
+	 * and performs the few actions a pure function cannot - a dialog, and the
+	 * audio element.
+	 */
+	function onKeydown(event: KeyboardEvent) {
+		// Never steal a keystroke aimed at a control. Without this, choosing a
+		// file with the keyboard would zoom the waveform instead.
+		const el = event.target as HTMLElement | null;
+		if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+			return;
+		}
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+		if (event.key === 'Escape' && helpOpen) {
+			helpOpen = false;
+			event.preventDefault();
+			return;
+		}
+		if (!selected) return;
+
+		const before: NavState = {
+			timeline,
+			cursorSample: cursorSample ?? 0,
+			selectionStart,
+			selectionEnd
+		};
+		const result = handleKey(before, event.key, laneWidth);
+		if (!result) return; // not ours; leave the browser its shortcuts
+		event.preventDefault();
+		applyNav(result.state, before.cursorSample);
+
+		switch (result.request?.kind) {
+			case 'goto-time':
+				promptForTime();
+				break;
+			case 'play-region':
+				if (selectionStart !== null && selectionEnd !== null) {
+					waveform?.playRegion(
+						Math.min(selectionStart, selectionEnd),
+						Math.max(selectionStart, selectionEnd)
+					);
+				} else {
+					error = 'No region selected - set w and e first.';
+				}
+				break;
+			case 'play-all':
+				waveform?.playAll();
+				break;
+			case 'play-pause':
+				waveform?.playPause();
+				break;
+			case 'stop-audio':
+				waveform?.stop();
+				break;
+			case 'help':
+				helpOpen = !helpOpen;
+				break;
+		}
+	}
+
+	function applyNav(next: NavState, previousCursor: number) {
+		timeline = next.timeline;
+		selectionStart = next.selectionStart;
+		selectionEnd = next.selectionEnd;
+		if (next.cursorSample !== previousCursor || cursorSample === null) {
+			// Moving the cursor re-analyses the slice at that instant, which is
+			// what makes b/f/arrow navigation useful rather than merely visual.
+			seek(next.cursorSample);
+		}
+	}
+
+	function promptForTime() {
+		const answer = window.prompt('Move cursor to time (ms)');
+		if (answer === null) return;
+		const ms = Number(answer.trim());
+		if (!Number.isFinite(ms)) {
+			error = `Not a time: ${answer}`;
+			return;
+		}
+		const before: NavState = { timeline, cursorSample: cursorSample ?? 0, selectionStart, selectionEnd };
+		applyNav(gotoMs(before, ms, laneWidth), before.cursorSample);
+	}
+
+	/** Energy at the instant under the cursor, not at the start of its box. */
+	let energyReadout = $derived.by(() => {
+		if (!energyLayer || cursorSample === null) return null;
+		const i = frameIndexAt(energyLayer, cursorSample);
+		return i === null ? null : `${energyLayer.values[i]} dB`;
 	});
 
 	function energyToIntervals(layer: { t0: number[]; values: number[]; hop_samples: number }) {
@@ -135,22 +263,75 @@
 		return out;
 	}
 
-	async function seek(sample: number) {
+	/**
+	 * Move the cursor, and analyse the slice under it.
+	 *
+	 * The cursor moves at once; the request is deferred. A held arrow key
+	 * repeats about thirty times a second, and one spectral-slice POST per
+	 * repeat would flood the work pool - which is bounded, so it would answer
+	 * 503 and the display would fill with errors while the service was doing
+	 * exactly what it should. Only the instant the cursor comes to rest on is
+	 * actually interesting.
+	 */
+	let sliceTimer: ReturnType<typeof setTimeout> | null = null;
+	let sliceToken = 0;
+
+	function seek(sample: number) {
 		cursorSample = sample;
 		if (!selected) return;
+
+		// The window must lie entirely inside the signal. Within half a window
+		// of either end there is simply no spectrum - the Motif xkl declined
+		// the same way - so say so quietly instead of spending a round trip to
+		// be told, and instead of dressing an ordinary edge as a red error.
+		// This is how the arrow keys surfaced it: they step by a whole window
+		// and land exactly on the ends.
+		if (!sliceWindowFits(sample, SLICE_WINDOW_MS, timeline.sampleRate, timeline.totalSamples)) {
+			if (sliceTimer !== null) clearTimeout(sliceTimer);
+			sliceToken++;
+			slice = null;
+			sliceNote = `No spectrum within ${(SLICE_WINDOW_MS / 2).toFixed(1)} ms of either end — the ${SLICE_WINDOW_MS} ms window would run off the signal.`;
+			return;
+		}
+
+		if (sliceTimer !== null) clearTimeout(sliceTimer);
+		sliceTimer = setTimeout(() => requestSlice(sample), 120);
+	}
+
+	async function requestSlice(sample: number) {
+		if (!selected) return;
+		// Responses can arrive out of order; only the newest may be shown, or
+		// a slow early request would overwrite a fast later one and the
+		// readout would disagree with the cursor.
+		const token = ++sliceToken;
 		try {
-			slice = await spectralSlice(selected, sampleToMs(timeline, sample), {
-				window_ms: 25.6,
+			const got = await spectralSlice(selected, sampleToMs(timeline, sample), {
+				window_ms: SLICE_WINDOW_MS,
 				representation: 'smoothed'
 			});
+			if (token === sliceToken) {
+				slice = got;
+				sliceNote = null;
+				error = null;
+			}
 		} catch (e) {
-			// Too close to an end for the window is an ordinary outcome at the
-			// edges, not a failure worth clearing the view for.
+			if (token !== sliceToken) return;
 			slice = null;
-			error = String(e);
+			// The service remains the authority on what it will analyse. If
+			// its rule and ours ever drift, a 400 degrades to the quiet note
+			// rather than to a red error.
+			if (e instanceof ApiError && e.status === 400) {
+				sliceNote = e.message.replace(/^400:\s*/, '');
+				error = null;
+			} else {
+				sliceNote = null;
+				error = String(e);
+			}
 		}
 	}
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <main bind:clientWidth={pageWidth}>
 	<header>
@@ -165,6 +346,7 @@
 			{sampleToSeconds(timeline, timeline.totalSamples).toFixed(2)} s ·
 			{timeline.samplesPerPixel.toFixed(1)} samples/px
 		</span>
+		<button class="help" type="button" onclick={() => (helpOpen = true)}>? keys</button>
 		<ThemeToggle mode={themeMode} onChange={setTheme} />
 	</header>
 
@@ -172,12 +354,15 @@
 
 	{#if selected}
 		<WaveformLane
+			bind:this={waveform}
 			audioUrl={audioUrl(selected)}
 			{timeline}
 			gutter="{GUTTER_PX}px"
 			themeKey={resolvedTheme}
+			{cursorSample}
+			{selectionStart}
+			{selectionEnd}
 			onSeek={seek}
-			onZoom={(f, x) => (timeline = zoomAt(timeline, x, f, laneWidth))}
 			onScroll={(d) => (timeline = scrollBySamples(timeline, d, laneWidth))}
 		/>
 
@@ -190,6 +375,7 @@
 				{timeline}
 				{cursorSample}
 				gutter="{GUTTER_PX}px"
+				readout={tier.name === 'energy' ? energyReadout : null}
 				onSelect={(iv) => seek(iv.start_sample)}
 			/>
 		{/each}
@@ -202,11 +388,15 @@
 				representation={slice._manifest.representation}
 				gutter="{GUTTER_PX}px"
 			/>
+		{:else if sliceNote}
+			<p class="hint">{sliceNote}</p>
 		{:else}
-			<p class="hint">Click the waveform to analyse a slice at that instant.</p>
+			<p class="hint">Click the waveform, or press <kbd>?</kbd> for the keyboard commands.</p>
 		{/if}
 	{/if}
 </main>
+
+<KeyHelp open={helpOpen} onClose={() => (helpOpen = false)} />
 
 <style>
 	main {
@@ -247,5 +437,27 @@
 	.hint {
 		color: var(--muted);
 		font-size: 0.85rem;
+	}
+	.hint kbd {
+		padding: 0.05rem 0.3rem;
+		border: 1px solid var(--border);
+		border-radius: 3px;
+		background: var(--surface-sunken);
+		font: inherit;
+		font-size: 0.75rem;
+	}
+	.help {
+		background: var(--surface);
+		color: var(--muted);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		padding: 0.25rem 0.6rem;
+		font: inherit;
+		font-size: 0.75rem;
+		cursor: pointer;
+	}
+	.help:hover {
+		background: var(--surface-hover);
+		color: var(--text);
 	}
 </style>

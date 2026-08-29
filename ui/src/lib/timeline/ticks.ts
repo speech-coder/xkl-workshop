@@ -130,8 +130,14 @@ export function ticks(t: TimelineState, widthPx: number, options: TickOptions = 
 	return out;
 }
 
-export function formatMs(ms: number, unit: TimeUnit = 'ms'): string {
-	if (unit === 'ms') return `${round(ms, 3)} ms`;
+/**
+ * `msDecimals` applies only to the millisecond rendering. Tick labels keep the
+ * default because a tick can fall anywhere; the cursor readout asks for 0,
+ * since a phonetician reads a cursor position as a whole millisecond and
+ * "1855.188 ms" is three digits of noise around the one number that matters.
+ */
+export function formatMs(ms: number, unit: TimeUnit = 'ms', msDecimals = 3): string {
+	if (unit === 'ms') return `${round(ms, msDecimals)} ms`;
 
 	const abs = Math.abs(ms);
 	if (abs < 1000) return `${round(ms, 3)} ms`;

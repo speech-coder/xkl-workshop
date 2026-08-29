@@ -28,6 +28,7 @@
 		cursorSample = null,
 		height = 36,
 		gutter = '7rem',
+		readout = null,
 		onSelect = (_interval: Interval) => {}
 	}: {
 		name: string;
@@ -36,6 +37,11 @@
 		cursorSample?: number | null;
 		height?: number;
 		gutter?: string;
+		/** What this lane reads at the cursor, e.g. "-38 dB". Supplied by the
+		 *  owner rather than taken from the interval under the cursor, because
+		 *  a lane may draw a decimated view of the data while the readout must
+		 *  answer for the instant. */
+		readout?: string | null;
 		onSelect?: (interval: Interval) => void;
 	} = $props();
 
@@ -49,7 +55,10 @@
 </script>
 
 <div class="tier" style="height: {height}px">
-	<div class="name" style="flex-basis: {gutter}">{name}</div>
+	<div class="name" style="flex-basis: {gutter}">
+		<span class="tier-name">{name}:</span>
+		<span class="tier-value">{readout ?? '—'}</span>
+	</div>
 	<div class="track">
 		{#each intervals as iv (iv.id)}
 			<button
@@ -76,17 +85,34 @@
 		background: var(--surface);
 	}
 	.name {
+		/* Containment: this lane positions its intervals absolutely, and an
+		   unpositioned gutter would let a stray one lay itself out against the
+		   page instead of the lane. */
+		position: relative;
 		flex-grow: 0;
 		flex-shrink: 0;
 		display: flex;
-		align-items: center;
+		align-items: baseline;
+		gap: 0.35rem;
 		padding: 0 0.75rem;
 		border-right: 1px solid var(--border);
 		background: var(--surface-sunken);
+		overflow: hidden;
+	}
+	.tier-name {
 		color: var(--muted);
 		font-size: 0.7rem;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
+	}
+	.tier-value {
+		color: var(--text);
+		font-size: 0.74rem;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.track {
 		position: relative;

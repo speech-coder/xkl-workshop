@@ -37,6 +37,64 @@ export interface AnalyzeResult {
 	layers: Layer[];
 }
 
+/**
+ * The frame of a layer whose grid point is nearest a sample, or null if the
+ * sample falls outside the analysed range.
+ *
+ * Needed because a lane may draw a decimated view of a layer - the energy lane
+ * shows every twenty-fifth frame - while a readout must answer for the instant
+ * the cursor is actually on. Reading the drawn box's label instead would be
+ * wrong by up to the decimation, a quarter of a second at a 10 ms hop.
+ *
+ * Indexes by arithmetic on the hop rather than searching t0, since the frames
+ * sit on an absolute grid (C9), and anchors on t0[0] so a layer that starts
+ * part-way into the signal still resolves correctly.
+ */
+export function frameIndexAt(
+	layer: Pick<Layer, 't0' | 'hop_samples'>,
+	sample: number
+): number | null {
+	const n = layer.t0.length;
+	if (n === 0 || layer.hop_samples <= 0) return null;
+	const i = Math.round((sample - layer.t0[0]) / layer.hop_samples);
+	return i >= 0 && i < n ? i : null;
+}
+
+/** An error that kept its status, so a caller can tell 400 from 503. */
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		message: string
+	) {
+		super(message);
+		this.name = 'ApiError';
+	}
+}
+
+/**
+ * Whether a slice can be analysed at this sample at all.
+ *
+ * Mirrors the service's own rule in xkl_spectrum.cpp AnalyseSlice(): the
+ * analysis window must lie entirely inside the signal, so a cursor within half
+ * a window of either end has no spectrum. That is an ordinary fact about the
+ * ends of a recording, not a failure - the Motif xkl declined the same way -
+ * and asking anyway just spends a round trip to be told so.
+ *
+ * The service remains the authority: a 400 is still handled if these two ever
+ * disagree. This only avoids the pointless request.
+ */
+export function sliceWindowFits(
+	centreSample: number,
+	windowMs: number,
+	sampleRate: number,
+	totalSamples: number
+): boolean {
+	const sizwin = Math.round((windowMs * sampleRate) / 1000);
+	if (sizwin < 16) return false;
+	const first = centreSample - Math.floor(sizwin / 2);
+	return first >= 0 && first + sizwin <= totalSamples;
+}
+
 async function json<T>(res: Response): Promise<T> {
 	if (!res.ok) {
 		// The service's own message, not a generic one: a 400 from xkl-ws
@@ -48,7 +106,7 @@ async function json<T>(res: Response): Promise<T> {
 		} catch {
 			/* not JSON; the status line will have to do */
 		}
-		throw new Error(`${res.status}: ${detail}`);
+		throw new ApiError(res.status, `${res.status}: ${detail}`);
 	}
 	return res.json() as Promise<T>;
 }

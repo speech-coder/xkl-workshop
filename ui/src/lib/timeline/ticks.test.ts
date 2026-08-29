@@ -141,6 +141,15 @@ describe('formatMs', () => {
 		expect(formatMs(90_000, 'auto')).toBe('1:30');
 	});
 
+	it('rounds to whole milliseconds when asked, for the cursor readout', () => {
+		// sample 29683 at 16 kHz is 1855.1875 ms; the readout wants 1855.
+		expect(formatMs(1855.1875, 'ms', 0)).toBe('1855 ms');
+		expect(formatMs(1855.6, 'ms', 0)).toBe('1856 ms');
+		expect(formatMs(0.4, 'ms', 0)).toBe('0 ms');
+		// and the default is unchanged, because a tick can fall anywhere
+		expect(formatMs(1855.1875)).toBe('1855.188 ms');
+	});
+
 	it('drops trailing zeros so a 500 ms grid is not "0.500 s"', () => {
 		expect(formatMs(500, 'auto')).toBe('500 ms');
 		expect(formatMs(2000, 'auto')).toBe('2 s');

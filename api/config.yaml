@@ -21,5 +21,14 @@ services:
     base_url: "http://localhost:3000"
     health: "/health"
 
-capabilities_refresh: 60s
+# A development value. Restarting a DSP service is something that happens every
+# few minutes while developing, and until the next refresh lands the
+# orchestrator answers "no DSP service is reachable" for a service that is
+# already up and healthy - a failure that looks like a bug and is not.
+#
+# Deliberately NOT the default: config.Default() keeps 60s, which is the right
+# figure for a deployment where services restart rarely and the probe is pure
+# overhead. This file is the local one, so it can afford to be impatient.
+capabilities_refresh: 5s
+
 service_timeout: 30s
