@@ -1,233 +1,330 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import WaveSurfer from 'wavesurfer.js';
 	import { sampleToX, spanToWidth, xToSample, type TimelineState } from '../timeline/timeline';
+	import { decodeAtRate, type DecodedAudio } from '../waveform/decode';
+	import {
+		amplitudeTicks,
+		bridgeColumns,
+		columns,
+		samplePoints,
+		showsIndividualSamples,
+		windowCurve,
+		xklAmplitude
+	} from '../waveform/render';
 
 	/**
-	 * The waveform lane.
+	 * The waveform lane, drawn on a canvas (W14).
 	 *
-	 * wavesurfer.js is a CONSUMER of the timeline, not the owner of it (W6).
-	 * The route owns the TimelineState; this component reads it and reports
-	 * interactions back through callbacks. Data flows one way, which is what
-	 * stops wavesurfer's internal zoom and ours from chasing each other.
+	 * This replaced wavesurfer.js, for reasons that were about correctness
+	 * rather than taste:
 	 *
-	 * No $app, $env or store imports — W17, enforced by eslint. Everything
-	 * arrives through props, which is also what lets this component be
-	 * embedded outside SvelteKit.
+	 *   - it drew a MIRRORED envelope. Speech is asymmetric about zero and
+	 *     that asymmetry is the shape of the glottal pulse; plotting
+	 *     |amplitude| on both sides throws the information away.
+	 *   - it drew that envelope at every zoom, so at ten pixels per sample it
+	 *     was taking a min and a max over less than one sample. The Motif
+	 *     application draws the samples themselves once there is room.
+	 *   - its geometry lived in its own decoded-sample domain, which is not
+	 *     the domain the analysis, the manifest and the other lanes use.
+	 *
+	 * What the original shows and a general waveform widget does not: the
+	 * signed samples, an amplitude axis in xkl's own units, and the analysis
+	 * window laid over the cursor so it is visible exactly what the spectral
+	 * slice is weighting.
+	 *
+	 * No $app, $env or store imports (W17).
 	 */
 	let {
 		audioUrl,
 		timeline,
-		height = 128,
+		height = 160,
 		themeKey = '',
 		name = 'waveform',
 		gutter = '7rem',
 		cursorSample = null,
 		selectionStart = null,
 		selectionEnd = null,
+		windowSamples = 0,
 		onSeek = (_sample: number) => {},
 		onScroll = (_deltaSamples: number) => {},
-		onReady = () => {}
+		onReady = () => {},
+		onTrackWidth = (_px: number) => {}
 	}: {
 		audioUrl: string;
 		timeline: TimelineState;
 		height?: number;
+		/** Changes when the theme changes, so the canvas repaints in the new
+		 *  palette. A canvas takes colours as strings and cannot follow a CSS
+		 *  variable on its own. */
+		themeKey?: string;
 		name?: string;
-		/** Drawn by us, on our timeline, rather than by wavesurfer on its own
-		 *  - so the cursor and the region sit exactly where the tier and time
-		 *  lanes put the same samples (W6). */
+		gutter?: string;
 		cursorSample?: number | null;
 		selectionStart?: number | null;
 		selectionEnd?: number | null;
-		/** Width of the name column. Every lane on the page uses the same one,
-		 *  which is what puts a given sample at the same x in all of them. */
-		gutter?: string;
-		/** Changes when the resolved theme changes, so the canvas is repainted
-		 *  in the new palette. wavesurfer draws to a canvas and takes colours
-		 *  as strings, so it cannot pick up a CSS variable on its own. */
-		themeKey?: string;
+		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
+		windowSamples?: number;
 		onSeek?: (sample: number) => void;
 		onScroll?: (deltaSamples: number) => void;
-		/** Fired once the waveform is drawn. Deliberately carries NO length or
-		 *  rate: the browser decodes at the AudioContext's rate, commonly
-		 *  48 kHz, so those numbers are not in the domain the service and the
-		 *  timeline speak. The manifest is the authority on both (4.3), and
-		 *  handing out the decoded pair invited exactly the bug that put the
-		 *  cursor somewhere other than the click. */
 		onReady?: () => void;
+		onTrackWidth?: (px: number) => void;
 	} = $props();
 
-	let container = $state<HTMLDivElement | null>(null);
-	let ws: WaveSurfer | null = null;
-	let ready = $state(false);
+	let canvas = $state<HTMLCanvasElement | null>(null);
+	let audio = $state<HTMLAudioElement | null>(null);
+	let trackWidth = $state(0);
+	let decoded = $state<DecodedAudio | null>(null);
+	let error = $state<string | null>(null);
+	let stopAt = $state<number | null>(null);
 
-	// Colours still live in the stylesheet; they are read back out here
-	// because a canvas needs a concrete string. One source, two consumers.
+	$effect(() => {
+		if (trackWidth > 0) onTrackWidth(trackWidth);
+	});
+
+	// Decode whenever the file changes, at the timeline's rate so that index i
+	// is sample i. The controller aborts a decode still running when the
+	// selection moves on, so a slow file cannot overwrite a newer one.
+	$effect(() => {
+		const url = audioUrl;
+		const rate = timeline.sampleRate;
+		if (!url || !rate) return;
+		const ac = new AbortController();
+		decoded = null;
+		error = null;
+		decodeAtRate(url, rate, ac.signal)
+			.then((got) => {
+				decoded = got;
+				onReady();
+			})
+			.catch((e) => {
+				if (!ac.signal.aborted) error = String(e);
+			});
+		return () => ac.abort();
+	});
+
+	/**
+	 * Colours still live in the stylesheet; a canvas needs concrete strings, so
+	 * they are read back out here.
+	 *
+	 * The fallback is the element's own resolved `color` rather than a literal.
+	 * A literal cannot follow the palette - which is the whole reason the token
+	 * test forbids one in a component - and a missing token then shows up as
+	 * visibly wrong in the right theme instead of subtly wrong in one of them.
+	 * tokens.test.ts already proves every name below is defined in all four
+	 * palettes, so this only covers a stylesheet that failed to load at all.
+	 */
 	function palette(el: HTMLElement) {
-		const style = getComputedStyle(el);
-		const read = (name: string, fallback: string) =>
-			style.getPropertyValue(name).trim() || fallback;
+		const s = getComputedStyle(el);
+		const fallback = s.color;
+		const read = (n: string) => s.getPropertyValue(n).trim() || fallback;
 		return {
-			waveColor: read('--wave', 'rgb(109 74 255 / 0.35)'),
-			progressColor: read('--wave-progress', 'rgb(109 74 255)'),
-			cursorColor: read('--wave-cursor', 'rgb(109 74 255)')
+			wave: read('--wave'),
+			line: read('--wave-progress'),
+			cursor: read('--wave-cursor'),
+			accentSoft: read('--accent-soft'),
+			grid: read('--tick'),
+			axis: read('--tick-major'),
+			muted: read('--muted'),
+			text: read('--text')
 		};
 	}
+
+	function draw() {
+		const el = canvas;
+		if (!el || trackWidth <= 0) return;
+		const dpr = window.devicePixelRatio || 1;
+		const w = trackWidth;
+		const h = height;
+		if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+			el.width = Math.round(w * dpr);
+			el.height = Math.round(h * dpr);
+		}
+		const g = el.getContext('2d');
+		if (!g) return;
+		g.setTransform(dpr, 0, 0, dpr, 0, 0);
+		g.clearRect(0, 0, w, h);
+
+		const c = palette(el);
+		const mid = h / 2;
+		const data = decoded;
+		// Scale to the signal's own peak, never below a floor - a quiet file
+		// otherwise draws as a flat line and reads as silence.
+		const peak = Math.max(data?.peak ?? 1, 0.02);
+		const toY = (v: number) => mid - (v / peak) * (mid - 10);
+
+		// --- amplitude grid, in xkl units (help.h:37) -----------------------
+		g.font = '10px system-ui, sans-serif';
+		g.textBaseline = 'middle';
+		for (const value of amplitudeTicks(xklAmplitude(peak))) {
+			const y = toY(value / xklAmplitude(1));
+			g.strokeStyle = value === 0 ? c.axis : c.grid;
+			g.beginPath();
+			g.moveTo(0, Math.round(y) + 0.5);
+			g.lineTo(w, Math.round(y) + 0.5);
+			g.stroke();
+			if (value !== 0) {
+				g.fillStyle = c.muted;
+				g.fillText(String(value), 4, y - 6);
+			}
+		}
+
+		if (!data) return;
+
+		// --- selected region w->e -------------------------------------------
+		if (selectionStart !== null && selectionEnd !== null) {
+			const lo = Math.min(selectionStart, selectionEnd);
+			const hi = Math.max(selectionStart, selectionEnd);
+			if (hi > lo) {
+				g.fillStyle = c.accentSoft;
+				g.fillRect(sampleToX(timeline, lo), 0, spanToWidth(timeline, lo, hi), h);
+			}
+		}
+
+		// --- the signal ------------------------------------------------------
+		if (showsIndividualSamples(timeline)) {
+			// A line through the actual samples. This is the case the envelope
+			// renderer got wrong: at ten pixels per sample there is nothing to
+			// take a min and a max over.
+			const pts = samplePoints(data.samples, timeline, w);
+			g.strokeStyle = c.line;
+			g.lineWidth = 1;
+			g.beginPath();
+			pts.forEach((p, i) => (i ? g.lineTo(p.x, toY(p.v)) : g.moveTo(p.x, toY(p.v))));
+			g.stroke();
+		} else {
+			// Signed min/max per column, joined so the outline is continuous.
+			// Not mirrored: a column of wholly positive samples is drawn
+			// wholly above the axis.
+			g.fillStyle = c.wave;
+			const cols = bridgeColumns(columns(data.samples, timeline, w));
+			for (const [px, col] of cols.entries()) {
+				if (!col) continue;
+				const top = toY(col.max);
+				g.fillRect(px, top, 1, Math.max(1, toY(col.min) - top));
+			}
+		}
+
+		// --- the analysis window over the cursor -----------------------------
+		// What the spectral slice is actually weighting, drawn the way the
+		// Motif application draws it.
+		if (cursorSample !== null && windowSamples > 0) {
+			const curve = windowCurve(timeline, cursorSample, windowSamples);
+			g.strokeStyle = c.cursor;
+			g.lineWidth = 1.25;
+			g.beginPath();
+			curve.forEach((p, i) =>
+				i ? g.lineTo(p.x, mid - p.y * (mid - 10)) : g.moveTo(p.x, mid - p.y * (mid - 10))
+			);
+			g.stroke();
+		}
+
+		// --- cursor, and its reading -----------------------------------------
+		if (cursorSample !== null) {
+			const x = sampleToX(timeline, cursorSample);
+			g.strokeStyle = c.cursor;
+			g.lineWidth = 1;
+			g.beginPath();
+			g.moveTo(Math.round(x) + 0.5, 0);
+			g.lineTo(Math.round(x) + 0.5, h);
+			g.stroke();
+
+			// "3348.00 ms (981)" - the original's label. The number in
+			// parentheses is the AMPLITUDE at the cursor, not the sample index
+			// (xspec_util.c:2363).
+			const v = data.samples[cursorSample];
+			if (v !== undefined) {
+				const label = `${((cursorSample / timeline.sampleRate) * 1000).toFixed(2)} ms (${Math.round(xklAmplitude(v))})`;
+				g.fillStyle = c.text;
+				g.textBaseline = 'top';
+				g.fillText(label, Math.min(x + 5, w - g.measureText(label).width - 4), 4);
+			}
+		}
+	}
+
+	// Redraw on anything that changes the picture. themeKey is read for its
+	// dependency, not its value.
+	$effect(() => {
+		void [timeline, decoded, cursorSample, selectionStart, selectionEnd, windowSamples, themeKey, trackWidth, height];
+		draw();
+	});
 
 	onMount(() => {
-		if (!container) return;
-
-		ws = WaveSurfer.create({
-			container,
-			height,
-			...palette(container),
-			// wavesurfer draws the waveform and nothing else. Its own cursor
-			// and its own click-to-seek are both switched off, because there
-			// must be exactly one time cursor and it must be the one the other
-			// lanes are reading - ours, positioned from the timeline (W6).
-			cursorWidth: 0,
-			interact: false,
-			normalize: true,
-			// We do the scrolling. wavesurfer's own autoScroll would fight the
-			// timeline for control of the viewport.
-			autoScroll: false,
-			autoCenter: false,
-			url: audioUrl
-		});
-
-		ws.on('ready', () => {
-			ready = true;
-			onReady();
-		});
-
-		return () => {
-			ws?.destroy();
-			ws = null;
-		};
+		const onResize = () => draw();
+		window.addEventListener('resize', onResize);
+		return () => window.removeEventListener('resize', onResize);
 	});
 
-	// Drive wavesurfer from the timeline. wavesurfer measures zoom in pixels
-	// per second; the timeline measures it in samples per pixel, which is the
-	// unit the analysis actually uses.
-	$effect(() => {
-		if (!ws || !ready) return;
-		const pxPerSec = timeline.sampleRate / timeline.samplesPerPixel;
-		try {
-			ws.zoom(pxPerSec);
-			ws.setScroll(sampleToX({ ...timeline, viewStartSample: 0 }, timeline.viewStartSample));
-		} catch {
-			// zoom() throws before a waveform is decoded; the next effect run
-			// after 'ready' applies it.
-		}
-	});
-
-	// Repaint on a theme change. Reading `themeKey` is what subscribes this
-	// effect to it; the value itself is not used, only the fact that it moved.
-	$effect(() => {
-		void themeKey;
-		if (!ws || !container) return;
-		ws.setOptions(palette(container));
-	});
-
-	/**
-	 * Playback, driven from the keyboard by the route (p, P, 0, space).
-	 *
-	 * Exposed as functions rather than as props-that-are-commands because
-	 * playing is an event, not a state: a `playing` prop would have to be
-	 * toggled back by whoever set it, and would replay on every unrelated
-	 * re-render. bind:this keeps W17 intact - still no $app, $env or stores.
-	 */
+	/** Playback. A plain audio element: the canvas draws, this makes sound. */
 	export function playPause() {
-		ws?.playPause();
+		if (!audio) return;
+		if (audio.paused) audio.play();
+		else audio.pause();
 	}
-
 	export function playAll() {
-		if (!ws) return;
-		ws.setTime(0);
-		ws.play();
+		if (!audio) return;
+		stopAt = null;
+		audio.currentTime = 0;
+		audio.play();
 	}
-
 	export function playRegion(startSample: number, endSample: number) {
-		if (!ws) return;
-		const rate = timeline.sampleRate;
-		ws.play(startSample / rate, endSample / rate);
+		if (!audio) return;
+		stopAt = endSample / timeline.sampleRate;
+		audio.currentTime = startSample / timeline.sampleRate;
+		audio.play();
 	}
-
 	export function stop() {
-		ws?.stop();
+		if (!audio) return;
+		stopAt = null;
+		audio.pause();
+		audio.currentTime = 0;
 	}
 
-	/** Sample positions of our own overlay, in lane pixels. */
-	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
-	let region = $derived.by(() => {
-		if (selectionStart === null || selectionEnd === null) return null;
-		const lo = Math.min(selectionStart, selectionEnd);
-		const hi = Math.max(selectionStart, selectionEnd);
-		if (hi <= lo) return null;
-		return { x: sampleToX(timeline, lo), w: spanToWidth(timeline, lo, hi) };
-	});
+	function onTimeUpdate() {
+		if (stopAt !== null && audio && audio.currentTime >= stopAt) {
+			audio.pause();
+			stopAt = null;
+		}
+	}
 
-	/**
-	 * The wheel pans. It does not zoom.
-	 *
-	 * Ctrl+wheel used to zoom here, which was a mistake: Ctrl+wheel is the
-	 * browser's own page zoom, a genuine accessibility control, and taking it
-	 * over means either fighting it or - as happened - doing both at once.
-	 * Zoom belongs to the up and down arrows, which is where the Motif xkl put
-	 * it anyway.
-	 *
-	 * Either wheel axis pans, so a plain mouse with only a vertical wheel can
-	 * move along the signal. That was the real gap: before this there was no
-	 * way at all to pan without a trackpad.
-	 */
-	/**
-	 * Report the click as a SAMPLE, computed from our own timeline.
-	 *
-	 * It used to come from wavesurfer's click event as
-	 * `relativeX * decodedData.length`, which was wrong twice over. The
-	 * browser decodes at the AudioContext's rate - commonly 48 kHz - so
-	 * `decoded.length` is not in the 16 kHz domain the service and every other
-	 * lane speak; and `relativeX` is a fraction of the whole waveform, not of
-	 * the visible viewport, so it drifted further the more you zoomed. The
-	 * cursor landed somewhere other than where you clicked, and the readouts
-	 * duly reported that other place.
-	 *
-	 * xToSample is the same function the tier and time lanes position through,
-	 * so a click now lands exactly under the pointer at every zoom.
-	 */
 	function handleClick(event: MouseEvent) {
 		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
 		onSeek(xToSample(timeline, event.clientX - rect.left));
 	}
 
 	function handleWheel(event: WheelEvent) {
-		if (event.ctrlKey || event.metaKey) return; // the browser's, not ours
-		const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
-			? event.deltaX
-			: event.deltaY;
+		if (event.ctrlKey || event.metaKey) return; // the browser's page zoom
+		const delta =
+			Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
 		if (delta === 0) return;
 		event.preventDefault();
 		onScroll(Math.round(delta * timeline.samplesPerPixel));
 	}
 </script>
 
+<audio bind:this={audio} src={audioUrl} preload="auto" ontimeupdate={onTimeUpdate}></audio>
+
 <div class="lane" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>
-	<div class="track" onwheel={handleWheel} onclick={handleClick} role="presentation">
-		<div bind:this={container} class="surface"></div>
-		{#if region}
-			<div class="region" style="left: {region.x}px; width: {region.w}px"></div>
-		{/if}
-		{#if cursorX !== null}
-			<div class="cursor" style="left: {cursorX}px"></div>
-		{/if}
-		{#if !ready}
-			<div class="placeholder">{audioUrl ? 'Loading…' : 'No audio'}</div>
+	<div
+		class="track"
+		bind:clientWidth={trackWidth}
+		onwheel={handleWheel}
+		onclick={handleClick}
+		role="presentation"
+	>
+		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
+		{#if error}
+			<div class="placeholder">{error}</div>
+		{:else if !decoded}
+			<div class="placeholder">{audioUrl ? 'Decoding…' : 'No audio'}</div>
 		{/if}
 	</div>
 </div>
 
 <style>
+	audio {
+		display: none;
+	}
 	.lane {
 		display: flex;
 		align-items: stretch;
@@ -237,6 +334,7 @@
 		border-radius: 6px;
 	}
 	.name {
+		position: relative;
 		flex-grow: 0;
 		flex-shrink: 0;
 		display: flex;
@@ -255,27 +353,8 @@
 		min-width: 0;
 		overflow: hidden;
 	}
-	.surface {
-		width: 100%;
-		height: 100%;
-	}
-	/* w -> e, the original's selected region. */
-	.region {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		background: var(--accent-soft);
-		border-left: 1px solid var(--accent);
-		border-right: 1px solid var(--accent);
-		pointer-events: none;
-	}
-	.cursor {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		width: 1px;
-		background: var(--wave-cursor);
-		pointer-events: none;
+	canvas {
+		display: block;
 	}
 	.placeholder {
 		position: absolute;

@@ -49,7 +49,8 @@ const css = readFileSync(CSS, 'utf8');
 // viewer who picks Light on a dark-mode OS has to win.
 const PALETTES = {
 	light: ':root',
-	'dark (system)': ":root:not([data-theme='light'])",
+	sand: ":root[data-theme='sand']",
+	'dark (system)': ":root:not([data-theme='light']):not([data-theme='sand'])",
 	'dark (explicit)': ":root[data-theme='dark']"
 } as const;
 
@@ -89,8 +90,9 @@ describe('theme tokens', () => {
 
 	it('no component hardcodes a hex colour', () => {
 		// Components must theme through tokens; a literal cannot follow the
-		// palette. The wavesurfer fallbacks are rgb() strings by necessity and
-		// are checked by the token test above instead.
+		// palette. This caught the canvas renderer's colour fallbacks, which
+		// were hex - they now fall back to the element's own resolved colour,
+		// which is itself themed.
 		const offenders: string[] = [];
 		for (const file of sourceFiles(join(SRC, 'lib', 'components'))) {
 			for (const m of readFileSync(file, 'utf8').matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {

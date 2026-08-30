@@ -6,6 +6,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +40,10 @@ func New(cfg config.Config, c *corpus.Corpus, r *registry.Registry, log *slog.Lo
 		client: &http.Client{Timeout: cfg.ServiceTimeout},
 	}
 }
+
+// Serving audio buffers it, so that Range requests can be answered. Speech
+// recordings are far below this.
+const maxAudioBytes = 256 << 20
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
@@ -117,15 +122,87 @@ func (s *Server) listCorpus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// audio serves a corpus item as a RIFF WAV, by asking the DSP service for it.
+//
+// The orchestrator does NOT read the waveform's container. Three formats are
+// in the corpus (C10) and the native Klatt header has no magic of its own;
+// xkl-ws owns that knowledge because it owns the analysis, and a second
+// implementation here could drift from the one the numbers come from - at
+// which point the waveform on screen and the measurements under it would be
+// different signals.
+//
+// What comes back is better than the file anyway: it is the canonical PCM the
+// analysis ran on, after decoding and any resample, so a client draws exactly
+// the array the DSP measured and never decodes a container itself.
 func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 	path, err := s.corpus.Resolve(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return
 	}
-	// ServeFile handles range requests, which is what lets the SPA seek
-	// without downloading the whole file.
-	http.ServeFile(w, r, path)
+	svc, err := s.pickService(nil, "/audio")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "no service can handle this", err.Error())
+		return
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"source": map[string]any{"uri": "file://" + path},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot build request", err.Error())
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		strings.TrimRight(svc.BaseURL, "/")+"/audio", bytes.NewReader(body))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot build request", err.Error())
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "analysis service unreachable", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		// Pass the service's own status and message through; it knows why it
+		// refused far better than this layer can guess.
+		for _, h := range []string{"Content-Type"} {
+			if v := resp.Header.Get(h); v != "" {
+				w.Header().Set(h, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+		return
+	}
+
+	// Buffered rather than streamed, so ServeContent can answer Range
+	// requests - which is what lets the SPA seek without fetching whole files.
+	wav, err := io.ReadAll(io.LimitReader(resp.Body, maxAudioBytes+1))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "reading audio failed", err.Error())
+		return
+	}
+	if int64(len(wav)) > maxAudioBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "audio too large to serve",
+			fmt.Sprintf("exceeds the %d-byte limit", maxAudioBytes))
+		return
+	}
+
+	// The service's provenance headers, forwarded verbatim: which container it
+	// came from, the rate it was decoded to, and the digest of those samples.
+	for h, v := range resp.Header {
+		if strings.HasPrefix(strings.ToLower(h), "x-xkl-") {
+			w.Header()[h] = v
+		}
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	http.ServeContent(w, r, "audio.wav", time.Time{}, bytes.NewReader(wav))
 }
 
 // analyze forwards to whichever service offers the requested analyzer, with

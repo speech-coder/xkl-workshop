@@ -40,6 +40,15 @@ func newStubDSP(t *testing.T) *stubDSP {
 		body, _ := io.ReadAll(r.Body)
 		s.lastBody = nil
 		_ = json.Unmarshal(body, &s.lastBody)
+		if r.URL.Path == "/audio" && s.status == http.StatusOK {
+			// The service returns canonical PCM as a WAV, with provenance.
+			w.Header().Set("Content-Type", "audio/wav")
+			w.Header().Set("X-Xkl-Container", "klatt-native")
+			w.Header().Set("X-Xkl-Pcm-Rate", "10000")
+			w.Header().Set("X-Xkl-Pcm-Sha256", "deadbeef")
+			_, _ = w.Write(append([]byte("RIFF....WAVE"), make([]byte, 80)...))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(s.status)
 		_, _ = w.Write([]byte(s.response))
@@ -51,6 +60,9 @@ func newStubDSP(t *testing.T) *stubDSP {
 func newServer(t *testing.T, dsp *stubDSP) (http.Handler, string) {
 	t.Helper()
 	root := t.TempDir()
+	// Contents do not matter here: the orchestrator never opens the file. It
+	// resolves the item to a path and asks the DSP service, which owns what a
+	// waveform container is.
 	if err := os.WriteFile(filepath.Join(root, "utt001.wav"), []byte("audio"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +196,47 @@ func TestHealthDoesNotDependOnDownstreamServices(t *testing.T) {
 	}
 }
 
-func TestAudioServesRangesAndRefusesEscapes(t *testing.T) {
-	h, _ := newServer(t, nil)
+func TestAudioAsksTheServiceAndForwardsProvenance(t *testing.T) {
+	dsp := newStubDSP(t)
+	h, root := newServer(t, dsp)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/audio/utt001", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if dsp.lastPath != "/audio" {
+		t.Errorf("called %q, want /audio", dsp.lastPath)
+	}
+	// The item is resolved to a file:// URI here, so the service stays a pure
+	// function of the URI and the corpus layout stays private (C8).
+	src, _ := dsp.lastBody["source"].(map[string]any)
+	if got, want := src["uri"], "file://"+filepath.Join(root, "utt001.wav"); got != want {
+		t.Errorf("uri = %v, want %v", got, want)
+	}
+	// Provenance travels to the client: which container it came from and the
+	// digest of the samples that were served.
+	if got := rec.Header().Get("X-Xkl-Container"); got != "klatt-native" {
+		t.Errorf("X-Xkl-Container = %q, want klatt-native", got)
+	}
+	if got := rec.Header().Get("X-Xkl-Pcm-Sha256"); got != "deadbeef" {
+		t.Errorf("X-Xkl-Pcm-Sha256 = %q, want deadbeef", got)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "audio/wav" {
+		t.Errorf("Content-Type = %q, want audio/wav", got)
+	}
+}
+
+func TestAudioSupportsRangesAndRefusesEscapes(t *testing.T) {
+	dsp := newStubDSP(t)
+	h, _ := newServer(t, dsp)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/audio/utt001", nil)
-	req.Header.Set("Range", "bytes=0-2")
+	req.Header.Set("Range", "bytes=0-9")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	// Range support is what lets the SPA seek without fetching whole files.
+	// Range support is what lets the SPA seek without fetching whole files,
+	// and it has to survive the extra hop through the DSP service.
 	if rec.Code != http.StatusPartialContent {
 		t.Errorf("range request returned %d, want 206", rec.Code)
 	}
@@ -200,6 +245,30 @@ func TestAudioServesRangesAndRefusesEscapes(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/audio/../../etc/passwd", nil))
 	if rec.Code == http.StatusOK {
 		t.Error("served a file outside the corpus")
+	}
+}
+
+func TestAudioPassesTheServiceRefusalThrough(t *testing.T) {
+	// The service knows why it will not decode something; this layer would
+	// only be guessing, and a 502 would blame the wrong component.
+	dsp := newStubDSP(t)
+	dsp.status = http.StatusUnsupportedMediaType
+	dsp.response = `{"error":"unrecognised container"}`
+	h, _ := newServer(t, dsp)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/audio/utt001", nil))
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("status %d, want 415", rec.Code)
+	}
+}
+
+func TestAudioWithNoServiceIsUnavailable(t *testing.T) {
+	h, _ := newServer(t, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/audio/utt001", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", rec.Code)
 	}
 }
 

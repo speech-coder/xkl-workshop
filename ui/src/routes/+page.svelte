@@ -6,14 +6,10 @@
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
 	import { handleKey, gotoMs, type NavState } from '$lib/timeline/keys';
+	import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
 	import {
-		apply,
-		readStoredMode,
-		resolve,
-		storeMode,
-		type ThemeMode
-	} from '$lib/theme/theme';
-	import {
+		clampScroll,
+		clampZoom,
 		createTimeline,
 		scrollBySamples,
 		sampleToMs,
@@ -54,14 +50,24 @@
 	 */
 	const GUTTER_PX = 148;
 
+	/** One span per letter, coloured in order by the --title-* tokens. */
+	const WORDMARK = ['x', 'k', 'l', 'a', 'b'];
+
 	let items = $state<CorpusItem[]>([]);
 	let selected = $state<string | null>(null);
 	let error = $state<string | null>(null);
 
-	// Measured, not assumed: the timeline's samplesPerPixel is only meaningful
-	// against the real width of a track.
-	let pageWidth = $state(0);
-	let laneWidth = $derived(Math.max(120, pageWidth - GUTTER_PX - 2));
+	// Measured by the lane itself, not derived from the page.
+	//
+	// This used to be main.clientWidth - GUTTER_PX - 2, which was 40px too
+	// large: clientWidth includes main's 1.25rem padding, while the lanes fill
+	// its content box. A width that is too large corrupts clampScroll's limit
+	// and nothing else, so the lanes agreed with the waveform everywhere
+	// except at the end of the signal - which is exactly how it showed up.
+	//
+	// 900 is only a placeholder for the first frame, before the lane has been
+	// laid out and can report.
+	let laneWidth = $state(900);
 
 	let timeline = $state<TimelineState>(createTimeline(16000, 16000, 1000));
 	let cursorSample = $state<number | null>(null);
@@ -91,28 +97,14 @@
 	// the mode is known before the first render rather than corrected after it.
 	// The inline script in app.html has already stamped the same value on
 	// <html>, which is what stops a flash of the wrong theme.
-	const initialMode = readStoredMode();
-	let themeMode = $state<ThemeMode>(initialMode);
-	let resolvedTheme = $state<'light' | 'dark'>(resolve(initialMode));
+	let themeMode = $state<ThemeMode>(readStoredMode());
 
-	// Deliberately two effects. The first depends on themeMode; the second
-	// must not, or it would tear down and re-register its listener on every
-	// theme change. Reading themeMode inside the callback rather than in the
-	// effect body is what keeps it out of the dependency set.
+	// No live system-following any more: with the mode always an explicit
+	// ground rather than "whatever the system says", a preference that changed
+	// underneath a chosen theme would be overriding a decision the viewer made.
+	// The system still picks the first view, in readStoredMode().
 	$effect(() => {
 		apply(themeMode);
-		resolvedTheme = resolve(themeMode);
-	});
-
-	$effect(() => {
-		// Follow the system while the mode is 'system': a viewer whose desktop
-		// switches at sunset should not have to reload.
-		const mq = window.matchMedia('(prefers-color-scheme: dark)');
-		const onChange = () => {
-			if (themeMode === 'system') resolvedTheme = resolve('system');
-		};
-		mq.addEventListener('change', onChange);
-		return () => mq.removeEventListener('change', onChange);
 	});
 
 	function setTheme(mode: ThemeMode) {
@@ -250,6 +242,32 @@
 		return i === null ? null : `${energyLayer.values[i]} dB`;
 	});
 
+	/**
+	 * Adopt a measured width, and keep the view valid against it.
+	 *
+	 * Re-clamping matters on a resize: a window made narrower leaves
+	 * viewStartSample past the new maximum, and without this the view would
+	 * sit beyond the end of the signal until the next scroll nudged it back.
+	 */
+	function setLaneWidth(px: number) {
+		if (px <= 0 || px === laneWidth) return;
+
+		// A view that was showing the whole signal should still be showing the
+		// whole signal afterwards. Re-clamping alone would not do that: it
+		// only lowers the zoom cap, so a wider lane would leave the old,
+		// tighter samples-per-pixel in place and quietly stop showing the end.
+		// This also covers the first measurement, when the analysis may have
+		// landed while the lane was still the placeholder width.
+		const spanned = timeline.samplesPerPixel * laneWidth;
+		const wasWhole =
+			timeline.viewStartSample === 0 && spanned >= timeline.totalSamples;
+
+		laneWidth = px;
+		timeline = wasWhole
+			? createTimeline(timeline.sampleRate, timeline.totalSamples, px)
+			: clampScroll(clampZoom(timeline, px), px);
+	}
+
 	function energyToIntervals(layer: { t0: number[]; values: number[]; hop_samples: number }) {
 		const out: Interval[] = [];
 		for (let i = 0; i < layer.t0.length; i += 25) {
@@ -333,9 +351,13 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<main bind:clientWidth={pageWidth}>
+<main>
 	<header>
-		<h1>xkl workshop</h1>
+		<!-- aria-label carries the word; the spans are one letter each and a
+		     screen reader given them bare can spell it out. -->
+		<h1 aria-label="xklab">
+			{#each WORDMARK as letter, i (i)}<span aria-hidden="true">{letter}</span>{/each}
+		</h1>
 		<select bind:value={selected}>
 			{#each items as item (item.id)}
 				<option value={item.id}>{item.id}</option>
@@ -358,7 +380,9 @@
 			audioUrl={audioUrl(selected)}
 			{timeline}
 			gutter="{GUTTER_PX}px"
-			themeKey={resolvedTheme}
+			themeKey={themeMode}
+			onTrackWidth={setLaneWidth}
+			windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
 			{cursorSample}
 			{selectionStart}
 			{selectionEnd}
@@ -413,9 +437,29 @@
 		gap: 1rem;
 	}
 	h1 {
-		font-size: 1.1rem;
-		font-weight: 500;
+		display: flex;
 		margin: 0;
+		font-size: 1.35rem;
+		font-weight: 600;
+		letter-spacing: 0.01em;
+		/* The letters are the logotype, so they should not be re-flowed or
+		   half-selected by a stray drag across the header. */
+		user-select: none;
+	}
+	h1 span:nth-child(1) {
+		color: var(--title-1);
+	}
+	h1 span:nth-child(2) {
+		color: var(--title-2);
+	}
+	h1 span:nth-child(3) {
+		color: var(--title-3);
+	}
+	h1 span:nth-child(4) {
+		color: var(--title-4);
+	}
+	h1 span:nth-child(5) {
+		color: var(--title-5);
 	}
 	.meta {
 		color: var(--muted);

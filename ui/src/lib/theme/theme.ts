@@ -1,28 +1,42 @@
 /**
- * Light and dark, with the viewer's system setting as the default.
+ * Three grounds: sand, light and dark.
  *
- * Three states, not two. "System" is a real choice and the right default: a
- * viewer who has told their OS they want dark should get dark without asking
- * again, and one who switches at sunset should follow. Light and dark are
- * explicit overrides of that.
+ * Sand is the reading ground - a warm paper background with dark warm-grey
+ * ink - and is the default for a viewer whose system is not asking for dark.
  *
- * The chosen mode is stamped on <html data-theme>, and CSS resolves it. Reading
- * localStorage is wrapped because it throws outright in some contexts — a
- * private window with site data blocked, for one — and a theme preference is
- * not worth an exception that takes the page down with it.
+ * There is no longer an "Auto" button, but the system preference has not been
+ * abandoned: it decides the FIRST view, before anyone has chosen. Someone
+ * whose desktop is dark should not be handed a bright page on their first
+ * visit merely because the toggle no longer says Auto. After a choice is made,
+ * that choice governs and the system is not consulted again - which is what a
+ * choice should mean.
+ *
+ * The chosen mode is stamped on <html data-theme>, and CSS resolves it.
+ * Reading localStorage is wrapped because it throws outright in some contexts
+ * - a private window with site data blocked - and a theme preference is not
+ * worth an exception that takes the page down with it.
  */
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type ThemeMode = 'sand' | 'light' | 'dark';
 
 const STORAGE_KEY = 'xkl.theme';
+
+/** What a first-time viewer gets, from their system preference. */
+export function systemDefault(): ThemeMode {
+	try {
+		return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'sand';
+	} catch {
+		return 'sand';
+	}
+}
 
 export function readStoredMode(): ThemeMode {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
-		if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+		if (raw === 'light' || raw === 'dark' || raw === 'sand') return raw;
 	} catch {
-		/* storage unavailable; system is a fine answer */
+		/* storage unavailable; the system default is a fine answer */
 	}
-	return 'system';
+	return systemDefault();
 }
 
 export function storeMode(mode: ThemeMode): void {
@@ -33,26 +47,19 @@ export function storeMode(mode: ThemeMode): void {
 	}
 }
 
-/** What the mode actually resolves to right now. */
+/** The light-or-dark family a mode belongs to, for `color-scheme`. */
 export function resolve(mode: ThemeMode): 'light' | 'dark' {
-	if (mode !== 'system') return mode;
-	try {
-		return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-	} catch {
-		return 'dark';
-	}
+	return mode === 'dark' ? 'dark' : 'light';
 }
 
 export function apply(mode: ThemeMode): void {
 	const root = document.documentElement;
-	// Only an explicit choice is stamped. Leaving the attribute off for
-	// "system" is what lets the prefers-color-scheme media query stay in
-	// charge, including when the viewer changes it while the page is open.
-	if (mode === 'system') root.removeAttribute('data-theme');
-	else root.setAttribute('data-theme', mode);
+	root.setAttribute('data-theme', mode);
+	// Tells the browser how to paint form controls, scrollbars and the canvas
+	// behind the page. Sand is a light ground, so it belongs to 'light'.
 	root.style.colorScheme = resolve(mode);
 }
 
 export function nextMode(mode: ThemeMode): ThemeMode {
-	return mode === 'system' ? 'light' : mode === 'light' ? 'dark' : 'system';
+	return mode === 'sand' ? 'light' : mode === 'light' ? 'dark' : 'sand';
 }

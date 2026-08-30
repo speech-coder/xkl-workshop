@@ -177,3 +177,43 @@ describe('clampZoom', () => {
 		expect(clampZoom(once, WIDTH)).toEqual(once);
 	});
 });
+
+describe('the end of the signal is reachable', () => {
+	// The bug this pins was not in these functions but in what the route
+	// passed them: laneWidth came from main.clientWidth, which includes 40px
+	// of padding the lanes do not have. A width that is too large shrinks
+	// maxStart and nothing else, so every lane agreed with the waveform until
+	// the view was scrolled to the very end. There is no DOM in these tests,
+	// so the measurement itself cannot be checked here - but the invariant it
+	// has to satisfy can be.
+	const RATE = 16000;
+	const TOTAL = RATE * 6;
+	const W = 950;
+
+	it('scrolled fully right, the last sample is on screen', () => {
+		for (const spp of [0.5, 2, 20, 100]) {
+			const t = clampScroll(
+				{ sampleRate: RATE, totalSamples: TOTAL, viewStartSample: 1e12, samplesPerPixel: spp },
+				W
+			);
+			const lastVisible = t.viewStartSample + W * spp;
+			expect(lastVisible).toBeGreaterThanOrEqual(TOTAL);
+		}
+	});
+
+	it('a width larger than the lane leaves the end unreachable', () => {
+		// The failure the route had, stated numerically: claiming 990px for a
+		// 950px lane hides the last 40 pixels' worth of signal for good.
+		const spp = 20;
+		const honest = clampScroll(
+			{ sampleRate: RATE, totalSamples: TOTAL, viewStartSample: 1e12, samplesPerPixel: spp },
+			950
+		);
+		const inflated = clampScroll(
+			{ sampleRate: RATE, totalSamples: TOTAL, viewStartSample: 1e12, samplesPerPixel: spp },
+			990
+		);
+		expect(inflated.viewStartSample).toBeLessThan(honest.viewStartSample);
+		expect(honest.viewStartSample - inflated.viewStartSample).toBeCloseTo(40 * spp, 6);
+	});
+});

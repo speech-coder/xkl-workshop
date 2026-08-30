@@ -4,15 +4,23 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<title>xklab</title>
 		<script>
 			// Applied before first paint so the page never flashes the wrong
 			// theme. Deliberately tiny and deliberately inline: a stylesheet
 			// cannot read localStorage, and a module would arrive too late.
+			//
+			// The first-visit rule here must match systemDefault() in
+			// theme.ts. If they disagree the page paints one ground and then
+			// swaps to another, which is the exact flash this exists to stop.
 			try {
 				var m = localStorage.getItem('xkl.theme');
-				if (m === 'light' || m === 'dark') document.documentElement.setAttribute('data-theme', m);
+				if (m !== 'light' && m !== 'dark' && m !== 'sand') {
+					m = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'sand';
+				}
+				document.documentElement.setAttribute('data-theme', m);
 			} catch (e) {
-				/* storage blocked; the system preference decides */
+				document.documentElement.setAttribute('data-theme', 'sand');
 			}
 		</script>
 		%sveltekit.head%

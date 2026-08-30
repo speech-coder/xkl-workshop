@@ -12,14 +12,14 @@
 	}: { mode: ThemeMode; onChange: (mode: ThemeMode) => void } = $props();
 
 	const LABEL: Record<ThemeMode, string> = {
-		system: 'Auto',
+		sand: 'Sand',
 		light: 'Light',
 		dark: 'Dark'
 	};
 </script>
 
 <div class="toggle" role="group" aria-label="Colour theme">
-	{#each ['system', 'light', 'dark'] as const as option (option)}
+	{#each ['sand', 'light', 'dark'] as const as option (option)}
 		<button
 			type="button"
 			class:selected={mode === option}
