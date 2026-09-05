@@ -181,3 +181,40 @@ export function amplitudeTicks(peak: number, target = 2): number[] {
 	// Descending, so the array reads down the axis as it is drawn.
 	return [...positive, 0, ...[...positive].reverse().map((v) => -v)];
 }
+
+/**
+ * A wheel notch in PIXELS, whatever units the browser reported it in.
+ *
+ * WheelEvent.deltaY is not pixels. deltaMode says what it is, and browsers
+ * disagree: Chrome and Edge report pixels (mode 0, around 100 per notch) while
+ * Firefox reports LINES (mode 1, 3 per notch). Multiplying the raw number by
+ * samples-per-pixel therefore pans about 3 pixels per notch in Firefox where
+ * it pans 100 in Chrome, which reads as "the scroll wheel does nothing".
+ *
+ * This went unnoticed while wavesurfer drew the waveform: its wrapper was a
+ * natively scrollable element, so the BROWSER converted lines to pixels and
+ * scrolled it, and our handler's contribution was invisible. Replacing it with
+ * a canvas removed that conversion while leaving the handler unchanged - which
+ * is why the regression does not appear anywhere in that commit's diff.
+ *
+ * `pagePx` is what one page-mode notch means; for panning a lane that is a
+ * screenful of it.
+ */
+const PIXELS_PER_LINE = 16;
+
+export function wheelPixels(
+	event: { deltaX: number; deltaY: number; deltaMode: number },
+	pagePx: number
+): number {
+	// The dominant axis: a trackpad swipe reports deltaX, a wheel deltaY, and
+	// either should pan.
+	const raw = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+	switch (event.deltaMode) {
+		case 1:
+			return raw * PIXELS_PER_LINE;
+		case 2:
+			return raw * pagePx;
+		default:
+			return raw;
+	}
+}

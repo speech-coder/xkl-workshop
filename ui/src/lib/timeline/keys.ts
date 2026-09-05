@@ -43,7 +43,10 @@ export type NavRequest =
 	| { kind: 'play-all' }
 	| { kind: 'play-pause' }
 	| { kind: 'stop-audio' }
-	| { kind: 'help' };
+	| { kind: 'help' }
+	| { kind: 'lighten' }
+	| { kind: 'darken' }
+	| { kind: 'cycle-window' };
 
 export interface NavResult {
 	state: NavState;
@@ -86,6 +89,66 @@ export function revealCursor(s: NavState, widthPx: number): NavState {
 	// centring on a negative sample.
 	const start = span / 2 > s.cursorSample ? 0 : s.cursorSample - span / 2;
 	return { ...s, timeline: clampScroll({ ...t, viewStartSample: Math.round(start) }, widthPx) };
+}
+
+/**
+ * How far one wheel notch carries the cursor: bounds, in milliseconds.
+ *
+ * Between them the step is PROPORTIONAL to the zoom, which is what makes the
+ * cursor track the wheel in screen space - the same number of pixels per notch
+ * at any zoom. That is the part that feels right, so the bounds only trim the
+ * two ends where it stops being useful:
+ *
+ *   Zoomed out, screen-space tracking covers ever more TIME - most of a second
+ *   per notch over a whole file, and speech cannot be read at that rate. 200 ms
+ *   is about a syllable, so a notch steps roughly one syllable.
+ *
+ *   Zoomed in, it covers ever less - a tenth of a millisecond at the deepest
+ *   zoom, so crossing anything takes hundreds of notches. 5 ms is fine enough
+ *   for close work and coarse enough to get somewhere.
+ *
+ * A logarithmic curve between the same two bounds was considered and not used.
+ * It differs from this only in the middle of the range - precisely where
+ * proportional tracking is what makes the wheel feel attached to the cursor -
+ * and it would give that up to no end.
+ *
+ * One consequence worth knowing: below about 0.1 samples per pixel the 5 ms
+ * floor moves the cursor further than one screen, so the view scrolls. At that
+ * zoom the whole lane spans under 2 ms, so any 5 ms step must leave it; that is
+ * what asking for 5 ms there means, not a defect in the mapping.
+ */
+export const WHEEL_MIN_MS = 5;
+export const WHEEL_MAX_MS = 200;
+
+/**
+ * Bound a wheel movement to [WHEEL_MIN_MS, WHEEL_MAX_MS], keeping direction.
+ *
+ * Deliberately NOT applied inside moveCursorSamples: the arrow keys step by a
+ * whole window on purpose - stepleft/stepright in the original - and bounding
+ * those would break a binding taken from the Motif application. This is the
+ * wheel's policy alone.
+ */
+export function wheelStepSamples(rawSamples: number, t: TimelineState): number {
+	// A still wheel moves nothing; the floor must not invent a step.
+	if (rawSamples === 0) return 0;
+	const lo = Math.round((WHEEL_MIN_MS * t.sampleRate) / 1000);
+	const hi = Math.round((WHEEL_MAX_MS * t.sampleRate) / 1000);
+	const magnitude = Math.min(Math.max(Math.abs(rawSamples), lo), hi);
+	return Math.sign(rawSamples) * magnitude;
+}
+
+/**
+ * Move the cursor by a number of samples, then bring it back into view if it
+ * left. Exported because the wheel needs it too: every control in this app
+ * moves the CURSOR and lets the window follow, and a wheel that panned the
+ * view instead would be the only one that did not.
+ */
+export function moveCursorSamples(
+	s: NavState,
+	deltaSamples: number,
+	widthPx: number
+): NavState {
+	return moveCursor(s, deltaSamples, widthPx);
 }
 
 function moveCursor(s: NavState, deltaSamples: number, widthPx: number): NavState {
@@ -206,6 +269,15 @@ export function handleKey(s: NavState, key: string, widthPx: number): NavResult 
 		case '?':
 			return { state: s, request: { kind: 'help' } };
 
+		// Spectrum menu: ',' Lighten spectrogram, '.' Darken spectrogram.
+		case ',':
+			return { state: s, request: { kind: 'lighten' } };
+		case '.':
+			return { state: s, request: { kind: 'darken' } };
+		// "u Set msec in spectrogram": wideband against narrowband.
+		case 'u':
+			return { state: s, request: { kind: 'cycle-window' } };
+
 		default:
 			return null;
 	}
@@ -258,5 +330,25 @@ export const BINDINGS: Binding[] = [
 	{ group: 'Audio', keys: ['P'], display: 'P', action: 'Play the whole file' },
 	{ group: 'Audio', keys: ['0'], display: '0', action: 'Stop playback' },
 	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause (not in the original)' },
+	{
+		group: 'Spectrogram',
+		keys: [',', '.'],
+		display: ', / .',
+		action: 'Lighten / darken'
+	},
+	{
+		group: 'Spectrogram',
+		keys: ['u'],
+		display: 'u',
+		action: 'Window: wideband 6.4 ms / narrowband 25.6 ms'
+	},
+	{ group: 'Mouse', keys: [], display: 'Wheel', action: 'Cursor back / forward' },
+	{
+		group: 'Mouse',
+		keys: [],
+		display: 'Shift + wheel',
+		action: 'Pan the view, leaving the cursor where it is'
+	},
+	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor to that instant' },
 	{ group: 'Help', keys: ['?'], display: '?', action: 'Show this list' }
 ];

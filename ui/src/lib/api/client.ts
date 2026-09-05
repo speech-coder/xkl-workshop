@@ -163,3 +163,58 @@ export async function spectralSlice(
 	});
 	return json<SliceResult>(res);
 }
+
+export interface GramResult {
+	layer_id: string;
+	frames: number;
+	channels: number;
+	hop_samples: number;
+	window_samples: number;
+	/** Frame centres, in canonical samples: the absolute grid (C9). */
+	t0: number[];
+	/** frames * channels values, dB times ten, frame-major. */
+	values: number[];
+	sampleRate: number;
+}
+
+/**
+ * A spectrogram over a sample range.
+ *
+ * Range-scoped on purpose: the grid is absolute, so asking for a window of the
+ * signal selects grid points rather than defining them, and the frames line up
+ * with the same analysis run over the whole file (1.9). That is what makes it
+ * safe to re-request on every zoom and scroll.
+ */
+export async function spectrogram(
+	item: string,
+	t0Ms: number,
+	t1Ms: number,
+	params: { window_ms: number; hop_ms: number; sizfft: number },
+	signal?: AbortSignal
+): Promise<GramResult> {
+	const res = await fetch('/api/analyze', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			item,
+			range: { t0_ms: t0Ms, t1_ms: t1Ms },
+			analyses: [{ type: 'spectrogram', params }]
+		}),
+		signal
+	});
+	const body = await json<{ _manifest: { pcm_sample_rate: number }; layers: Layer[] }>(res);
+	const layer = body.layers[0];
+	if (!layer || layer.frames <= 0) throw new ApiError(502, 'no spectrogram in the response');
+	return {
+		layer_id: layer.layer_id,
+		frames: layer.frames,
+		// Not assumed: the channel count follows sizfft, and reading it from
+		// the data is what keeps the image from shearing if it ever changes.
+		channels: layer.values.length / layer.frames,
+		hop_samples: layer.hop_samples,
+		window_samples: layer.window_samples,
+		t0: layer.t0,
+		values: layer.values,
+		sampleRate: body._manifest.pcm_sample_rate
+	};
+}

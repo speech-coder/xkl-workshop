@@ -4,8 +4,16 @@
 	import TimeLane from '$lib/components/TimeLane.svelte';
 	import FormantLane from '$lib/components/FormantLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
+	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
+	import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
-	import { handleKey, gotoMs, type NavState } from '$lib/timeline/keys';
+	import {
+		gotoMs,
+		handleKey,
+		moveCursorSamples,
+		wheelStepSamples,
+		type NavState
+	} from '$lib/timeline/keys';
 	import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
 	import {
 		clampScroll,
@@ -76,6 +84,10 @@
 	let selectionStart = $state<number | null>(null);
 	let selectionEnd = $state<number | null>(null);
 	let helpOpen = $state(false);
+	/** dB shown below the loudest value; ',' and '.' widen and narrow it. */
+	let gramRangeDb = $state(50);
+	/** 'u' cycles wideband and narrowband; see WINDOWS_MS. */
+	let gramWindowMs = $state(DEFAULT_WINDOW_MS);
 	let waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
 
 	let tiers = $state<{ name: string; intervals: Interval[] }[]>([]);
@@ -209,6 +221,17 @@
 			case 'help':
 				helpOpen = !helpOpen;
 				break;
+			// Widening the range shades more of the quiet detail, which reads
+			// as a lighter picture - the sense the original's ',' has.
+			case 'lighten':
+				gramRangeDb = Math.min(90, gramRangeDb + 5);
+				break;
+			case 'darken':
+				gramRangeDb = Math.max(10, gramRangeDb - 5);
+				break;
+			case 'cycle-window':
+				gramWindowMs = nextWindowMs(gramWindowMs);
+				break;
 		}
 	}
 
@@ -221,6 +244,24 @@
 			// what makes b/f/arrow navigation useful rather than merely visual.
 			seek(next.cursorSample);
 		}
+	}
+
+	/**
+	 * The wheel, moving the cursor the way every other control does - but
+	 * bounded to 5..200 ms, so a notch is neither most of a second when zoomed
+	 * out nor a tenth of a millisecond when zoomed in. Panning (shift) stays
+	 * unbounded: crossing a long file a fifth of a second at a time would be
+	 * useless, and the cursor is not moving anyway.
+	 */
+	function nudgeCursor(deltaSamples: number) {
+		const step = wheelStepSamples(deltaSamples, timeline);
+		const before: NavState = {
+			timeline,
+			cursorSample: cursorSample ?? 0,
+			selectionStart,
+			selectionEnd
+		};
+		applyNav(moveCursorSamples(before, step, laneWidth), before.cursorSample);
 	}
 
 	function promptForTime() {
@@ -388,6 +429,18 @@
 			{selectionEnd}
 			onSeek={seek}
 			onScroll={(d) => (timeline = scrollBySamples(timeline, d, laneWidth))}
+			onNudgeCursor={nudgeCursor}
+		/>
+
+		<SpectrogramLane
+			item={selected}
+			{timeline}
+			width={laneWidth}
+			{cursorSample}
+			gutter="{GUTTER_PX}px"
+			themeKey={themeMode}
+			rangeDb={gramRangeDb}
+			windowMs={gramWindowMs}
 		/>
 
 		<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />

@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { createTimeline, type TimelineState } from './timeline';
-import { handleKey, gotoMs, BINDINGS, type NavState } from './keys';
+import {
+	BINDINGS,
+	wheelStepSamples,
+	gotoMs,
+	handleKey,
+	moveCursorSamples,
+	WHEEL_MAX_MS,
+	WHEEL_MIN_MS,
+	type NavState
+} from './keys';
 
 const RATE = 16000;
 const TOTAL = RATE * 6; // six seconds, near the corpus files
@@ -232,12 +241,139 @@ describe('the help list matches what is implemented', () => {
 		const advertised = new Set(BINDINGS.flatMap((b) => b.keys));
 		const candidates = [
 			'b', 'f', 'B', 'F', 'w', 'e', 'W', 'E', '^', '1', '2', 'J',
-			't', 'p', 'P', '0', '?', ' ',
+			't', 'p', 'P', '0', '?', ' ', ',', '.',
 			'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'
 		];
 		const undocumented = candidates.filter(
 			(k) => handleKey(nav(), k, WIDTH) !== null && !advertised.has(k)
 		);
 		expect(undocumented).toEqual([]);
+	});
+});
+
+describe('the wheel obeys the same rule as the keys', () => {
+	// Every control in this app moves the cursor and lets the window follow.
+	// The wheel used to pan the view instead, which made it the only one that
+	// behaved differently.
+	it('moves the cursor, not the window, while the cursor stays in view', () => {
+		let s = nav({ cursorSample: RATE * 3 });
+		for (let i = 0; i < 3; i++) s = press(s, 'ArrowUp'); // zoom in a little
+		const before = s.timeline.viewStartSample;
+
+		const after = moveCursorSamples(s, 72, WIDTH); // one Firefox notch at 1.5 spp
+		expect(after.cursorSample).toBe(s.cursorSample + 72);
+		expect(after.timeline.viewStartSample).toBe(before);
+	});
+
+	it('brings the window along once the cursor would leave it', () => {
+		let s = nav({ cursorSample: RATE * 3 });
+		for (let i = 0; i < 5; i++) s = press(s, 'ArrowUp');
+		const span = s.timeline.samplesPerPixel * WIDTH;
+
+		// Far enough to leave the view outright.
+		const after = moveCursorSamples(s, Math.round(span * 3), WIDTH);
+		const lo = after.timeline.viewStartSample;
+		expect(after.cursorSample).toBeGreaterThanOrEqual(lo);
+		expect(after.cursorSample).toBeLessThanOrEqual(lo + span);
+	});
+
+	it('cannot push the cursor off the signal', () => {
+		const s = nav({ cursorSample: 10 });
+		expect(moveCursorSamples(s, -100000, WIDTH).cursorSample).toBe(0);
+		expect(moveCursorSamples(s, 100_000_000, WIDTH).cursorSample).toBe(TOTAL - 1);
+	});
+
+	it('agrees with what a key of the same size would do', () => {
+		// A wheel nudge of 10 ms and pressing f must land in the same place,
+		// or the two ways of moving would disagree about where the cursor is.
+		const s = nav({ cursorSample: RATE * 2 });
+		const byKey = press(s, 'f');
+		const byWheel = moveCursorSamples(s, (10 * RATE) / 1000, WIDTH);
+		expect(byWheel.cursorSample).toBe(byKey.cursorSample);
+	});
+});
+
+describe('the help lists the mouse without pretending it is a key', () => {
+	it('mouse entries carry no key names', () => {
+		// They are advertised for discoverability but must stay out of the
+		// key-consistency checks, which iterate `keys`.
+		const mouse = BINDINGS.filter((b) => b.group === 'Mouse');
+		expect(mouse.length).toBeGreaterThan(0);
+		for (const b of mouse) expect(b.keys).toEqual([]);
+	});
+
+	it('still documents every group the overlay renders', () => {
+		const groups = new Set(BINDINGS.map((b) => b.group));
+		for (const g of ['Move', 'Zoom', 'Select', 'Audio', 'Mouse', 'Help']) {
+			expect(groups.has(g), `no bindings in group ${g}`).toBe(true);
+		}
+	});
+});
+
+describe('a wheel notch is bounded at both ends', () => {
+	const ms = (samples: number) => (samples / RATE) * 1000;
+	const notch = (spp: number, rate = RATE) => {
+		const t: TimelineState = {
+			sampleRate: rate,
+			totalSamples: rate * 6,
+			viewStartSample: 0,
+			samplesPerPixel: spp
+		};
+		return (wheelStepSamples(Math.round(48 * spp), t) / rate) * 1000;
+	};
+
+	it('caps a zoomed-out notch at 200 ms', () => {
+		// Full view of a six-second file: unbounded, a notch carries the
+		// cursor most of a second and speech cannot be read at that rate.
+		const t = createTimeline(RATE, TOTAL, WIDTH);
+		expect(ms(Math.round(48 * t.samplesPerPixel))).toBeGreaterThan(WHEEL_MAX_MS);
+		expect(notch(t.samplesPerPixel)).toBeCloseTo(WHEEL_MAX_MS, 6);
+	});
+
+	it('floors a zoomed-in notch at 5 ms', () => {
+		// Unbounded, the deepest zoom gives about a tenth of a millisecond per
+		// notch, so crossing anything takes hundreds of them.
+		expect(ms(Math.round(48 * 0.03125))).toBeLessThan(WHEEL_MIN_MS);
+		expect(notch(0.03125)).toBeCloseTo(WHEEL_MIN_MS, 6);
+		expect(notch(0.5)).toBeCloseTo(WHEEL_MIN_MS, 6);
+	});
+
+	it('tracks the wheel exactly between the bounds', () => {
+		// The middle of the range is proportional, which is what makes the
+		// cursor feel attached to the wheel. A log curve would give this up.
+		for (const spp of [2, 5, 20, 60]) {
+			expect(notch(spp)).toBeCloseTo(ms(Math.round(48 * spp)), 6);
+		}
+	});
+
+	it('never leaves the bounds, at any zoom or sample rate', () => {
+		for (const rate of [10000, 16000, 44100]) {
+			for (const spp of [0.03125, 0.1, 1.5, 20, 96, 500]) {
+				const got = notch(spp, rate);
+				expect(got, `rate ${rate} spp ${spp}`).toBeGreaterThanOrEqual(WHEEL_MIN_MS - 1e-6);
+				expect(got, `rate ${rate} spp ${spp}`).toBeLessThanOrEqual(WHEEL_MAX_MS + 1e-6);
+			}
+		}
+	});
+
+	it('is monotonic: zooming out never shortens the step', () => {
+		let previous = 0;
+		for (const spp of [0.03125, 0.5, 1.5, 5, 20, 60, 96, 500]) {
+			const got = notch(spp);
+			expect(got).toBeGreaterThanOrEqual(previous - 1e-9);
+			previous = got;
+		}
+	});
+
+	it('keeps direction at both bounds', () => {
+		const t = createTimeline(RATE, TOTAL, WIDTH);
+		const big = Math.round(48 * t.samplesPerPixel);
+		expect(wheelStepSamples(-big, t)).toBe(-wheelStepSamples(big, t));
+		expect(wheelStepSamples(-1, t)).toBeLessThan(0);
+	});
+
+	it('a still wheel moves nothing, floor notwithstanding', () => {
+		// The floor must not invent a step where the wheel did not turn.
+		expect(wheelStepSamples(0, createTimeline(RATE, TOTAL, WIDTH))).toBe(0);
 	});
 });

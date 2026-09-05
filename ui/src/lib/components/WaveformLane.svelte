@@ -8,6 +8,7 @@
 		columns,
 		samplePoints,
 		showsIndividualSamples,
+		wheelPixels,
 		windowCurve,
 		xklAmplitude
 	} from '../waveform/render';
@@ -47,6 +48,7 @@
 		windowSamples = 0,
 		onSeek = (_sample: number) => {},
 		onScroll = (_deltaSamples: number) => {},
+		onNudgeCursor = (_deltaSamples: number) => {},
 		onReady = () => {},
 		onTrackWidth = (_px: number) => {}
 	}: {
@@ -65,7 +67,10 @@
 		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
 		windowSamples?: number;
 		onSeek?: (sample: number) => void;
+		/** Shift + wheel: move the window, leaving the cursor alone. */
 		onScroll?: (deltaSamples: number) => void;
+		/** Wheel: move the cursor, as every other control here does. */
+		onNudgeCursor?: (deltaSamples: number) => void;
 		onReady?: () => void;
 		onTrackWidth?: (px: number) => void;
 	} = $props();
@@ -291,27 +296,38 @@
 		onSeek(xToSample(timeline, event.clientX - rect.left));
 	}
 
+	/**
+	 * The wheel moves the CURSOR, and the window follows only if the cursor
+	 * would leave it - the same rule as b/f and the arrow keys, which is the
+	 * Motif application's own (see keys.ts). A wheel that panned the view
+	 * instead was the one control in this app that did something else.
+	 *
+	 * Shift holds the cursor still and moves the window, for looking ahead
+	 * without giving up the instant being analysed.
+	 */
 	function handleWheel(event: WheelEvent) {
 		if (event.ctrlKey || event.metaKey) return; // the browser's page zoom
-		const delta =
-			Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-		if (delta === 0) return;
+		// deltaY is not pixels until wheelPixels says what it is - see there.
+		const px = wheelPixels(event, trackWidth || 1);
+		if (px === 0) return;
 		event.preventDefault();
-		onScroll(Math.round(delta * timeline.samplesPerPixel));
+		// The lane reports the gesture in samples; what it MEANS - how far a
+		// notch should carry the cursor - is navigation policy and belongs to
+		// the owner of the navigation state, not to a lane.
+		const samples = Math.round(px * timeline.samplesPerPixel);
+		if (event.shiftKey) onScroll(samples);
+		else onNudgeCursor(samples);
 	}
 </script>
 
 <audio bind:this={audio} src={audioUrl} preload="auto" ontimeupdate={onTimeUpdate}></audio>
 
-<div class="lane" style="height: {height}px">
+<!-- The wheel is bound to the whole lane, not just the drawing area: a pointer
+     resting over the name column is still over the waveform as far as anyone
+     using it is concerned. -->
+<div class="lane" style="height: {height}px" onwheel={handleWheel} role="presentation">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>
-	<div
-		class="track"
-		bind:clientWidth={trackWidth}
-		onwheel={handleWheel}
-		onclick={handleClick}
-		role="presentation"
-	>
+	<div class="track" bind:clientWidth={trackWidth} onclick={handleClick} role="presentation">
 		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>

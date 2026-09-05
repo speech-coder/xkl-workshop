@@ -7,6 +7,7 @@ import {
 	samplePoints,
 	showsIndividualSamples,
 	windowCurve,
+	wheelPixels,
 	xklAmplitude,
 	XKL_FULL_SCALE
 } from './render';
@@ -242,5 +243,50 @@ describe('the outline is continuous', () => {
 			};
 			expect(gaps(bridgeColumns(columns(data, t, 600))), `spp ${spp}`).toBe(0);
 		}
+	});
+});
+
+describe('a wheel notch means the same distance in every browser', () => {
+	// The regression behind "mouse scrolling stopped working". deltaY is not
+	// pixels; deltaMode says what it is, and browsers disagree.
+	const notch = (deltaY: number, deltaMode: number) =>
+		wheelPixels({ deltaX: 0, deltaY, deltaMode }, 950);
+
+	it('treats a Firefox line-mode notch as a real distance', () => {
+		// Firefox: 3 lines. Taken raw that pans 3 px, which is invisible and
+		// is what made the wheel look dead.
+		expect(notch(3, 1)).toBe(48);
+		expect(notch(3, 1)).toBeGreaterThan(notch(3, 0));
+	});
+
+	it('leaves a Chrome pixel-mode notch alone', () => {
+		expect(notch(100, 0)).toBe(100);
+	});
+
+	it('reads a page-mode notch as a screenful', () => {
+		expect(notch(1, 2)).toBe(950);
+	});
+
+	it('brings the browsers within sight of each other', () => {
+		// Not identical - the OS decides how far a notch goes - but the same
+		// order of magnitude, rather than 30x apart.
+		const chrome = Math.abs(notch(100, 0));
+		const firefox = Math.abs(notch(3, 1));
+		expect(Math.max(chrome, firefox) / Math.min(chrome, firefox)).toBeLessThan(3);
+	});
+
+	it('keeps direction, in both axes and both modes', () => {
+		expect(notch(-3, 1)).toBe(-48);
+		expect(wheelPixels({ deltaX: -100, deltaY: 0, deltaMode: 0 }, 950)).toBe(-100);
+	});
+
+	it('follows the dominant axis, so a trackpad swipe pans too', () => {
+		expect(wheelPixels({ deltaX: 40, deltaY: 5, deltaMode: 0 }, 950)).toBe(40);
+		expect(wheelPixels({ deltaX: 5, deltaY: 40, deltaMode: 0 }, 950)).toBe(40);
+	});
+
+	it('is zero only when the wheel did not move', () => {
+		expect(wheelPixels({ deltaX: 0, deltaY: 0, deltaMode: 0 }, 950)).toBe(0);
+		expect(wheelPixels({ deltaX: 0, deltaY: 0, deltaMode: 1 }, 950)).toBe(0);
 	});
 });
