@@ -7,7 +7,8 @@
 		chooseParams,
 		DEFAULT_WINDOW_MS,
 		parseRgb,
-		shadingRange
+		shadingRange,
+		type Rgb
 	} from '../spectrogram/gram';
 
 	/**
@@ -31,6 +32,9 @@
 		name = 'spectrogram',
 		themeKey = '',
 		rangeDb = 50,
+		shiftDb = 0,
+		levels = 0,
+		gamma = 1,
 		windowMs = DEFAULT_WINDOW_MS
 	}: {
 		item: string | null;
@@ -41,9 +45,16 @@
 		gutter?: string;
 		name?: string;
 		themeKey?: string;
-		/** How many dB below the loudest value are shaded. ',' and '.' in the
-		 *  original lighten and darken exactly this. */
+		/** Width of the shaded window, in dB: maxmag - minmag in the original. */
 		rangeDb?: number;
+		/** Slides that window up or down, which is what the original's lighten
+		 *  and darken do - it moves both ends together. */
+		shiftDb?: number;
+		/** Grey steps. 9 reproduces xkl's numcol and its stylised look; 0 is a
+		 *  smooth ramp, which no version of xkl could draw. */
+		levels?: number;
+		/** Shapes the curve before quantising: below 1 lifts quiet detail. */
+		gamma?: number;
 		/** 6.4 ms is wideband and shows glottal pulses; 25.6 ms is narrowband
 		 *  and shows harmonics. Two pictures, not a better and a worse. */
 		windowMs?: number;
@@ -110,31 +121,40 @@
 		g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
 		const style = getComputedStyle(el);
-		// Read RESOLVED properties, not the custom properties behind them. The
-		// browser normalises `color` and `background-color` to rgb(); it hands
-		// back a custom property as the token was authored - a bare hex string -
-		// which needs parsing this code should not be doing. The
-		// canvas carries `color: var(--text)` and `background: var(--surface)`
-		// in the stylesheet for exactly this - the palette still lives in one
-		// place, and the browser converts it.
+		// The ramp, quiet to loud, from the theme. Custom properties come back
+		// as the token was authored - hex - which is why parseRgb reads hex;
+		// the fallbacks are the canvas's own resolved background and colour,
+		// which the browser HAS normalised to rgb(), so a missing stop degrades
+		// to the old two-tone rather than to nothing.
 		const ground = parseRgb(style.backgroundColor, [255, 255, 255]);
 		const ink = parseRgb(style.color, [0, 0, 0]);
+		const stops: Rgb[] = [
+			parseRgb(style.getPropertyValue('--gram-1'), ground),
+			parseRgb(style.getPropertyValue('--gram-2'), ground),
+			parseRgb(style.getPropertyValue('--gram-3'), ink),
+			parseRgb(style.getPropertyValue('--gram-4'), ink)
+		];
 
-		g.fillStyle = `rgb(${ground[0]} ${ground[1]} ${ground[2]})`;
+		// The empty lane is the ramp's own quiet end, so "no data yet" and
+		// "no energy here" are the same colour rather than two.
+		const [lr, lg, lb] = stops[0];
+		g.fillStyle = `rgb(${lr} ${lg} ${lb})`;
 		g.fillRect(0, 0, width, height);
 
 		const data = gram;
 		if (!data || data.frames === 0) return;
 
-		const { floorDb, ceilDb } = shadingRange(data.values, rangeDb * 10); // dB x10
+		// The layer carries dB times ten, so the parameters scale with it.
+		const { floorDb, ceilDb } = shadingRange(data.values, rangeDb * 10, shiftDb * 10);
 		const pixels = buildImage(
 			data.values,
 			data.frames,
 			data.channels,
 			floorDb,
 			ceilDb,
-			ground,
-			ink
+			stops,
+			gamma,
+			levels
 		);
 
 		// Painted through an offscreen image the size of the DATA, then scaled
@@ -178,7 +198,7 @@
 	}
 
 	$effect(() => {
-		void [gram, timeline, cursorSample, themeKey, width, height, rangeDb];
+		void [gram, timeline, cursorSample, themeKey, width, height, rangeDb, shiftDb, levels, gamma];
 		draw();
 	});
 
@@ -193,8 +213,12 @@
 		<span class="value">{params.window_ms.toFixed(1)} ms</span>
 		<span class="sub">{params.window_ms <= 10 ? 'wideband' : 'narrowband'}</span>
 		{#if channelsLabel}<span class="sub">{channelsLabel}</span>{/if}
+		<span class="sub">
+			{rangeDb} dB{shiftDb ? (shiftDb > 0 ? ` +${shiftDb}` : ` ${shiftDb}`) : ''} ·
+			{levels ? `${levels} levels` : 'smooth'}
+		</span>
 	</div>
-	<div class="track">
+	<div class="track" data-timeline>
 		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>

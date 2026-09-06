@@ -6,6 +6,7 @@
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
 	import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
+	import { wheelPixels } from '$lib/waveform/render';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
 	import {
 		gotoMs,
@@ -22,6 +23,7 @@
 		scrollBySamples,
 		sampleToMs,
 		sampleToSeconds,
+		xToSample,
 		type TimelineState
 	} from '$lib/timeline/timeline';
 	import {
@@ -84,8 +86,19 @@
 	let selectionStart = $state<number | null>(null);
 	let selectionEnd = $state<number | null>(null);
 	let helpOpen = $state(false);
-	/** dB shown below the loudest value; ',' and '.' widen and narrow it. */
+	/**
+	 * Spectrogram contrast, the same three knobs the original exposes through
+	 * its '8' dialog, plus one it does not.
+	 *
+	 *   rangeDb   how many dB are shaded: the window's WIDTH (maxmag - minmag)
+	 *   shiftDb   where that window sits: ',' and '.' slide it, as xkl does
+	 *   levels    grey steps. 9 is xkl's numcol and gives its stylised look;
+	 *             0 is a smooth ramp, which no version of xkl could draw.
+	 */
 	let gramRangeDb = $state(50);
+	let gramShiftDb = $state(0);
+	let gramLevels = $state(0);
+	const LEVEL_CYCLE = [0, 9, 5, 3];
 	/** 'u' cycles wideband and narrowband; see WINDOWS_MS. */
 	let gramWindowMs = $state(DEFAULT_WINDOW_MS);
 	let waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
@@ -122,6 +135,13 @@
 	function setTheme(mode: ThemeMode) {
 		themeMode = mode;
 		storeMode(mode);
+		// Applied HERE as well as in the effect below, and synchronously.
+		// A canvas reads its colours with getComputedStyle at draw time, and
+		// effects across components are not ordered - so the spectrogram could
+		// redraw before <html data-theme> had changed and paint itself in the
+		// theme being left. Stamping the attribute in the handler means it is
+		// already true by the time any effect runs.
+		apply(mode);
 	}
 
 	$effect(() => {
@@ -221,13 +241,24 @@
 			case 'help':
 				helpOpen = !helpOpen;
 				break;
-			// Widening the range shades more of the quiet detail, which reads
-			// as a lighter picture - the sense the original's ',' has.
+			// The original moves minmag and maxmag TOGETHER by 2 dB
+			// (xkl.c:2647): lighten raises the window so less of the signal
+			// clears it, darken lowers it so more does. Sliding, not widening.
 			case 'lighten':
-				gramRangeDb = Math.min(90, gramRangeDb + 5);
+				gramShiftDb = Math.min(40, gramShiftDb + 2);
 				break;
 			case 'darken':
+				gramShiftDb = Math.max(-40, gramShiftDb - 2);
+				break;
+			case 'contrast-more':
 				gramRangeDb = Math.max(10, gramRangeDb - 5);
+				break;
+			case 'contrast-less':
+				gramRangeDb = Math.min(90, gramRangeDb + 5);
+				break;
+			case 'cycle-levels':
+				gramLevels =
+					LEVEL_CYCLE[(LEVEL_CYCLE.indexOf(gramLevels) + 1) % LEVEL_CYCLE.length];
 				break;
 			case 'cycle-window':
 				gramWindowMs = nextWindowMs(gramWindowMs);
@@ -262,6 +293,59 @@
 			selectionEnd
 		};
 		applyNav(moveCursorSamples(before, step, laneWidth), before.cursorSample);
+	}
+
+	/**
+	 * The wheel, over ANY lane.
+	 *
+	 * Bound to the stack rather than to the waveform, because the lanes are
+	 * one picture of one signal: a pointer resting over the spectrogram or the
+	 * energy row is looking at the same instant, and having only one of them
+	 * respond is an accident of which lane was built first. Bound in ONE
+	 * place, so a notch cannot be counted twice by a lane and its container.
+	 */
+	function onWheel(event: WheelEvent) {
+		if (event.ctrlKey || event.metaKey) return; // the browser's page zoom
+		// deltaY is not pixels until wheelPixels says what it is.
+		const px = wheelPixels(event, laneWidth || 1);
+		if (px === 0) return;
+		event.preventDefault();
+		const samples = Math.round(px * timeline.samplesPerPixel);
+		if (event.shiftKey) {
+			// Panning is unbounded; only the cursor step is.
+			timeline = scrollBySamples(timeline, samples, laneWidth);
+		} else {
+			nudgeCursor(samples);
+		}
+	}
+
+	/**
+	 * A click anywhere on a lane moves the cursor to that instant.
+	 *
+	 * Like the wheel, bound once on the stack rather than per lane. Two things
+	 * it has to get right:
+	 *
+	 *   The x is measured against the TRACK the pointer is over, found through
+	 *   the DOM rather than by subtracting a gutter and a border from the
+	 *   stack's own edge. That arithmetic is what got the lane width wrong
+	 *   once already, and it is not stable under a style change.
+	 *
+	 *   Only tracks marked data-timeline answer. The formant lane's track is a
+	 *   readout, not a time axis, and a click there would otherwise seek to
+	 *   wherever a dB label happened to sit.
+	 */
+	function onLaneClick(event: MouseEvent) {
+		const el = event.target as HTMLElement | null;
+		if (!el) return;
+		// A control is its own affordance: an interval button seeks to the
+		// boundary it names, and neither it nor the theme toggle should also
+		// be read as a point on the time axis.
+		if (el.closest('button, a, input, select, textarea')) return;
+
+		const track = el.closest('[data-timeline]');
+		if (!track) return;
+		const rect = track.getBoundingClientRect();
+		seek(xToSample(timeline, event.clientX - rect.left));
 	}
 
 	function promptForTime() {
@@ -416,60 +500,61 @@
 	{#if error}<p class="error">{error}</p>{/if}
 
 	{#if selected}
-		<WaveformLane
-			bind:this={waveform}
-			audioUrl={audioUrl(selected)}
-			{timeline}
-			gutter="{GUTTER_PX}px"
-			themeKey={themeMode}
-			onTrackWidth={setLaneWidth}
-			windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
-			{cursorSample}
-			{selectionStart}
-			{selectionEnd}
-			onSeek={seek}
-			onScroll={(d) => (timeline = scrollBySamples(timeline, d, laneWidth))}
-			onNudgeCursor={nudgeCursor}
-		/>
-
-		<SpectrogramLane
-			item={selected}
-			{timeline}
-			width={laneWidth}
-			{cursorSample}
-			gutter="{GUTTER_PX}px"
-			themeKey={themeMode}
-			rangeDb={gramRangeDb}
-			windowMs={gramWindowMs}
-		/>
-
-		<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
-
-		{#each tiers as tier (tier.name)}
-			<TierLane
-				name={tier.name}
-				intervals={tier.intervals}
+		<!-- One wheel handler for the whole stack: every lane shows the same
+		     instant, so every lane should answer the wheel. -->
+		<div class="lanes" onwheel={onWheel} onclick={onLaneClick} role="presentation">
+				<WaveformLane
+				bind:this={waveform}
+				audioUrl={audioUrl(selected)}
 				{timeline}
+				gutter="{GUTTER_PX}px"
+				themeKey={themeMode}
+				onTrackWidth={setLaneWidth}
+				windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
+				{cursorSample}
+				{selectionStart}
+				{selectionEnd}
+			/>
+
+			<SpectrogramLane
+				item={selected}
+				{timeline}
+				width={laneWidth}
 				{cursorSample}
 				gutter="{GUTTER_PX}px"
-				readout={tier.name === 'energy' ? energyReadout : null}
-				onSelect={(iv) => seek(iv.start_sample)}
+				themeKey={themeMode}
+				rangeDb={gramRangeDb}
+				windowMs={gramWindowMs}
 			/>
-		{/each}
 
-		{#if slice}
-			<FormantLane
-				f0Hz={slice.f0_hz}
-				peaks={slice.peaks}
-				rmsDb={slice.rms_db}
-				representation={slice._manifest.representation}
-				gutter="{GUTTER_PX}px"
-			/>
-		{:else if sliceNote}
-			<p class="hint">{sliceNote}</p>
-		{:else}
-			<p class="hint">Click the waveform, or press <kbd>?</kbd> for the keyboard commands.</p>
-		{/if}
+			<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
+
+			{#each tiers as tier (tier.name)}
+				<TierLane
+					name={tier.name}
+					intervals={tier.intervals}
+					{timeline}
+					{cursorSample}
+					gutter="{GUTTER_PX}px"
+					readout={tier.name === 'energy' ? energyReadout : null}
+					onSelect={(iv) => seek(iv.start_sample)}
+				/>
+			{/each}
+
+			{#if slice}
+				<FormantLane
+					f0Hz={slice.f0_hz}
+					peaks={slice.peaks}
+					rmsDb={slice.rms_db}
+					representation={slice._manifest.representation}
+					gutter="{GUTTER_PX}px"
+				/>
+			{:else if sliceNote}
+				<p class="hint">{sliceNote}</p>
+			{:else}
+				<p class="hint">Click the waveform, or press <kbd>?</kbd> for the keyboard commands.</p>
+			{/if}
+		</div>
 	{/if}
 </main>
 
@@ -530,6 +615,11 @@
 	.error {
 		color: var(--danger);
 		font-size: 0.85rem;
+	}
+	.lanes {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
 	}
 	.hint {
 		color: var(--muted);

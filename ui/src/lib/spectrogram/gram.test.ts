@@ -9,8 +9,11 @@ import {
 	MIN_HOP_MS,
 	nextWindowMs,
 	parseRgb,
+	rampColor,
 	shadingRange,
-	WINDOWS_MS
+	shape,
+	WINDOWS_MS,
+	type Rgb
 } from './gram';
 
 const RATE = 16000;
@@ -140,8 +143,10 @@ describe('shading', () => {
 describe('the image', () => {
 	// Two frames, three channels; values are dB.
 	const values = [0, 25, 50, 50, 25, 0];
-	const GROUND: [number, number, number] = [255, 255, 255];
-	const INK: [number, number, number] = [0, 0, 0];
+	const MONO: Rgb[] = [
+		[255, 255, 255],
+		[0, 0, 0]
+	];
 	const px = (img: Uint8ClampedArray, row: number, col: number, frames: number) =>
 		img[(row * frames + col) * 4];
 
@@ -149,32 +154,77 @@ describe('the image', () => {
 		// Row 0 is the top of the image and channel 0 is the lowest frequency.
 		// Getting this backwards produces an upside-down spectrogram that
 		// nothing downstream would notice.
-		const img = buildImage(values, 2, 3, 0, 50, GROUND, INK);
-		// frame 0: channel 0 = 0 dB (ground), channel 2 = 50 dB (ink)
+		const img = buildImage(values, 2, 3, 0, 50, MONO);
 		expect(px(img, 2, 0, 2)).toBe(255); // bottom row, lowest channel, quiet
 		expect(px(img, 0, 0, 2)).toBe(0); // top row, highest channel, loud
 	});
 
-	it('shades between the theme’s ground and ink', () => {
-		const img = buildImage(values, 2, 3, 0, 50, GROUND, INK);
+	it('shades along the ramp', () => {
+		const img = buildImage(values, 2, 3, 0, 50, MONO);
 		expect(px(img, 1, 0, 2)).toBeCloseTo(127, -1); // mid channel, 25 dB
 	});
 
 	it('works in the other direction for a dark ground', () => {
 		// Light-on-dark must come out of the same code, or the dark theme
-		// needs a second palette nobody maintains.
-		const img = buildImage(values, 2, 3, 0, 50, [15, 15, 18], [230, 230, 238]);
-		expect(px(img, 2, 0, 2)).toBe(15); // quiet -> the ground
-		expect(px(img, 0, 0, 2)).toBe(230); // loud -> the ink
+		// needs a second renderer nobody maintains.
+		const img = buildImage(values, 2, 3, 0, 50, [
+			[15, 15, 18],
+			[230, 230, 238]
+		]);
+		expect(px(img, 2, 0, 2)).toBe(15); // quiet -> the ramp's low end
+		expect(px(img, 0, 0, 2)).toBe(230); // loud -> its high end
 	});
 
 	it('is fully opaque everywhere', () => {
-		const img = buildImage(values, 2, 3, 0, 50, GROUND, INK);
+		const img = buildImage(values, 2, 3, 0, 50, MONO);
 		for (let i = 3; i < img.length; i += 4) expect(img[i]).toBe(255);
 	});
 
 	it('has exactly one pixel per frame and channel', () => {
-		expect(buildImage(values, 2, 3, 0, 50, GROUND, INK).length).toBe(2 * 3 * 4);
+		expect(buildImage(values, 2, 3, 0, 50, MONO).length).toBe(2 * 3 * 4);
+	});
+});
+
+describe('the ramp', () => {
+	const RAMP: Rgb[] = [
+		[0, 0, 0],
+		[100, 0, 0],
+		[200, 0, 0],
+		[255, 0, 0]
+	];
+
+	it('hits each stop exactly', () => {
+		expect(rampColor(RAMP, 0)).toEqual([0, 0, 0]);
+		expect(rampColor(RAMP, 1 / 3)).toEqual([100, 0, 0]);
+		expect(rampColor(RAMP, 2 / 3)).toEqual([200, 0, 0]);
+		expect(rampColor(RAMP, 1)).toEqual([255, 0, 0]);
+	});
+
+	it('interpolates between them', () => {
+		expect(rampColor(RAMP, 1 / 6)[0]).toBeCloseTo(50, 6);
+	});
+
+	it('clamps outside 0..1 rather than extrapolating', () => {
+		// An extrapolated colour would leave the palette entirely.
+		expect(rampColor(RAMP, -5)).toEqual([0, 0, 0]);
+		expect(rampColor(RAMP, 5)).toEqual([255, 0, 0]);
+	});
+
+	it('is monotonic along a monotonic ramp', () => {
+		// The property that makes the picture readable: more ink is more
+		// energy. A ramp that dips would break it, so this catches a palette
+		// edited without that in mind.
+		let previous = -1;
+		for (let t = 0; t <= 1.0001; t += 0.05) {
+			const v = rampColor(RAMP, Math.min(1, t))[0];
+			expect(v).toBeGreaterThanOrEqual(previous - 1e-9);
+			previous = v;
+		}
+	});
+
+	it('degenerates safely', () => {
+		expect(rampColor([], 0.5)).toEqual([0, 0, 0]);
+		expect(rampColor([[7, 8, 9]], 0.5)).toEqual([7, 8, 9]);
 	});
 });
 
@@ -277,5 +327,91 @@ describe('wideband and narrowband are two pictures, not two qualities', () => {
 		const narrow = chooseParams(at(96, 16000), 950, 25.6);
 		expect(narrow.sizfft).toBeGreaterThan(wide.sizfft);
 		expect(narrow.hop_ms).toBeGreaterThanOrEqual(wide.hop_ms);
+	});
+});
+
+describe('the contrast curve, and the Motif look', () => {
+	it('leaves the value alone by default', () => {
+		// gamma 1, no quantisation: the smooth rendering.
+		for (const v of [0, 0.25, 0.5, 0.75, 1]) expect(shape(v)).toBeCloseTo(v, 9);
+	});
+
+	it('quantises to the requested number of levels', () => {
+		// xkl's numcol is 9. Turning a gradient into hard-edged bands is most
+		// of what reads as "stylised" in its spectrogram.
+		const seen = new Set<number>();
+		for (let v = 0; v <= 1.0001; v += 0.01) seen.add(shape(Math.min(1, v), 1, 9));
+		expect(seen.size).toBe(9);
+	});
+
+	it('keeps both ends after quantising', () => {
+		// The quietest band must still be the ground and the loudest full ink,
+		// or the picture loses its contrast to the very thing meant to add it.
+		for (const levels of [3, 5, 9]) {
+			expect(shape(0, 1, levels)).toBe(0);
+			expect(shape(1, 1, levels)).toBe(1);
+		}
+	});
+
+	it('gamma below 1 lifts quiet detail, above 1 suppresses it', () => {
+		expect(shape(0.25, 0.5)).toBeGreaterThan(0.25);
+		expect(shape(0.25, 2)).toBeLessThan(0.25);
+		expect(shape(0, 0.5)).toBe(0);
+		expect(shape(1, 2)).toBe(1);
+	});
+
+	it('is monotonic under every setting', () => {
+		// More energy must never be drawn lighter, whatever the knobs say.
+		for (const gamma of [0.5, 1, 2]) {
+			for (const levels of [0, 3, 9]) {
+				let previous = -1;
+				for (let v = 0; v <= 1.0001; v += 0.02) {
+					const got = shape(Math.min(1, v), gamma, levels);
+					expect(got, `gamma ${gamma} levels ${levels}`).toBeGreaterThanOrEqual(previous);
+					previous = got;
+				}
+			}
+		}
+	});
+
+	it('clamps rather than extrapolating', () => {
+		expect(shape(-3, 1, 9)).toBe(0);
+		expect(shape(4, 1, 9)).toBe(1);
+	});
+
+	it('treats fewer than two levels as no quantisation', () => {
+		expect(shape(0.37, 1, 1)).toBeCloseTo(0.37, 9);
+		expect(shape(0.37, 1, 0)).toBeCloseTo(0.37, 9);
+	});
+});
+
+describe('lighten and darken slide the window', () => {
+	// The original moves minmag and maxmag TOGETHER by 2 dB (xkl.c:2647).
+	// Widening instead would change how much dynamic range is shown, which is
+	// a different knob and not the one those keys mean.
+	const values = [0, 100, 200, 300];
+
+	it('keeps the width and moves both ends', () => {
+		const base = shadingRange(values, 50);
+		const up = shadingRange(values, 50, 10);
+		expect(up.ceilDb - up.floorDb).toBe(base.ceilDb - base.floorDb);
+		expect(up.ceilDb).toBe(base.ceilDb + 10);
+		expect(up.floorDb).toBe(base.floorDb + 10);
+	});
+
+	it('raising the window lightens the picture', () => {
+		// A value that filled the frame before now falls short of the ceiling.
+		const base = shadingRange(values, 50);
+		const lighter = shadingRange(values, 50, 20);
+		expect(intensity(300, lighter.floorDb, lighter.ceilDb)).toBeLessThan(
+			intensity(300, base.floorDb, base.ceilDb)
+		);
+	});
+
+	it('width is still the range argument', () => {
+		for (const range of [10, 20, 50]) {
+			const r = shadingRange(values, range, 7);
+			expect(r.ceilDb - r.floorDb).toBeCloseTo(range, 9);
+		}
 	});
 });

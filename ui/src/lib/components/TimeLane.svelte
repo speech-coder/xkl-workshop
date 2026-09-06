@@ -58,7 +58,7 @@
 		<span class="label">time:</span>
 		<span class="value">{cursorLabel ?? '—'}</span>
 	</div>
-	<div class="track">
+	<div class="track" data-timeline>
 		{#each list as tick (tick.sample)}
 			<div class="tick" class:major={tick.major} style="left: {tick.x}px">
 				<span class="rule"></span>

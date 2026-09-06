@@ -59,7 +59,7 @@
 		<span class="tier-name">{name}:</span>
 		<span class="tier-value">{readout ?? '—'}</span>
 	</div>
-	<div class="track">
+	<div class="track" data-timeline>
 		{#each intervals as iv (iv.id)}
 			<button
 				class="interval"

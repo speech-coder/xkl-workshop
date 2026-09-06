@@ -26,3 +26,6 @@
 # npm lockfile: this project uses bun (bun.lock). A stray package-lock.json
 # means something invoked npm, and two lockfiles disagree eventually.
 /ui/package-lock.json
+
+# Runtime logs from dev.sh.
+/logs/

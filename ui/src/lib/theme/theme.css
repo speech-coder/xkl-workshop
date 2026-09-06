@@ -28,11 +28,25 @@
 	--accent-text: rgb(70 42 190);
 	--danger: #c0392b;
 
-	/* The waveform and its cursor. wavesurfer needs concrete strings rather
-	   than CSS variables, so the lane reads these back out via
-	   getComputedStyle — they still live here, in one place. */
-	--wave: rgb(88 56 224 / 0.40);
-	--wave-progress: rgb(88 56 224 / 0.75);
+	/* Data ink: the paper themes draw in black, as the Motif application
+	   does. The waveform is the page's own text colour and the spectrogram is
+	   greyscale, so a printed-looking lane looks printed. Colour is left to
+	   mean something - the violet accent is the cursor, and nothing else on
+	   these two themes competes with it. */
+	--wave: rgb(26 26 34 / 0.28);
+	--wave-progress: #1a1a22;
+
+	/* The spectrogram ramp, quiet to loud. The quiet end is the GROUND, not
+	   white: silence should be the colour of the paper. Monotonic in
+	   luminance - a ramp that is not stops reading as "more ink is more
+	   energy" - and authored as hex, the form parseRgb reads back from a
+	   custom property. */
+	--gram-1: #fbfbfd;
+	--gram-2: #b4b4ba;
+	--gram-3: #5a5a61;
+	--gram-4: #141418;
+
+	/* The cursor stays the accent: interaction, not data. */
 	--wave-cursor: rgb(88 56 224);
 
 	--tick: rgb(0 0 0 / 0.18);
@@ -73,8 +87,16 @@
 		--accent-text: rgb(180 160 255);
 		--danger: #ff8080;
 
-		--wave: rgb(109 74 255 / 0.35);
-		--wave-progress: rgb(109 74 255);
+		/* Warm cream and gold on the dark ground. Warm data on a dark field is
+		   markedly easier over a long session than the cold bright the accent
+		   would give, and it keeps the violet for the cursor. */
+		--wave: rgb(217 184 119 / 0.32);
+		--wave-progress: #d9b877;
+
+		--gram-1: #0f0f12;
+		--gram-2: #4a3a26;
+		--gram-3: #9c7c4a;
+		--gram-4: #ecd9ac;
 		--wave-cursor: rgb(109 74 255);
 
 		--tick: rgb(255 255 255 / 0.16);
@@ -106,8 +128,16 @@
 	--accent-text: rgb(180 160 255);
 	--danger: #ff8080;
 
-	--wave: rgb(109 74 255 / 0.35);
-	--wave-progress: rgb(109 74 255);
+	/* Warm cream and gold on the dark ground. Warm data on a dark field is
+	   markedly easier over a long session than the cold bright the accent
+	   would give, and it keeps the violet for the cursor. */
+	--wave: rgb(217 184 119 / 0.32);
+	--wave-progress: #d9b877;
+
+	--gram-1: #0f0f12;
+	--gram-2: #4a3a26;
+	--gram-3: #9c7c4a;
+	--gram-4: #ecd9ac;
 	--wave-cursor: rgb(109 74 255);
 
 	--tick: rgb(255 255 255 / 0.16);
@@ -152,8 +182,17 @@
 	--accent-text: #574a9e;
 	--danger: #a33224;
 
-	--wave: rgb(95 93 157 / 0.42);
-	--wave-progress: rgb(95 93 157 / 0.78);
+	/* Black on sand, as on the light theme. The greys keep a trace of warmth
+	   so they sit on the paper rather than reading cold against it - the
+	   ground is the white end of this ramp, and a neutral grey over a warm
+	   ground looks like a different picture laid on top. */
+	--wave: rgb(59 50 38 / 0.30);
+	--wave-progress: #3b3226;
+
+	--gram-1: #f2e8d5;
+	--gram-2: #b0a898;
+	--gram-3: #5e5850;
+	--gram-4: #1b1815;
 	--wave-cursor: rgb(95 93 157);
 
 	--tick: rgb(61 52 39 / 0.22);

@@ -46,7 +46,10 @@ export type NavRequest =
 	| { kind: 'help' }
 	| { kind: 'lighten' }
 	| { kind: 'darken' }
-	| { kind: 'cycle-window' };
+	| { kind: 'cycle-window' }
+	| { kind: 'contrast-less' }
+	| { kind: 'contrast-more' }
+	| { kind: 'cycle-levels' };
 
 export interface NavResult {
 	state: NavState;
@@ -277,6 +280,14 @@ export function handleKey(s: NavState, key: string, widthPx: number): NavResult 
 		// "u Set msec in spectrogram": wideband against narrowband.
 		case 'u':
 			return { state: s, request: { kind: 'cycle-window' } };
+		// Not in the original, which had no key for these - its '8' opened a
+		// dialog. Same parameters, reachable without one.
+		case '[':
+			return { state: s, request: { kind: 'contrast-less' } };
+		case ']':
+			return { state: s, request: { kind: 'contrast-more' } };
+		case 'g':
+			return { state: s, request: { kind: 'cycle-levels' } };
 
 		default:
 			return null;
@@ -341,6 +352,18 @@ export const BINDINGS: Binding[] = [
 		keys: ['u'],
 		display: 'u',
 		action: 'Window: wideband 6.4 ms / narrowband 25.6 ms'
+	},
+	{
+		group: 'Spectrogram',
+		keys: ['[', ']'],
+		display: '[ / ]',
+		action: 'Less / more contrast (dB range shown)'
+	},
+	{
+		group: 'Spectrogram',
+		keys: ['g'],
+		display: 'g',
+		action: 'Grey levels: smooth / 9 (as xkl) / 5 / 3'
 	},
 	{ group: 'Mouse', keys: [], display: 'Wheel', action: 'Cursor back / forward' },
 	{

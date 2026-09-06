@@ -102,3 +102,56 @@ describe('theme tokens', () => {
 		expect(offenders).toEqual([]);
 	});
 });
+
+/**
+ * The spectrogram ramp has one property the palette must not lose: it has to
+ * be monotonic in luminance. If it dips, a louder cell can be drawn lighter
+ * than a quieter one and the picture stops meaning "more ink is more energy" -
+ * silently, and only in the theme somebody edited.
+ */
+describe('the spectrogram ramps', () => {
+	const STOPS = ['--gram-1', '--gram-2', '--gram-3', '--gram-4'];
+
+	function hexLuminance(hex: string): number {
+		const h = hex.trim().replace('#', '');
+		const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+		const f = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+		return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+	}
+
+	function ramp(selector: string): string[] {
+		const body = block(css, selector);
+		return STOPS.map((name) => {
+			const m = body.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+			if (!m) throw new Error(`${selector} has no ${name}`);
+			return m[1].trim();
+		});
+	}
+
+	for (const [name, selector] of Object.entries(PALETTES)) {
+		it(`${name} is monotonic in luminance`, () => {
+			const values = ramp(selector).map(hexLuminance);
+			const rising = values.every((v, i) => i === 0 || v > values[i - 1]);
+			const falling = values.every((v, i) => i === 0 || v < values[i - 1]);
+			expect(rising || falling, `luminances ${values.map((v) => v.toFixed(3))}`).toBe(true);
+		});
+
+		it(`${name} spans enough range to show structure`, () => {
+			// A ramp whose ends are close renders a flat wash whichever way it
+			// runs, and no amount of contrast adjustment recovers it.
+			const values = ramp(selector).map(hexLuminance);
+			const lo = Math.min(...values);
+			const hi = Math.max(...values);
+			expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThan(6);
+		});
+
+		it(`${name} authors every stop as hex`, () => {
+			// parseRgb reads a custom property back as the token was authored.
+			// It understands hex and rgb(); anything else falls back to a flat
+			// two-tone, which is how the whole lane once rendered black.
+			for (const stop of ramp(selector)) {
+				expect(stop, `${selector} ${stop}`).toMatch(/^#[0-9a-fA-F]{6}$/);
+			}
+		});
+	}
+});

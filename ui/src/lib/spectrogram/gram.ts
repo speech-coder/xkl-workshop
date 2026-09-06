@@ -123,6 +123,37 @@ export function intensity(db: number, floorDb: number, ceilDb: number): number {
 }
 
 /**
+ * The contrast curve, applied after the range and before the ramp.
+ *
+ * This is what makes a spectrogram look like the Motif application's rather
+ * than like a smooth heat map. xkl maps dB to grey as (xspec_util.c:428, 1443):
+ *
+ *     numcol = 9
+ *     cinc   = (maxmag - minmag) / (numcol - 2)
+ *     m <= minmag            not drawn at all
+ *     m >= maxmag            gv = numcol
+ *     otherwise              gv = (m - minmag) / cinc + 2
+ *
+ * A linear stretch over a 20 dB window, hard-thresholded at both ends, then
+ * QUANTISED to nine grey levels. The quantisation is most of the look: it
+ * turns a gradient into hard-edged blobs, which is what reads as "stylised".
+ *
+ * `gamma` shapes the curve before quantising - below 1 lifts quiet detail,
+ * above 1 suppresses it. `levels` of 0 means no quantisation at all, which is
+ * the smooth rendering.
+ */
+export function shape(v: number, gamma = 1, levels = 0): number {
+	let out = v < 0 ? 0 : v > 1 ? 1 : v;
+	if (gamma > 0 && gamma !== 1) out = Math.pow(out, gamma);
+	if (levels >= 2) {
+		// Round to the nearest of `levels` steps INCLUDING both ends, so the
+		// quietest band is still the ground and the loudest is still full ink.
+		out = Math.round(out * (levels - 1)) / (levels - 1);
+	}
+	return out;
+}
+
+/**
  * The dB range to shade across, from the data itself.
  *
  * The original carries fixed minmag/maxmag display parameters and lets the
@@ -130,11 +161,47 @@ export function intensity(db: number, floorDb: number, ceilDb: number): number {
  * value present does the same job without asking first: a quiet recording is
  * not drawn blank, and a loud one is not drawn saturated.
  */
-export function shadingRange(values: ArrayLike<number>, rangeDb: number): { floorDb: number; ceilDb: number } {
+export function shadingRange(
+	values: ArrayLike<number>,
+	rangeDb: number,
+	shiftDb = 0
+): { floorDb: number; ceilDb: number } {
 	let max = -Infinity;
 	for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
 	if (!Number.isFinite(max)) return { floorDb: 0, ceilDb: 1 };
-	return { floorDb: max - rangeDb, ceilDb: max };
+	// shiftDb SLIDES the window rather than widening it, which is what the
+	// original's lighten and darken do: xkl.c:2647 moves minmag and maxmag
+	// together by 2 dB. Widening changes how much dynamic range is shown;
+	// sliding changes what counts as black, which is the knob people mean.
+	const ceilDb = max + shiftDb;
+	return { floorDb: ceilDb - rangeDb, ceilDb };
+}
+
+export type Rgb = [number, number, number];
+
+/**
+ * A colour from a ramp, at 0..1.
+ *
+ * Two stops give a straight fade from ground to ink, which is what this drew
+ * before and which wastes most of its range: everything quiet is nearly the
+ * ground and everything loud is nearly the ink. Several stops let the ramp
+ * spend luminance where the detail is, and carry a hue shift as well, which
+ * the eye separates far better than lightness alone.
+ *
+ * The stops must be monotonic in luminance or the picture stops reading as
+ * "more ink is more energy"; that is a property of the palette, checked when
+ * the palette is chosen rather than here.
+ */
+export function rampColor(stops: Rgb[], t: number): Rgb {
+	if (stops.length === 0) return [0, 0, 0];
+	if (stops.length === 1) return stops[0];
+	const clamped = t < 0 ? 0 : t > 1 ? 1 : t;
+	const scaled = clamped * (stops.length - 1);
+	const i = Math.min(stops.length - 2, Math.floor(scaled));
+	const f = scaled - i;
+	const a = stops[i];
+	const b = stops[i + 1];
+	return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 }
 
 /**
@@ -145,9 +212,9 @@ export function shadingRange(values: ArrayLike<number>, rangeDb: number): { floo
  * rows are filled in reverse: a spectrogram with its low frequencies at the
  * top would be upside down, and nothing downstream would notice.
  *
- * The two colours come from the theme - ground and ink - so the picture reads
- * as dark-on-light on the paper themes and light-on-dark in the dark one,
- * without the caller choosing a palette per theme.
+ * The ramp comes from the theme, so the picture reads as dark-on-light on the
+ * paper themes and light-on-dark in the dark one, without the caller choosing
+ * a palette per theme.
  */
 export function buildImage(
 	values: ArrayLike<number>,
@@ -155,20 +222,22 @@ export function buildImage(
 	channels: number,
 	floorDb: number,
 	ceilDb: number,
-	ground: [number, number, number],
-	ink: [number, number, number]
+	stops: Rgb[],
+	gamma = 1,
+	levels = 0
 ): Uint8ClampedArray<ArrayBuffer> {
 	// Backed by a plain ArrayBuffer, not the ArrayBufferLike the constructor
 	// infers: ImageData will not accept a possibly-shared buffer.
 	const out = new Uint8ClampedArray(new ArrayBuffer(frames * channels * 4));
 	for (let f = 0; f < frames; f++) {
 		for (let c = 0; c < channels; c++) {
-			const v = intensity(values[f * channels + c], floorDb, ceilDb);
+			const v = shape(intensity(values[f * channels + c], floorDb, ceilDb), gamma, levels);
+			const [r, g, b] = rampColor(stops, v);
 			const row = channels - 1 - c;
 			const i = (row * frames + f) * 4;
-			out[i] = ground[0] + (ink[0] - ground[0]) * v;
-			out[i + 1] = ground[1] + (ink[1] - ground[1]) * v;
-			out[i + 2] = ground[2] + (ink[2] - ground[2]) * v;
+			out[i] = r;
+			out[i + 1] = g;
+			out[i + 2] = b;
 			out[i + 3] = 255;
 		}
 	}

@@ -34,6 +34,23 @@ The whole stack needs three processes: `xkl-ws` on `:3000`, this orchestrator
 on `:8080`, and Vite on `:5173` in development. In production the Go binary
 serves the built SPA and there is no Vite.
 
+`./dev.sh` starts all three in one terminal, prefixing and colouring each
+service's output and writing a clean copy to `logs/<service>.log`. Ctrl-C stops
+all three. `--no-ui` runs just the two back ends.
+
+Three things in it are load-bearing rather than decoration:
+
+- **Order.** The orchestrator discovers analyzers by calling `/capabilities` at
+  startup, so it waits for `xkl-ws` to answer `/health` first. Started the other
+  way round, every request is `no DSP service is reachable` until the next
+  refresh.
+- **`stdbuf -oL`.** Drogon logs through stdio, which is *block* buffered when
+  stdout is a pipe rather than a terminal — so without it `xkl-ws` looks silent
+  for pages at a time and loses whatever is still buffered when killed. This is
+  why it once appeared to log nothing at all.
+- **Killing the tree.** `bun run dev` spawns Vite as a child; killing bun alone
+  leaves the dev server holding `:5173`.
+
 ## Architecture
 
 ```
@@ -143,3 +160,25 @@ Two habits worth keeping, both learned the hard way in `xkl-ws`:
   to absorb a 0.77 dB systematic error.
 - **A green result proves nothing unless you checked the thing you care about.**
   A golden test once reported `ok` against a stale binary after a failed build.
+
+## Open
+
+Neither is urgent; both are recorded so they are not rediscovered.
+
+- **The waveform refetches `POST /audio` on every view change.** Watched live,
+  four fetches in ten seconds of ordinary use, ~70 ms each. The decode effect in
+  `WaveformLane` depends on `audioUrl` and `timeline.sampleRate`, so it re-runs
+  whenever the timeline object is replaced — which is on every zoom, scroll and
+  cursor move. It should fetch once per file. Wasted work at six seconds;
+  noticeable on a long recording, and it costs the DSP service a decode and a
+  resample each time.
+
+- **Two unanswered questions about the Klatt container**, recorded in full at
+  `xkl-ws/docs/klatt-wav-format.md` §10. No version-1 file exists anywhere in
+  the corpus, so that layout is transcribed from `wavio.c` and never tested
+  against a real file; and `heavens.wav`'s version field reads **65536**, which
+  is neither 0, 1 nor 2. It falls through to the version-0 layout and reads
+  correctly there — its samples match `heavens_standard.wav` byte for byte — so
+  the value is a curiosity rather than a defect, but its origin is unexplained
+  and no other file shows it. Both matter only if a file turns up that the
+  current reader gets wrong.
