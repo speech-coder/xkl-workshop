@@ -49,7 +49,13 @@ export type NavRequest =
 	| { kind: 'cycle-window' }
 	| { kind: 'contrast-less' }
 	| { kind: 'contrast-more' }
-	| { kind: 'cycle-levels' };
+	| { kind: 'cycle-levels' }
+	| { kind: 'gamma-down' }
+	| { kind: 'gamma-up' }
+	| { kind: 'reset-gram' }
+	| { kind: 'spectrum-dft' }
+	| { kind: 'spectrum-smoothed' }
+	| { kind: 'spectrum-lpc' };
 
 export interface NavResult {
 	state: NavState;
@@ -288,6 +294,23 @@ export function handleKey(s: NavState, key: string, widthPx: number): NavResult 
 			return { state: s, request: { kind: 'contrast-more' } };
 		case 'g':
 			return { state: s, request: { kind: 'cycle-levels' } };
+		// The shifted forms of [ and ], following the app's own idiom where a
+		// capital is the same control at another setting: b/B, f/F, w/W.
+		case '{':
+			return { state: s, request: { kind: 'gamma-down' } };
+		case '}':
+			return { state: s, request: { kind: 'gamma-up' } };
+		case 'G':
+			return { state: s, request: { kind: 'reset-gram' } };
+
+		// Spectrum menu: "d DFT magnitude", "s Smoothed spectrum",
+		// "l Linear-prediction + DFT". The original's own accelerators.
+		case 'd':
+			return { state: s, request: { kind: 'spectrum-dft' } };
+		case 's':
+			return { state: s, request: { kind: 'spectrum-smoothed' } };
+		case 'l':
+			return { state: s, request: { kind: 'spectrum-lpc' } };
 
 		default:
 			return null;
@@ -342,6 +365,12 @@ export const BINDINGS: Binding[] = [
 	{ group: 'Audio', keys: ['0'], display: '0', action: 'Stop playback' },
 	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause (not in the original)' },
 	{
+		group: 'Spectrum',
+		keys: ['d', 's', 'l'],
+		display: 'd / s / l',
+		action: 'DFT only / + smoothed / + LPC'
+	},
+	{
 		group: 'Spectrogram',
 		keys: [',', '.'],
 		display: ', / .',
@@ -364,6 +393,18 @@ export const BINDINGS: Binding[] = [
 		keys: ['g'],
 		display: 'g',
 		action: 'Grey levels: smooth / 9 (as xkl) / 5 / 3'
+	},
+	{
+		group: 'Spectrogram',
+		keys: ['{', '}'],
+		display: '{ / }',
+		action: 'Gamma: lift / suppress quiet detail'
+	},
+	{
+		group: 'Spectrogram',
+		keys: ['G'],
+		display: 'G',
+		action: 'Reset contrast, gamma and levels'
 	},
 	{ group: 'Mouse', keys: [], display: 'Wheel', action: 'Cursor back / forward' },
 	{

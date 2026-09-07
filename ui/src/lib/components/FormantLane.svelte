@@ -31,13 +31,17 @@
 		peaks = [],
 		rmsDb = null,
 		representation = null,
-		maxFormants = 4,
+		maxFormants = 0,
 		gutter = '7rem'
 	}: {
 		f0Hz: number;
 		peaks?: Peak[];
 		rmsDb?: number | null;
 		representation?: string | null;
+		/** 0 shows every peak. Truncating made the text disagree with the
+		 *  spectrum plot beside it, which marks them all: at many instants
+		 *  there are five or six, and a reader matching arrows to labels
+		 *  would find two arrows with no chip. */
 		maxFormants?: number;
 		gutter?: string;
 	} = $props();
@@ -45,8 +49,8 @@
 	// f0 = 0 is a real reading — unvoiced, or detection declined to guess —
 	// not a missing value, so it is shown as such rather than as "0 Hz".
 	let voiced = $derived(f0Hz > 0);
-	let shown = $derived(peaks.slice(0, maxFormants));
-	let extra = $derived(Math.max(0, peaks.length - maxFormants));
+	let shown = $derived(maxFormants > 0 ? peaks.slice(0, maxFormants) : peaks);
+	let extra = $derived(maxFormants > 0 ? Math.max(0, peaks.length - maxFormants) : 0);
 </script>
 
 <div class="formants">

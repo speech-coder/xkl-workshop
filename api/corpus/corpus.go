@@ -85,8 +85,12 @@ func (c *Corpus) List() ([]Item, error) {
 			ID:        id,
 			Path:      path,
 			SizeBytes: info.Size(),
-			HasTiers:  exists(base + ".tiers.json"),
-			HasMeta:   exists(base + ".meta.yaml"),
+			// Either the native sidecar or a Praat TextGrid. A corpus of
+			// real material arrives with TextGrids and no tiers.json, and
+			// reporting has_tiers false for it would be answering a question
+			// about our file naming rather than about the annotations.
+			HasTiers: exists(base+".tiers.json") || hasTextGrid(base),
+			HasMeta:  exists(base + ".meta.yaml"),
 		})
 		return nil
 	})
@@ -95,6 +99,13 @@ func (c *Corpus) List() ([]Item, error) {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items, nil
+}
+
+func hasTextGrid(base string) bool {
+	// <base>*.TextGrid: the corpus names annotation levels by suffix, so one
+	// waveform commonly has several.
+	matches, err := filepath.Glob(base + "*.TextGrid")
+	return err == nil && len(matches) > 0
 }
 
 // Resolve turns an item id back into a path, refusing anything that escapes

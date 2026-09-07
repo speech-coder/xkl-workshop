@@ -218,3 +218,32 @@ export async function spectrogram(
 		sampleRate: body._manifest.pcm_sample_rate
 	};
 }
+
+export interface TierInterval {
+	t0_s: number;
+	t1_s: number;
+	text: string;
+}
+
+export interface TierSet {
+	/** The sidecar it came from, e.g. "MGDB_001_v1_LEXI.TextGrid". */
+	source: string;
+	tiers: { name: string; intervals: TierInterval[] }[];
+	point_tiers_skipped: number;
+	xmax_s: number;
+}
+
+/**
+ * Annotation tiers beside an item, read from its Praat sidecars.
+ *
+ * PROVISIONAL, and the times come back in SECONDS - the TextGrid's own unit.
+ * Converting to samples is the caller's, because the caller has the manifest
+ * rate and this does not. It is also where identity will eventually matter:
+ * the real importer (O1) has to decide stable per-annotation ids, and nothing
+ * here mints one.
+ */
+export async function tiersFor(item: string): Promise<TierSet[]> {
+	const res = await fetch(`/api/tiers/${item}`);
+	const body = await json<{ sets: TierSet[] }>(res);
+	return body.sets ?? [];
+}

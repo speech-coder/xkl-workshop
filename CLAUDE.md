@@ -165,14 +165,6 @@ Two habits worth keeping, both learned the hard way in `xkl-ws`:
 
 Neither is urgent; both are recorded so they are not rediscovered.
 
-- **The waveform refetches `POST /audio` on every view change.** Watched live,
-  four fetches in ten seconds of ordinary use, ~70 ms each. The decode effect in
-  `WaveformLane` depends on `audioUrl` and `timeline.sampleRate`, so it re-runs
-  whenever the timeline object is replaced — which is on every zoom, scroll and
-  cursor move. It should fetch once per file. Wasted work at six seconds;
-  noticeable on a long recording, and it costs the DSP service a decode and a
-  resample each time.
-
 - **Two unanswered questions about the Klatt container**, recorded in full at
   `xkl-ws/docs/klatt-wav-format.md` §10. No version-1 file exists anywhere in
   the corpus, so that layout is transcribed from `wavio.c` and never tested

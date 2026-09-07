@@ -33,21 +33,27 @@
 	   greyscale, so a printed-looking lane looks printed. Colour is left to
 	   mean something - the violet accent is the cursor, and nothing else on
 	   these two themes competes with it. */
-	--wave: rgb(26 26 34 / 0.28);
-	--wave-progress: #1a1a22;
+	/* Dark grey, deliberately NOT black. The waveform is drawn as an envelope
+	   at ordinary zoom, so its weight is this alpha rather than the line
+	   colour below - at 0.28 it composited to a pale grey. The cursor lightens
+	   to match: against a near-black waveform a dark violet all but vanishes,
+	   and the cursor standing out is the point of stopping short of black. */
+	--wave: rgb(61 61 69 / 0.9);
+	--wave-progress: #3d3d45;
 
-	/* The spectrogram ramp, quiet to loud. The quiet end is the GROUND, not
-	   white: silence should be the colour of the paper. Monotonic in
-	   luminance - a ramp that is not stops reading as "more ink is more
-	   energy" - and authored as hex, the form parseRgb reads back from a
-	   custom property. */
-	--gram-1: #fbfbfd;
+	/* The spectrogram ramp, quiet to loud. The quiet end is the LANE's own
+	   surface, not the page behind it: silence should be the colour of the
+	   lane it sits in, or the picture reads as a slightly different sheet
+	   laid over the panel. Monotonic in luminance - a ramp that is not stops
+	   reading as "more ink is more energy" - and authored as hex, the form
+	   parseRgb reads back from a custom property. */
+	--gram-1: #ffffff;
 	--gram-2: #b4b4ba;
 	--gram-3: #5a5a61;
 	--gram-4: #141418;
 
 	/* The cursor stays the accent: interaction, not data. */
-	--wave-cursor: rgb(88 56 224);
+	--wave-cursor: #8570ff;
 
 	--tick: rgb(0 0 0 / 0.18);
 	--tick-major: rgb(0 0 0 / 0.38);
@@ -93,7 +99,7 @@
 		--wave: rgb(217 184 119 / 0.32);
 		--wave-progress: #d9b877;
 
-		--gram-1: #0f0f12;
+		--gram-1: #16161a;
 		--gram-2: #4a3a26;
 		--gram-3: #9c7c4a;
 		--gram-4: #ecd9ac;
@@ -134,7 +140,7 @@
 	--wave: rgb(217 184 119 / 0.32);
 	--wave-progress: #d9b877;
 
-	--gram-1: #0f0f12;
+	--gram-1: #16161a;
 	--gram-2: #4a3a26;
 	--gram-3: #9c7c4a;
 	--gram-4: #ecd9ac;
@@ -186,14 +192,16 @@
 	   so they sit on the paper rather than reading cold against it - the
 	   ground is the white end of this ramp, and a neutral grey over a warm
 	   ground looks like a different picture laid on top. */
-	--wave: rgb(59 50 38 / 0.30);
-	--wave-progress: #3b3226;
+	/* As the light theme: dark, not black, with a lighter cursor over it. The
+	   grey keeps a trace of warmth so it belongs to the paper. */
+	--wave: rgb(74 65 54 / 0.9);
+	--wave-progress: #4a4136;
 
-	--gram-1: #f2e8d5;
+	--gram-1: #f9f2e4;
 	--gram-2: #b0a898;
 	--gram-3: #5e5850;
 	--gram-4: #1b1815;
-	--wave-cursor: rgb(95 93 157);
+	--wave-cursor: #8c88d6;
 
 	--tick: rgb(61 52 39 / 0.22);
 	--tick-major: rgb(61 52 39 / 0.45);

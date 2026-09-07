@@ -215,7 +215,7 @@
 		{#if channelsLabel}<span class="sub">{channelsLabel}</span>{/if}
 		<span class="sub">
 			{rangeDb} dB{shiftDb ? (shiftDb > 0 ? ` +${shiftDb}` : ` ${shiftDb}`) : ''} ·
-			{levels ? `${levels} levels` : 'smooth'}
+			{levels ? `${levels} levels` : 'smooth'}{gamma !== 1 ? ` · γ ${gamma}` : ''}
 		</span>
 	</div>
 	<div class="track" data-timeline>

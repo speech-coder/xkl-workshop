@@ -3,10 +3,13 @@
 	import TierLane, { type Interval } from '$lib/components/TierLane.svelte';
 	import TimeLane from '$lib/components/TimeLane.svelte';
 	import FormantLane from '$lib/components/FormantLane.svelte';
+	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
+	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
 	import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
 	import { wheelPixels } from '$lib/waveform/render';
+	import { decodeAtRate, type DecodedAudio } from '$lib/waveform/decode';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
 	import {
 		gotoMs,
@@ -34,8 +37,10 @@
 		frameIndexAt,
 		sliceWindowFits,
 		spectralSlice,
+		tiersFor,
 		type CorpusItem,
-		type Layer
+		type Layer,
+		type TierSet
 	} from '$lib/api/client';
 
 	/**
@@ -80,6 +85,9 @@
 	let laneWidth = $state(900);
 
 	let timeline = $state<TimelineState>(createTimeline(16000, 16000, 1000));
+	/** The manifest's rate, kept apart from the timeline so the decode effect
+	 *  does not re-run when the view moves. */
+	let pcmRate = $state(0);
 	let cursorSample = $state<number | null>(null);
 
 	// w and e in the original: the ends of the selected region.
@@ -98,7 +106,9 @@
 	let gramRangeDb = $state(50);
 	let gramShiftDb = $state(0);
 	let gramLevels = $state(0);
+	let gramGamma = $state(1);
 	const LEVEL_CYCLE = [0, 9, 5, 3];
+	const GRAM_DEFAULTS = { rangeDb: 50, shiftDb: 0, levels: 0, gamma: 1 };
 	/** 'u' cycles wideband and narrowband; see WINDOWS_MS. */
 	let gramWindowMs = $state(DEFAULT_WINDOW_MS);
 	let waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
@@ -111,7 +121,59 @@
 	 * a quarter of a second.
 	 */
 	let energyLayer = $state<Layer | null>(null);
+
+	/**
+	 * Annotation tiers, read from the Praat sidecars for display.
+	 *
+	 * A PLACEHOLDER: no identifiers are minted anywhere on this path, because
+	 * deciding them is O1 and W8 records that they cannot be retrofitted. The
+	 * keys below are array positions, good enough for a keyed each and
+	 * deliberately not an identity.
+	 */
+	let tierSets = $state<TierSet[]>([]);
+	let tierSetIndex = $state(0);
+
+	/**
+	 * The decoded PCM, owned here rather than by a lane.
+	 *
+	 * It used to live in WaveformLane, whose decode effect depended on
+	 * timeline.sampleRate - and the timeline object is replaced on every zoom,
+	 * scroll and cursor move, so the file was refetched and re-decoded far
+	 * more often than it changed: four times in ten seconds of ordinary use.
+	 * Owning it here also means the detail panel shares one decode rather than
+	 * fetching the same file a second time.
+	 */
+	let decoded = $state<DecodedAudio | null>(null);
+	let decodeError = $state<string | null>(null);
+
+	$effect(() => {
+		// Depends on the ITEM and the manifest rate, not on the timeline -
+		// that is the whole point.
+		const id = selected;
+		const rate = pcmRate;
+		if (!id || !rate) return;
+		const ac = new AbortController();
+		decoded = null;
+		decodeError = null;
+		decodeAtRate(audioUrl(id), rate, ac.signal)
+			.then((got) => (decoded = got))
+			.catch((e) => {
+				if (!ac.signal.aborted) decodeError = String(e);
+			});
+		return () => ac.abort();
+	});
 	let slice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+	/**
+	 * The raw DFT, fetched alongside the envelope so the two can be drawn
+	 * together as the Motif "Smoothed spectrum + DFT" view does. A second
+	 * request rather than a second field, because the service returns one
+	 * representation per call - and at 17 KB and 20 ms, debounced, that is
+	 * cheaper than widening its contract.
+	 */
+	let dftSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+	/** 'smoothed' or 'lpc': which envelope is drawn over the DFT. 'd' shows
+	 *  the DFT alone, which is the original's own d/s/l. */
+	let envelopeRep = $state<'smoothed' | 'lpc' | null>('smoothed');
 	/** Why there is no slice, when that is an ordinary fact rather than a fault. */
 	let sliceNote = $state<string | null>(null);
 
@@ -160,14 +222,22 @@
 		if (!selected) return;
 		error = null;
 		slice = null;
+		dftSlice = null;
 		sliceNote = null;
 		energyLayer = null;
+		tierSets = [];
+		tierSetIndex = 0;
 		cursorSample = null;
 		selectionStart = null;
 		selectionEnd = null;
+		tiersFor(selected)
+			.then((sets) => (tierSets = sets))
+			.catch(() => (tierSets = []));
+
 		analyze(selected, [{ type: 'energy' }])
 			.then((res) => {
 				const m = res._manifest;
+				pcmRate = m.pcm_sample_rate;
 				energyLayer = res.layers[0] ?? null;
 				timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, laneWidth);
 				// One synthetic tier until the tiers package exists, so the
@@ -260,6 +330,35 @@
 				gramLevels =
 					LEVEL_CYCLE[(LEVEL_CYCLE.indexOf(gramLevels) + 1) % LEVEL_CYCLE.length];
 				break;
+			// Multiplicative, so each press is the same proportional change
+			// whichever end of the range it starts from - a fixed step would
+			// be coarse near 0.3 and imperceptible near 3.
+			case 'gamma-down':
+				gramGamma = Math.max(0.3, Math.round((gramGamma / 1.25) * 100) / 100);
+				break;
+			case 'gamma-up':
+				gramGamma = Math.min(3, Math.round(gramGamma * 1.25 * 100) / 100);
+				break;
+			case 'spectrum-dft':
+				envelopeRep = null;
+				refreshSlice();
+				break;
+			case 'spectrum-smoothed':
+				envelopeRep = 'smoothed';
+				refreshSlice();
+				break;
+			case 'spectrum-lpc':
+				envelopeRep = 'lpc';
+				refreshSlice();
+				break;
+			case 'reset-gram':
+				({
+					rangeDb: gramRangeDb,
+					shiftDb: gramShiftDb,
+					levels: gramLevels,
+					gamma: gramGamma
+				} = GRAM_DEFAULTS);
+				break;
 			case 'cycle-window':
 				gramWindowMs = nextWindowMs(gramWindowMs);
 				break;
@@ -348,6 +447,11 @@
 		seek(xToSample(timeline, event.clientX - rect.left));
 	}
 
+	/** Re-ask for the slice at the current cursor, after changing what is shown. */
+	function refreshSlice() {
+		if (cursorSample !== null) seek(cursorSample);
+	}
+
 	function promptForTime() {
 		const answer = window.prompt('Move cursor to time (ms)');
 		if (answer === null) return;
@@ -359,6 +463,33 @@
 		const before: NavState = { timeline, cursorSample: cursorSample ?? 0, selectionStart, selectionEnd };
 		applyNav(gotoMs(before, ms, laneWidth), before.cursorSample);
 	}
+
+	/**
+	 * The chosen annotation set, as lanes.
+	 *
+	 * Seconds become samples HERE, where the manifest rate is known - the
+	 * reader returns the TextGrid's own unit and does not guess at a rate.
+	 * Empty intervals are kept as gaps rather than drawn: Praat writes silence
+	 * as an unlabelled interval, and drawing those would fill the lane with
+	 * empty boxes that look like annotations.
+	 */
+	let labelTiers = $derived.by(() => {
+		const set = tierSets[tierSetIndex];
+		if (!set || !timeline.sampleRate) return [];
+		return set.tiers.map((tier) => ({
+			name: tier.name,
+			intervals: tier.intervals
+				.filter((iv) => iv.text.trim() !== '')
+				.map((iv, i) => ({
+					// A positional key, NOT an identity. W8's ids are the
+					// importer's to mint (O1) and must not be invented here.
+					id: `${set.source}:${tier.name}:${i}`,
+					start_sample: Math.round(iv.t0_s * timeline.sampleRate),
+					end_sample: Math.round(iv.t1_s * timeline.sampleRate),
+					label: iv.text
+				}))
+		}));
+	});
 
 	/** Energy at the instant under the cursor, not at the start of its box. */
 	let energyReadout = $derived.by(() => {
@@ -448,12 +579,25 @@
 		// readout would disagree with the cursor.
 		const token = ++sliceToken;
 		try {
-			const got = await spectralSlice(selected, sampleToMs(timeline, sample), {
-				window_ms: SLICE_WINDOW_MS,
-				representation: 'smoothed'
-			});
+			// Both curves for one cursor position, in parallel: the envelope
+			// carries the peaks and the DFT is the detail drawn behind it.
+			const [envelope, dft] = await Promise.all([
+				envelopeRep
+					? spectralSlice(selected, sampleToMs(timeline, sample), {
+							window_ms: SLICE_WINDOW_MS,
+							representation: envelopeRep
+						})
+					: Promise.resolve(null),
+				spectralSlice(selected, sampleToMs(timeline, sample), {
+					window_ms: SLICE_WINDOW_MS,
+					representation: 'dft'
+				})
+			]);
 			if (token === sliceToken) {
-				slice = got;
+				// The envelope is the authority on peaks, f0 and rms; the DFT
+				// call returns no peaks at all.
+				slice = envelope ?? dft;
+				dftSlice = dft;
 				sliceNote = null;
 				error = null;
 			}
@@ -502,58 +646,126 @@
 	{#if selected}
 		<!-- One wheel handler for the whole stack: every lane shows the same
 		     instant, so every lane should answer the wheel. -->
-		<div class="lanes" onwheel={onWheel} onclick={onLaneClick} role="presentation">
-				<WaveformLane
-				bind:this={waveform}
-				audioUrl={audioUrl(selected)}
-				{timeline}
-				gutter="{GUTTER_PX}px"
-				themeKey={themeMode}
-				onTrackWidth={setLaneWidth}
-				windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
-				{cursorSample}
-				{selectionStart}
-				{selectionEnd}
-			/>
+		<!-- Two columns: time on the left, frequency on the right.
+		     They are NOT equal. The left column's lanes are time axes whose
+		     resolution IS their width - the spectrogram asks for one frame per
+		     pixel - while the right column's plots are frequency against dB
+		     and want height instead. Below the breakpoint the grid collapses
+		     to one column: at phone width, two of anything is two things too
+		     narrow to read.
 
-			<SpectrogramLane
-				item={selected}
-				{timeline}
-				width={laneWidth}
-				{cursorSample}
-				gutter="{GUTTER_PX}px"
-				themeKey={themeMode}
-				rangeDb={gramRangeDb}
-				windowMs={gramWindowMs}
-			/>
-
-			<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
-
-			{#each tiers as tier (tier.name)}
-				<TierLane
-					name={tier.name}
-					intervals={tier.intervals}
+		     One wheel and one click handler for the whole grid, since every
+		     panel shows the same instant. -->
+		<div class="workspace" onwheel={onWheel} onclick={onLaneClick} role="presentation">
+			<div class="lanes">
+					<WaveformLane
+					bind:this={waveform}
+					audioUrl={audioUrl(selected)}
 					{timeline}
+					gutter="{GUTTER_PX}px"
+					themeKey={themeMode}
+					{decoded}
+					error={decodeError}
+					onTrackWidth={setLaneWidth}
+					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
+					{cursorSample}
+					{selectionStart}
+					{selectionEnd}
+				/>
+
+				<SpectrogramLane
+					item={selected}
+					{timeline}
+					width={laneWidth}
 					{cursorSample}
 					gutter="{GUTTER_PX}px"
-					readout={tier.name === 'energy' ? energyReadout : null}
-					onSelect={(iv) => seek(iv.start_sample)}
+					themeKey={themeMode}
+					rangeDb={gramRangeDb}
+					windowMs={gramWindowMs}
 				/>
-			{/each}
 
-			{#if slice}
-				<FormantLane
-					f0Hz={slice.f0_hz}
-					peaks={slice.peaks}
-					rmsDb={slice.rms_db}
-					representation={slice._manifest.representation}
+				<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
+
+				{#each tiers as tier (tier.name)}
+					<TierLane
+						name={tier.name}
+						intervals={tier.intervals}
+						{timeline}
+						{cursorSample}
+						gutter="{GUTTER_PX}px"
+						readout={tier.name === 'energy' ? energyReadout : null}
+						onSelect={(iv) => seek(iv.start_sample)}
+					/>
+				{/each}
+
+				<!-- Placeholder: labels read from the Praat sidecars for
+				     display only. Nothing here mints an identifier - that is
+				     the importer's decision (O1), and W8 records that ids
+				     cannot be retrofitted. -->
+				{#each labelTiers as tier (tier.name)}
+					<TierLane
+						name={tier.name}
+						intervals={tier.intervals}
+						{timeline}
+						{cursorSample}
+						gutter="{GUTTER_PX}px"
+						onSelect={(iv) => seek(iv.start_sample)}
+					/>
+				{/each}
+
+				{#if tierSets.length > 1}
+					<p class="hint">
+						{tierSets.length} annotation levels ·
+						<select bind:value={tierSetIndex}>
+							{#each tierSets as set, i (set.source)}
+								<option value={i}>{set.source}</option>
+							{/each}
+						</select>
+						{#if tierSets[tierSetIndex]?.point_tiers_skipped}
+							· {tierSets[tierSetIndex].point_tiers_skipped} point tiers not shown
+						{/if}
+					</p>
+				{/if}
+
+				{#if slice}
+					<FormantLane
+						f0Hz={slice.f0_hz}
+						peaks={slice.peaks}
+						rmsDb={slice.rms_db}
+						representation={slice._manifest.representation}
+						gutter="{GUTTER_PX}px"
+					/>
+				{:else if sliceNote}
+					<p class="hint">{sliceNote}</p>
+				{:else}
+					<p class="hint">Click a lane, or press <kbd>?</kbd> for the keyboard commands.</p>
+				{/if}
+			</div>
+
+			<div class="lanes">
+				<SpectrumLane
+					dft={dftSlice?.spectrum ?? null}
+					envelope={envelopeRep ? (slice?.spectrum ?? null) : null}
+					envelopeName={envelopeRep ?? 'none'}
+					peaks={envelopeRep ? (slice?.peaks ?? []) : []}
+					f0Hz={slice?.f0_hz ?? 0}
+					sampleRate={timeline.sampleRate}
+					windowMs={SLICE_WINDOW_MS}
 					gutter="{GUTTER_PX}px"
+					themeKey={themeMode}
+					note={dftSlice ? null : (sliceNote ?? 'Click a lane to analyse that instant.')}
 				/>
-			{:else if sliceNote}
-				<p class="hint">{sliceNote}</p>
-			{:else}
-				<p class="hint">Click the waveform, or press <kbd>?</kbd> for the keyboard commands.</p>
-			{/if}
+
+				<DetailLane
+					{decoded}
+					sampleRate={timeline.sampleRate}
+					totalSamples={timeline.totalSamples}
+					{cursorSample}
+					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
+					gutter="{GUTTER_PX}px"
+					themeKey={themeMode}
+				/>
+			</div>
 		</div>
 	{/if}
 </main>
@@ -566,8 +778,17 @@
 		flex-direction: column;
 		gap: 0.75rem;
 		padding: 1.25rem;
-		max-width: 1100px;
+		/* Was 1100px, which is narrower than the breakpoint the two-column
+		   grid needs - the columns could never have appeared. The page is as
+		   wide as the window now, since two panels of lanes want the room. */
+		max-width: 1800px;
 		margin: 0 auto;
+	}
+	@media (max-width: 640px) {
+		main {
+			padding: 0.6rem;
+			gap: 0.5rem;
+		}
 	}
 	header {
 		display: flex;
@@ -616,10 +837,26 @@
 		color: var(--danger);
 		font-size: 0.85rem;
 	}
+	/* Two columns above the breakpoint, one below it. minmax(0, …) rather
+	   than a bare fraction: without it a canvas refuses to shrink past its
+	   intrinsic width and the grid overflows the page instead of dividing it,
+	   which is the usual way a responsive grid fails on a phone. */
+	.workspace {
+		display: grid;
+		gap: 0.75rem;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	@media (min-width: 1100px) {
+		.workspace {
+			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+			align-items: start;
+		}
+	}
 	.lanes {
 		display: flex;
 		flex-direction: column;
 		gap: 0.75rem;
+		min-width: 0;
 	}
 	.hint {
 		color: var(--muted);

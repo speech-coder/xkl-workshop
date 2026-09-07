@@ -242,6 +242,7 @@ describe('the help list matches what is implemented', () => {
 		const candidates = [
 			'b', 'f', 'B', 'F', 'w', 'e', 'W', 'E', '^', '1', '2', 'J',
 			't', 'p', 'P', '0', '?', ' ', ',', '.',
+			'u', '[', ']', 'g', '{', '}', 'G', 'd', 's', 'l',
 			'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'
 		];
 		const undocumented = candidates.filter(

@@ -70,3 +70,38 @@ describe('the wheel and the click are bound once', () => {
 		expect(route).toContain("closest('button, a, input, select, textarea')");
 	});
 });
+
+/**
+ * The formant text and the spectrum plot must describe the same peaks.
+ *
+ * They read one array from one slice, so the DATA cannot disagree - but the
+ * text used to be truncated to four while the plot marked every peak, and at
+ * many instants there are five or six. A reader matching arrows to labels
+ * would have found two arrows with no chip.
+ */
+describe('the formant list and the spectrum markers agree', () => {
+	const route = readFileSync(ROUTE, 'utf8');
+
+	it('both read the same slice', () => {
+		expect(route).toContain('peaks={slice.peaks}');
+		expect(route).toContain('peaks={envelopeRep ? (slice?.peaks ?? []) : []}');
+	});
+
+	it('the formant lane no longer truncates by default', () => {
+		// maxFormants 0 means "all". A non-zero default would silently
+		// reintroduce the mismatch.
+		expect(read('FormantLane.svelte')).toMatch(/maxFormants = 0\b/);
+	});
+
+	it('the plot labels its markers in the same order', () => {
+		// F1..Fn ascending, which is how the formant lane numbers them.
+		expect(read('SpectrumLane.svelte')).toContain('`F${i + 1}`');
+	});
+
+	it('DFT-only shows no peaks in either place', () => {
+		// The dft representation returns none, and the plot is passed an
+		// empty array explicitly - so neither invents markers the other
+		// cannot label.
+		expect(route).toContain('envelopeRep ? (slice?.peaks ?? []) : []');
+	});
+});

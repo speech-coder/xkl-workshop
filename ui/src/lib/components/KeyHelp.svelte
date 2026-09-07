@@ -12,7 +12,7 @@
 	 */
 	let { open = false, onClose = () => {} }: { open?: boolean; onClose?: () => void } = $props();
 
-	const GROUPS = ['Move', 'Zoom', 'Select', 'Audio', 'Spectrogram', 'Mouse', 'Help'];
+	const GROUPS = ['Move', 'Zoom', 'Select', 'Audio', 'Spectrum', 'Spectrogram', 'Mouse', 'Help'];
 	const byGroup = (g: string): Binding[] => BINDINGS.filter((b) => b.group === g);
 </script>
 

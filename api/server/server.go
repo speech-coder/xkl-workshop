@@ -12,13 +12,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
 	"github.com/speech-coder/xkl-workshop/api/registry"
+	"github.com/speech-coder/xkl-workshop/api/tiers"
 )
 
 type Server struct {
@@ -51,6 +54,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/services", s.services)
 	mux.HandleFunc("GET /api/corpus", s.listCorpus)
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
+	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
 	mux.HandleFunc("POST /api/analyze", s.analyze)
 	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
 	return s.withLogging(mux)
@@ -203,6 +207,70 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	http.ServeContent(w, r, "audio.wav", time.Time{}, bytes.NewReader(wav))
+}
+
+// tiers returns the annotation tiers beside an item, read from its Praat
+// TextGrid sidecars.
+//
+// PROVISIONAL. This is a reader for DISPLAY: it mints no identifiers and
+// writes nothing back. The importer proper is O1 in docs/decisions.md, still
+// open, because a round-trip has to reconcile Praat's model with W8's stable
+// per-annotation ids - and W8 records that those cannot be retrofitted.
+// Minting them here would settle that question by accident.
+//
+// Unlike a waveform container, an annotation format IS this layer's business:
+// the tier module lives in the workshop, not in the DSP service.
+func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
+	path, err := s.corpus.Resolve(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such item", err.Error())
+		return
+	}
+
+	// Sidecars are <base>*.TextGrid: the corpus names annotation levels by
+	// suffix - _LEXI, _LEXI_LM, _LEXI_LMm_VGm_C_N_G - so one waveform has
+	// several, and which to show is the reader's choice rather than ours.
+	base := strings.TrimSuffix(path, filepath.Ext(path))
+	matches, err := filepath.Glob(base + "*.TextGrid")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot scan for tiers", err.Error())
+		return
+	}
+	sort.Strings(matches)
+
+	type set struct {
+		Source     string       `json:"source"`
+		Tiers      []tiers.Tier `json:"tiers"`
+		PointTiers int          `json:"point_tiers_skipped"`
+		XMaxS      float64      `json:"xmax_s"`
+	}
+	out := struct {
+		Sets []set `json:"sets"`
+	}{Sets: []set{}}
+
+	for _, m := range matches {
+		fh, err := os.Open(m)
+		if err != nil {
+			continue
+		}
+		parsed, perr := tiers.Parse(fh)
+		fh.Close()
+		if perr != nil {
+			// One unreadable level must not deny the others: a corpus can
+			// hold a file written by something else entirely.
+			s.log.Warn("skipping unreadable TextGrid", "file", m, "err", perr)
+			continue
+		}
+		rel, _ := filepath.Rel(filepath.Dir(path), m)
+		out.Sets = append(out.Sets, set{
+			Source:     filepath.ToSlash(rel),
+			Tiers:      parsed.Tiers,
+			PointTiers: parsed.PointTiers,
+			XMaxS:      parsed.XMax,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, out)
 }
 
 // analyze forwards to whichever service offers the requested analyzer, with

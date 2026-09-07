@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
-	import { decodeAtRate, type DecodedAudio } from '../waveform/decode';
+	import type { DecodedAudio } from '../waveform/decode';
 	import {
 		amplitudeTicks,
 		bridgeColumns,
@@ -39,6 +39,8 @@
 		timeline,
 		height = 160,
 		themeKey = '',
+		decoded = null,
+		error = null,
 		name = 'waveform',
 		gutter = '7rem',
 		cursorSample = null,
@@ -46,7 +48,6 @@
 		selectionEnd = null,
 		windowSamples = 0,
 
-		onReady = () => {},
 		onTrackWidth = (_px: number) => {}
 	}: {
 		audioUrl: string;
@@ -56,6 +57,12 @@
 		 *  palette. A canvas takes colours as strings and cannot follow a CSS
 		 *  variable on its own. */
 		themeKey?: string;
+		/** Decoded PCM, owned by the route. Decoding here meant re-running it
+		 *  on every view change - the timeline object is replaced on each zoom,
+		 *  scroll and cursor move - and a second waveform panel would have
+		 *  decoded the same file again. One decode per file, shared. */
+		decoded?: DecodedAudio | null;
+		error?: string | null;
 		name?: string;
 		gutter?: string;
 		cursorSample?: number | null;
@@ -63,42 +70,18 @@
 		selectionEnd?: number | null;
 		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
 		windowSamples?: number;
-
-		onReady?: () => void;
 		onTrackWidth?: (px: number) => void;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let audio = $state<HTMLAudioElement | null>(null);
 	let trackWidth = $state(0);
-	let decoded = $state<DecodedAudio | null>(null);
-	let error = $state<string | null>(null);
 	let stopAt = $state<number | null>(null);
 
 	$effect(() => {
 		if (trackWidth > 0) onTrackWidth(trackWidth);
 	});
 
-	// Decode whenever the file changes, at the timeline's rate so that index i
-	// is sample i. The controller aborts a decode still running when the
-	// selection moves on, so a slow file cannot overwrite a newer one.
-	$effect(() => {
-		const url = audioUrl;
-		const rate = timeline.sampleRate;
-		if (!url || !rate) return;
-		const ac = new AbortController();
-		decoded = null;
-		error = null;
-		decodeAtRate(url, rate, ac.signal)
-			.then((got) => {
-				decoded = got;
-				onReady();
-			})
-			.catch((e) => {
-				if (!ac.signal.aborted) error = String(e);
-			});
-		return () => ac.abort();
-	});
 
 	/**
 	 * Colours still live in the stylesheet; a canvas needs concrete strings, so
@@ -286,7 +269,11 @@
 
 </script>
 
-<audio bind:this={audio} src={audioUrl} preload="auto" ontimeupdate={onTimeUpdate}></audio>
+<!-- preload="none": the route already fetches and decodes this file to draw
+     it, and an eager audio element fetched it twice more - a range probe and
+     the whole thing - for a playback that may never happen. It loads on the
+     first p, P or space instead. -->
+<audio bind:this={audio} src={audioUrl} preload="none" ontimeupdate={onTimeUpdate}></audio>
 
 <div class="lane" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>

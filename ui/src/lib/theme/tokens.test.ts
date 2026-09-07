@@ -155,3 +155,25 @@ describe('the spectrogram ramps', () => {
 		});
 	}
 });
+
+/**
+ * The spectrogram's quiet end must be the LANE's own surface.
+ *
+ * It started at the page ground instead, which made an empty spectrogram read
+ * as a slightly different sheet laid over its panel - subtle on the dark
+ * theme, plainly visible on sand where the two differ by more.
+ */
+describe('the spectrogram ramp starts at the lane surface', () => {
+	function token(selector: string, name: string): string {
+		const body = block(css, selector);
+		const m = body.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+		if (!m) throw new Error(`${selector} has no ${name}`);
+		return m[1].trim().toLowerCase();
+	}
+
+	for (const [name, selector] of Object.entries(PALETTES)) {
+		it(`${name} shades from --surface`, () => {
+			expect(token(selector, '--gram-1')).toBe(token(selector, '--surface'));
+		});
+	}
+});
