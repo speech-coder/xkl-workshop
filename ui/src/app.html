@@ -5,6 +5,12 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
 		<title>xklab</title>
+		<!-- In app.html rather than a route's <svelte:head>: the browser asks
+		     for the icon with its first request, and a link added at hydration
+		     arrives long after that. Served from static/ rather than imported,
+		     because Vite inlines an asset this small as a base64 data: URI, and
+		     the media query inside it wants a document the browser fetches. -->
+		<link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/xklab-icon.svg" />
 		<script>
 			// Applied before first paint so the page never flashes the wrong
 			// theme. Deliberately tiny and deliberately inline: a stylesheet

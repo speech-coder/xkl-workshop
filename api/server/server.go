@@ -20,6 +20,7 @@ import (
 
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/logging"
 	"github.com/speech-coder/xkl-workshop/api/registry"
 	"github.com/speech-coder/xkl-workshop/api/tiers"
 )
@@ -30,17 +31,21 @@ type Server struct {
 	reg    *registry.Registry
 	log    *slog.Logger
 	client *http.Client
+
+	logPolicy logging.Policy
 }
 
 // New takes its dependencies rather than building them, so a test can supply
 // a corpus in a temp directory and a registry pointing at a stub.
-func New(cfg config.Config, c *corpus.Corpus, r *registry.Registry, log *slog.Logger) *Server {
+func New(cfg config.Config, c *corpus.Corpus, r *registry.Registry, log *slog.Logger,
+	policy logging.Policy) *Server {
 	return &Server{
-		cfg:    cfg,
-		corpus: c,
-		reg:    r,
-		log:    log,
-		client: &http.Client{Timeout: cfg.ServiceTimeout},
+		cfg:       cfg,
+		corpus:    c,
+		reg:       r,
+		log:       log,
+		client:    &http.Client{Timeout: cfg.ServiceTimeout},
+		logPolicy: policy,
 	}
 }
 
@@ -60,26 +65,65 @@ func (s *Server) Routes() http.Handler {
 	return s.withLogging(mux)
 }
 
+// withLogging logs what someone would act on, and nothing else.
+//
+// "What someone would act on" is the policy in package logging, not a level on
+// the slog handler: the handler stays at Info so that startup messages survive
+// at every level, and this decides per request. Which severity a request gets
+// comes from the request - failed, slow, or big - so `warn` means the requests
+// something could be wrong with rather than an arbitrary subset.
 func (s *Server) withLogging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		// Log only what someone would act on: method, path, status, duration.
-		s.log.Info("request",
+
+		facts := logging.Facts{
+			Status:        rec.status,
+			Elapsed:       time.Since(start),
+			RequestBytes:  max(r.ContentLength, 0), // -1 when unknown
+			ResponseBytes: rec.bytes,
+		}
+		if !s.logPolicy.ShouldLog(facts) {
+			return
+		}
+		args := []any{
 			"method", r.Method, "path", r.URL.Path,
-			"status", rec.status, "ms", time.Since(start).Milliseconds())
+			"status", facts.Status, "ms", facts.Elapsed.Milliseconds(),
+			"bytes", facts.ResponseBytes,
+		}
+		if why := s.logPolicy.Reason(facts); why != "" {
+			args = append(args, "why", why)
+		}
+		switch s.logPolicy.Classify(facts) {
+		case logging.Error:
+			s.log.Error("request", args...)
+		case logging.Warn:
+			s.log.Warn("request", args...)
+		default:
+			s.log.Info("request", args...)
+		}
 	})
 }
 
+// statusRecorder also counts bytes, because "the response was enormous" is one
+// of the three things that make a request worth a line, and net/http offers no
+// way to ask after the fact.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -4,17 +4,50 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Start here
 
-**[`docs/decisions.md`](docs/decisions.md)** is the master record — W1–W22, plus
-the open questions. Read it before changing anything structural. Several
-entries are decisions that **cannot be retrofitted**; W8 above all, because
-annotations created without stable ids are permanently unmergeable.
+Two services and a SPA, in one repository. `xkl-ws` (separate repo) does the
+DSP; `api/` orchestrates and owns the corpus and annotations; `ui/` is the
+SvelteKit SPA. Design decisions are **W1–W28** in `docs/decisions.md`; the DSP
+service's are **C1–C17** in `xkl-ws/docs/xkl-ws-implementation.md`. Read those
+before changing anything they cover — several were reversed once and the
+reasoning is recorded.
 
-[`docs/design-review.md`](docs/design-review.md) is the reasoning behind those
-decisions and a snapshot of where the project stood when it started. It also
-lists the defects in
-[`docs/xkl-workshop-proposed-implementation.md`](docs/xkl-workshop-proposed-implementation.md),
-which is the **original sketch, not a specification** — parts of its code do not
-run against current versions. Treat it as intent.
+### What works today
+
+- **Corpus** — a folder of files. Waveforms at 10, 16 and 44.1 kHz, in RIFF
+  and the native Klatt container (specified in
+  `xkl-ws/docs/klatt-wav-format.md`, documented nowhere else public).
+- **Lanes**, all on one timeline (W6), all answering the cursor: waveform,
+  spectrogram, time axis, energy, annotation tiers, and — in the right-hand
+  column — the spectrum at the cursor and a detail waveform with the analysis
+  window drawn over it.
+- **Keyboard navigation** taken from the Motif application's own menu tables:
+  `b`/`f`/`B`/`F`, the arrows, `t`, `w`/`e`/`W`/`E`/`^`/`1`/`2`/`J`, `p`/`P`/`0`,
+  `d`/`s`/`l`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists them, and a
+  test asserts the list and the dispatcher cannot disagree in either direction.
+- **Three themes**, with the data palette per theme and the invariants tested
+  (W28).
+- **`./dev.sh`** starts all three services in one terminal.
+
+### What is a placeholder
+
+- **Annotation tiers** are read from Praat `TextGrid` sidecars **for display
+  only**. Nothing on that path mints an identifier, because that is O1 and W8
+  records that stable per-annotation ids cannot be retrofitted.
+- **Point tiers** (Praat `TextTier`) are counted and not drawn — they are marks
+  rather than spans.
+- The **energy tier** is synthetic, decimated from the energy layer for
+  something to align against.
+
+### Habits this project has paid for
+
+- **A test is not done until something known-bad fails it.** Several here were
+  written, injected with the defect they exist to catch, and kept only after
+  watching them fail.
+- **A green suite proves nothing unless you know what ran.** A block of tests
+  was once deleted along with the code it covered; the suite stayed green.
+- **Measure at the boundary rather than deriving.** Lane width, colours and
+  sample rates all come from what the DOM or the manifest reports. Computing
+  them from something else has been wrong every time it was tried.
 
 ## Commands
 
@@ -163,7 +196,14 @@ Two habits worth keeping, both learned the hard way in `xkl-ws`:
 
 ## Open
 
-Neither is urgent; both are recorded so they are not rediscovered.
+None is urgent; all are recorded so they are not rediscovered.
+
+- **The TextGrid reader is display-only (O1).** It parses interval tiers and
+  mints no identifiers. The importer proper has to decide how Praat's model
+  reconciles with W8's stable per-annotation ids — and W8 records that those
+  cannot be retrofitted, so whatever the importer mints is what the corpus is
+  stuck with. Point tiers are counted and not drawn; the richest LaMIT level
+  has eight.
 
 - **Two unanswered questions about the Klatt container**, recorded in full at
   `xkl-ws/docs/klatt-wav-format.md` §10. No version-1 file exists anywhere in

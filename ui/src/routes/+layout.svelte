@@ -1,14 +1,13 @@
 <script lang="ts">
-	import favicon from '$lib/assets/favicon.svg';
 	// The palette, loaded once for the whole app. Nothing below this point
 	// hardcodes a colour.
 	import '$lib/theme/theme.css';
 
+	// The favicon is declared in app.html, not here. A <svelte:head> link only
+	// exists after hydration, which is far too late for the icon the browser
+	// asks for with its first request.
+
 	let { children } = $props();
 </script>
-
-<svelte:head>
-	<link rel="icon" href={favicon} />
-</svelte:head>
 
 {@render children()}

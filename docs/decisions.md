@@ -200,6 +200,112 @@ which is where it stays.
 
 ---
 
+#### W23 — The lanes are one picture: one timeline, one cursor, one gesture handler
+
+Every lane on the shared time axis renders through W6's `TimelineState` and
+shows the same instant. Three rules follow, and each was learned by breaking
+it:
+
+- **A lane is anything that can say where it starts and how many samples a
+  pixel covers.** The detail panel builds its *own* `TimelineState`, centred on
+  the cursor at a fixed span, and every drawing helper works unchanged. Nothing
+  in it duplicates the waveform lane's geometry.
+- **Gestures bind once, on the stack.** The wheel and the click were each bound
+  in whichever lane was written first, so only the waveform answered them. Bound
+  in two places they would fire twice for one notch. A structural test asserts
+  `onwheel` appears exactly once in the tree and that no lane seeks on its own
+  click.
+- **A lane whose x axis is time carries `data-timeline` and draws the cursor.**
+  The click handler finds the track through that attribute rather than by
+  subtracting gutters from the page, and a test asserts every marked lane both
+  accepts a cursor and draws one — accepting the prop and ignoring it is the
+  state the tier lanes were in for weeks. The formant and spectrum panels are
+  deliberately unmarked: their x axis is not time.
+
+#### W24 — Two columns: time on the left, frequency on the right, not equal
+
+The Motif application floats its windows; this docks them. The split is **3fr /
+2fr**, not 50/50, because the halves want opposite things: the left column's
+lanes are time axes whose resolution *is* their width — the spectrogram asks for
+one frame per pixel — while the spectrum plot is frequency against dB and wants
+height. Equal columns would cost the lanes a third of their time resolution to
+give the spectrum width it has no use for.
+
+Below 1100px the grid collapses to one column. `minmax(0, 3fr)` rather than
+`3fr`: without it a canvas refuses to shrink past its intrinsic width and the
+grid overflows the page instead of dividing it.
+
+#### W25 — Display parameters are read off the original, not invented
+
+Where the port reproduces xkl, the *rendering* follows it too, and the values
+come from its source rather than from taste:
+
+| | From | Value |
+|---|---|---|
+| Waveform amplitude scale | `help.h:37` | `sample / 32767 × 9997.56` — why the axis reads 6000, not 19660 |
+| Analysis window overlay | `xklspec.c:1826` | `1 − cos(2πi/sizwin)` — a **Hann** window, though the code calls it Hamming |
+| Cursor label | `xspec_util.c:2363` | `"%.2f ms (%d)"` where the number is the **amplitude**, not the sample index |
+| Spectrogram window | `set_defaults()` | 6.4 ms — *wideband*; 25.6 ms narrowband is offered on `u` |
+| Spectrogram contrast | `xspec_util.c:428,1443` | linear stretch over `maxmag − minmag`, then **quantised to `numcol = 9` grey levels** |
+| Lighten / darken | `xkl.c:2647` | slides *both* ends by 2 dB — it is not a widening |
+| Key bindings | `xkl.c` `entries[]` | the Time, Spectrum and Audio menus verbatim |
+
+The quantisation is most of what makes the original's spectrogram look
+"stylised"; it is a posterise, not a gamma curve. Two things would have been
+wrong if taken from the names instead of the code: the window is Hann, and the
+parenthesised number in the cursor label is an amplitude.
+
+#### W26 — Contrast is anchored per file, not per view
+
+The spectrogram's shading window is anchored on the loudest value seen **for the
+file**, held across zooms, not on the maximum of the data in view. Anchoring per
+view loses the white background as you zoom in, because a narrow view spans less
+than the shading range is wide and nothing in it reaches the floor — measured at
+57% of cells near-white over a whole file and 0% over 40 ms of a vowel.
+
+The original does not have this because `minmag`/`maxmag` are absolute. A held
+anchor gives the same stability without asking anyone to choose dB values, and
+it is what makes two views of one file comparable at all. It resets when the
+*analysis* changes — window or DFT size produce different dB values — and never
+when the view changes.
+
+#### W27 — A request costs the width of the lane, not the length of the recording
+
+The spectrogram asks for the **visible range** at a hop matched to the zoom, and
+widens that hop until `frames × channels` fits a budget. So a request is the
+same size for six seconds or twenty minutes, and C13's inline limit is never
+approached. Channels grow with the sample rate (32 at 10 kHz, 256 at 44.1 kHz),
+so the budget binds only on wide views of high-rate material, which is the one
+case that cannot fit.
+
+The window stays at the original's 6.4 ms at every zoom; it is the **hop** that
+grows. That required relaxing `hop ≤ window` in the analyzer — a rule copied
+from energy without thinking, where it is right because a hop past the window
+would skip signal. For a picture, a hop longer than the window is decimation,
+which is exactly what the original does when drawing a long file into a finite
+display.
+
+#### W28 — Themes: three grounds, one data palette each, checked by test
+
+Sand, Light and Dark, chosen explicitly; `prefers-color-scheme` decides only the
+first view, before anyone has chosen. Every colour is a token defined in all
+four palette blocks, and tests enforce what cannot be seen by reading:
+
+- every `var(--x)` used anywhere is defined in **every** palette;
+- no component hardcodes a hex colour;
+- the spectrogram ramp is **monotonic in luminance** — if it dips, louder draws
+  lighter and the picture stops meaning "more ink is more energy", silently and
+  only in the theme someone edited;
+- the ramp's quiet end equals `--surface`, so an empty spectrogram is the colour
+  of the lane it sits in;
+- every ramp stop is authored as hex, because `getComputedStyle` returns a
+  *custom* property as authored — reading `--surface` gives `#f9f2e4`, and a
+  number regex finds `[9, 2, 4]` in it. That painted the whole lane black while
+  every test passed, because the tests only fed it `rgb()` strings.
+
+The paper themes draw in black with greyscale spectrograms, as the Motif
+application does. Colour is left to mean one thing: the cursor.
+
 ### Storage
 
 #### W10 — Corpora are folders of files; the database is never a blob store
@@ -639,6 +745,10 @@ Decide before the code that depends on them, not before v1 starts.
 ## 4. Deferred, deliberately
 
 Tauri and desktop packaging (W3) · accounts beyond W12 · the service registry
-beyond one hardcoded entry (O2) · Praat/TIMIT import-export (O1) · the
-spectrogram lane until W6's kernel is proven · `POST /synthesize` and everything
-KLSYN93.
+beyond one hardcoded entry (O2) · Praat/TIMIT import-export (O1 — a
+display-only TextGrid *reader* exists; it mints no ids) · `POST /synthesize`
+and everything KLSYN93.
+
+~~The spectrogram lane until W6's kernel is proven~~ — **done.** The kernel
+held: every lane added since renders through it, including one that builds its
+own `TimelineState`.

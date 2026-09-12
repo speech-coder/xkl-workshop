@@ -29,6 +29,8 @@
 		height = 36,
 		gutter = '7rem',
 		readout = null,
+		flushTop = false,
+		flushBottom = false,
 		onSelect = (_interval: Interval) => {}
 	}: {
 		name: string;
@@ -42,8 +44,18 @@
 		 *  a lane may draw a decimated view of the data while the readout must
 		 *  answer for the instant. */
 		readout?: string | null;
+		/** Stacked flush against the lane above or below: no rounded corner
+		 *  between them and one shared border, so a group of tiers reads as
+		 *  one block rather than as separate panels. */
+		flushTop?: boolean;
+		flushBottom?: boolean;
 		onSelect?: (interval: Interval) => void;
 	} = $props();
+
+	// The cursor, drawn as it is in the time lane: every lane on the shared
+	// axis should show the same instant, and a tier without it is the one
+	// place you cannot see where you are.
+	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
 
 	function isActive(iv: Interval): boolean {
 		return (
@@ -54,7 +66,12 @@
 	}
 </script>
 
-<div class="tier" style="height: {height}px">
+<div
+	class="tier"
+	class:flush-top={flushTop}
+	class:flush-bottom={flushBottom}
+	style="height: {height}px"
+>
 	<div class="name" style="flex-basis: {gutter}">
 		<span class="tier-name">{name}:</span>
 		<span class="tier-value">{readout ?? '—'}</span>
@@ -72,6 +89,9 @@
 				<span>{iv.label}</span>
 			</button>
 		{/each}
+		{#if cursorX !== null}
+			<div class="cursor" style="left: {cursorX}px"></div>
+		{/if}
 	</div>
 </div>
 
@@ -137,6 +157,25 @@
 		cursor: pointer;
 		overflow: hidden;
 		white-space: nowrap;
+	}
+	/* Above the intervals and ignoring the pointer, so a click still lands on
+	   the interval underneath rather than on the cursor. */
+	.cursor {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		background: var(--wave-cursor);
+		pointer-events: none;
+	}
+	.tier.flush-top {
+		border-top: 0;
+		border-top-left-radius: 0;
+		border-top-right-radius: 0;
+	}
+	.tier.flush-bottom {
+		border-bottom-left-radius: 0;
+		border-bottom-right-radius: 0;
 	}
 	.interval:hover {
 		background: var(--surface-hover);

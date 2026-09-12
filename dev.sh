@@ -9,6 +9,21 @@
 #
 # Ctrl-C stops all three.
 #
+# Log levels are per service, and they filter REQUESTS, not startup - every
+# service prints what it is and how it is configured whatever the level:
+#
+#   info    every request
+#   warn    only requests that failed, took over 500 ms, or moved over 1 MiB
+#   error   only requests that failed
+#
+#   WS_LOG_LEVEL=info ./dev.sh     turn xkl-ws back up for one run
+#   LOG_LEVEL=warn ./dev.sh        quieten everything at once
+#
+# xkl-ws defaults to warn here and the other two to info. It is the only one
+# being polled: the orchestrator asks it for /capabilities every five seconds
+# (capabilities_refresh in api/config.yaml), which at info is twelve lines a
+# minute saying nothing, for as long as the stack is up.
+#
 set -uo pipefail
 
 WORKSHOP=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -18,6 +33,13 @@ LOG_DIR=${LOG_DIR:-$WORKSHOP/logs}
 WS_PORT=${WS_PORT:-3000}
 API_PORT=${API_PORT:-8080}
 UI_PORT=${UI_PORT:-5173}
+
+# LOG_LEVEL, when set, is the default for all three; each can still be
+# overridden on its own.
+LOG_LEVEL=${LOG_LEVEL:-}
+WS_LOG_LEVEL=${WS_LOG_LEVEL:-${LOG_LEVEL:-warn}}
+API_LOG_LEVEL=${API_LOG_LEVEL:-${LOG_LEVEL:-info}}
+UI_LOG_LEVEL=${UI_LOG_LEVEL:-${LOG_LEVEL:-info}}
 
 pids=()
 names=()
@@ -55,7 +77,13 @@ check_port "$WS_PORT" xkl-ws WS
 check_port "$API_PORT" orchestrator API
 (( want_ui )) && check_port "$UI_PORT" vite UI
 
+# Every log is truncated at the start of a session, so a file never carries two
+# runs and never grows without bound across them. The whole directory rather
+# than just the files about to be written: a run with --no-ui would otherwise
+# leave the previous run's ui.log sitting there looking current, which is worse
+# than no log at all.
 mkdir -p "$LOG_DIR"
+rm -f "$LOG_DIR"/*.log
 
 # ------------------------------------------------------------------- launch
 #
@@ -64,10 +92,17 @@ mkdir -p "$LOG_DIR"
 # service looks silent for pages at a time, and anything still in the buffer is
 # lost when it is killed. That is not hypothetical: it is why xkl-ws appeared
 # to log nothing at all when its output was first captured to a file.
+#
+# XKL_LOG_LEVEL is passed in the environment rather than on a command line or in
+# a config file, because both back ends read the same variable and neither
+# config file should have to change to run one of them quieter for one session.
+# The UI is the exception: vite has its own --logLevel flag and no reason to
+# learn ours.
 start() {
-	local name=$1 colour=$2 dir=$3; shift 3
+	local name=$1 colour=$2 dir=$3 level=$4; shift 4
 	local log="$LOG_DIR/$name.log"
 	: > "$log"
+	XKL_LOG_LEVEL="$level" \
 	bash -c 'cd "$1" || exit 1; shift; exec stdbuf -oL -eL "$@"' _ "$dir" "$@" \
 		> >(tee -a "$log" | sed -u "s/^/${colour}[${name}]${c_off} /") 2>&1 &
 	pids+=("$!")
@@ -112,19 +147,25 @@ wait_for() {
 	return 1
 }
 
-printf '%sdev: logs -> %s%s\n' "$c_warn" "$LOG_DIR" "$c_off"
+printf '%sdev: logs -> %s (ws=%s api=%s ui=%s)%s\n' \
+	"$c_warn" "$LOG_DIR" "$WS_LOG_LEVEL" "$API_LOG_LEVEL" "$UI_LOG_LEVEL" "$c_off"
 
 # Order matters. The orchestrator discovers analyzers by calling /capabilities
 # at startup and then on a timer; starting it before xkl-ws answers means
 # "no DSP service is reachable" until the next refresh.
-start ws "$c_ws" "$WS_DIR" ./build/xkl-ws
+start ws "$c_ws" "$WS_DIR" "$WS_LOG_LEVEL" ./build/xkl-ws
 wait_for "http://localhost:$WS_PORT/health" xkl-ws
 
-start api "$c_api" "$WORKSHOP/api" ./xkl-workshop -config config.yaml
+start api "$c_api" "$WORKSHOP/api" "$API_LOG_LEVEL" ./xkl-workshop -config config.yaml
 wait_for "http://localhost:$API_PORT/api/health" orchestrator
 
 if (( want_ui )); then
-	start ui "$c_ui" "$WORKSHOP/ui" bun run dev
+	# Vite's own flag, and it does NOT share the rule above: at warn it also
+	# suppresses its startup banner, which is where the URL normally comes
+	# from. Hence the line below - dev.sh prints the URL itself, so "startup
+	# survives every level" stays true of this script even where vite drops it.
+	start ui "$c_ui" "$WORKSHOP/ui" "$UI_LOG_LEVEL" \
+		bun run dev --logLevel "$UI_LOG_LEVEL"
 	wait_for "http://localhost:$UI_PORT/" vite \
 		&& printf '%sdev: open http://localhost:%s/%s\n' "$c_ui" "$UI_PORT" "$c_off"
 fi

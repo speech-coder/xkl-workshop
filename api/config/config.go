@@ -40,6 +40,23 @@ type Config struct {
 
 	// Timeout for a single call to a DSP service.
 	ServiceTimeout time.Duration `yaml:"service_timeout"`
+
+	Log Log `yaml:"log"`
+}
+
+// Log configures per-request logging only. It does not gate startup messages:
+// those are logged at every level, because a log whose first lines are missing
+// cannot be interpreted at all. See package logging for the rule.
+type Log struct {
+	// info, warn or error. Empty means the default, and XKL_LOG_LEVEL
+	// overrides whatever is here.
+	Level string `yaml:"level"`
+
+	// Zero means the package default. Both are here rather than hardcoded
+	// because what counts as slow differs between a laptop and a deployment,
+	// and a threshold you cannot move is one people stop trusting.
+	Slow       time.Duration `yaml:"slow"`
+	LargeBytes int64         `yaml:"large_bytes"`
 }
 
 func Default() Config {

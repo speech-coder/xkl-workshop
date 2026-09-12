@@ -1,8 +1,9 @@
 <script lang="ts">
 	import WaveformLane from '$lib/components/WaveformLane.svelte';
-	import TierLane, { type Interval } from '$lib/components/TierLane.svelte';
+	import TierLane from '$lib/components/TierLane.svelte';
 	import TimeLane from '$lib/components/TimeLane.svelte';
 	import FormantLane from '$lib/components/FormantLane.svelte';
+	import TraceLane from '$lib/components/TraceLane.svelte';
 	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
@@ -34,7 +35,6 @@
 		ApiError,
 		audioUrl,
 		listCorpus,
-		frameIndexAt,
 		sliceWindowFits,
 		spectralSlice,
 		tiersFor,
@@ -113,14 +113,30 @@
 	let gramWindowMs = $state(DEFAULT_WINDOW_MS);
 	let waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
 
-	let tiers = $state<{ name: string; intervals: Interval[] }[]>([]);
 	/**
-	 * The full energy layer, kept alongside the decimated intervals the lane
-	 * draws. The readout answers for the frame the cursor is on; the boxes
-	 * show every twenty-fifth frame, so reading a box would be wrong by up to
-	 * a quarter of a second.
+	 * The energy contour, drawn as a line by TraceLane.
+	 *
+	 * It used to be decimated into text boxes - every twenty-fifth frame,
+	 * labelled in dB - which showed no contour at all and put a number on the
+	 * screen that was right for one instant in every twenty-five. The layer
+	 * was always fetched whole; only the drawing threw it away.
 	 */
 	let energyLayer = $state<Layer | null>(null);
+
+	/**
+	 * The F0 contour.
+	 *
+	 * Fetched SEPARATELY from energy, and that is deliberate. F0 is a newer
+	 * analyzer than this page: a service that does not offer it must cost us
+	 * the pitch lane and nothing else, where one combined request would take
+	 * the energy lane down with it. The extra round trip is nearly free -
+	 * xkl-ws caches decoded PCM by digest, so the second request does no
+	 * decoding at all.
+	 *
+	 * Zero is a reading (unvoiced), never a gap in the data, which is why the
+	 * lane is given gapBelow={0} rather than the layer being filtered here.
+	 */
+	let f0Layer = $state<Layer | null>(null);
 
 	/**
 	 * Annotation tiers, read from the Praat sidecars for display.
@@ -225,6 +241,7 @@
 		dftSlice = null;
 		sliceNote = null;
 		energyLayer = null;
+		f0Layer = null;
 		tierSets = [];
 		tierSetIndex = 0;
 		cursorSample = null;
@@ -234,22 +251,29 @@
 			.then((sets) => (tierSets = sets))
 			.catch(() => (tierSets = []));
 
-		analyze(selected, [{ type: 'energy' }])
+		const item = selected;
+		analyze(item, [{ type: 'energy' }])
 			.then((res) => {
 				const m = res._manifest;
 				pcmRate = m.pcm_sample_rate;
-				energyLayer = res.layers[0] ?? null;
+				// By type, not by position: the service is free to return
+				// layers in any order, and reading index 0 is a bug that only
+				// appears once a second analysis is added to the request.
+				energyLayer = res.layers.find((l) => l.type === 'energy') ?? null;
 				timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, laneWidth);
-				// One synthetic tier until the tiers package exists, so the
-				// alignment claim has something to align against.
-				tiers = [
-					{
-						name: 'energy',
-						intervals: energyToIntervals(res.layers[0])
-					}
-				];
 			})
 			.catch((e) => (error = String(e)));
+
+		// Optional, and failing quietly on purpose: an older DSP service does
+		// not have this analyzer, and the right outcome there is a page
+		// missing one lane rather than a red error over a page that otherwise
+		// works. W22 - what a service can do is discovered, not assumed.
+		analyze(item, [{ type: 'f0' }])
+			.then((res) => {
+				if (item !== selected) return;
+				f0Layer = res.layers.find((l) => l.type === 'f0') ?? null;
+			})
+			.catch(() => (f0Layer = null));
 	});
 
 	/**
@@ -491,12 +515,6 @@
 		}));
 	});
 
-	/** Energy at the instant under the cursor, not at the start of its box. */
-	let energyReadout = $derived.by(() => {
-		if (!energyLayer || cursorSample === null) return null;
-		const i = frameIndexAt(energyLayer, cursorSample);
-		return i === null ? null : `${energyLayer.values[i]} dB`;
-	});
 
 	/**
 	 * Adopt a measured width, and keep the view valid against it.
@@ -522,19 +540,6 @@
 		timeline = wasWhole
 			? createTimeline(timeline.sampleRate, timeline.totalSamples, px)
 			: clampScroll(clampZoom(timeline, px), px);
-	}
-
-	function energyToIntervals(layer: { t0: number[]; values: number[]; hop_samples: number }) {
-		const out: Interval[] = [];
-		for (let i = 0; i < layer.t0.length; i += 25) {
-			out.push({
-				id: `e${layer.t0[i]}`,
-				start_sample: layer.t0[i],
-				end_sample: layer.t0[i] + layer.hop_samples * 25,
-				label: `${layer.values[i]} dB`
-			});
-		}
-		return out;
 	}
 
 	/**
@@ -686,32 +691,56 @@
 
 				<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
 
-				{#each tiers as tier (tier.name)}
-					<TierLane
-						name={tier.name}
-						intervals={tier.intervals}
-						{timeline}
-						{cursorSample}
-						gutter="{GUTTER_PX}px"
-						readout={tier.name === 'energy' ? energyReadout : null}
-						onSelect={(iv) => seek(iv.start_sample)}
-					/>
-				{/each}
+				<TraceLane
+					name="energy"
+					layer={energyLayer}
+					{timeline}
+					width={laneWidth}
+					{cursorSample}
+					gutter="{GUTTER_PX}px"
+					unit="dB"
+					themeKey={themeMode}
+					note={energyLayer ? null : 'No energy layer.'}
+				/>
+
+				<!-- gapBelow={0}: 0 Hz is UNVOICED, a reading and not a hole.
+				     Drawn as a pitch it would sit on the floor of the lane;
+				     drawn through, it would connect the pitch before a silence
+				     to the pitch after and invent a glide nobody spoke. The
+				     line has to break. -->
+				<TraceLane
+					name="f0"
+					layer={f0Layer}
+					{timeline}
+					width={laneWidth}
+					{cursorSample}
+					gutter="{GUTTER_PX}px"
+					unit="Hz"
+					gapBelow={0}
+					themeKey={themeMode}
+					note={f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
+				/>
 
 				<!-- Placeholder: labels read from the Praat sidecars for
 				     display only. Nothing here mints an identifier - that is
 				     the importer's decision (O1), and W8 records that ids
 				     cannot be retrofitted. -->
-				{#each labelTiers as tier (tier.name)}
-					<TierLane
-						name={tier.name}
-						intervals={tier.intervals}
-						{timeline}
-						{cursorSample}
-						gutter="{GUTTER_PX}px"
-						onSelect={(iv) => seek(iv.start_sample)}
-					/>
-				{/each}
+				{#if labelTiers.length}
+					<div class="tier-group">
+						{#each labelTiers as tier, i (tier.name)}
+							<TierLane
+								name={tier.name}
+								intervals={tier.intervals}
+								{timeline}
+								{cursorSample}
+								gutter="{GUTTER_PX}px"
+								flushTop={i > 0}
+								flushBottom={i < labelTiers.length - 1}
+								onSelect={(iv) => seek(iv.start_sample)}
+							/>
+						{/each}
+					</div>
+				{/if}
 
 				{#if tierSets.length > 1}
 					<p class="hint">
@@ -727,6 +756,22 @@
 					</p>
 				{/if}
 
+				<!-- The readings moved to the right column, above the plot they
+				     label. What stays here is how to drive the page, which
+				     belongs under the lanes you drive it from - and only until
+				     the first click, after which it is stale advice. A failed
+				     slice says so in the spectrum panel instead, because that
+				     is the analysis that did not happen. -->
+				{#if !slice && !sliceNote}
+					<p class="hint">Click a lane, or press <kbd>?</kbd> for the keyboard commands.</p>
+				{/if}
+			</div>
+
+			<div class="lanes">
+				<!-- Above the plot, not below the waveform. These numbers ARE
+				     the peaks the plot marks - same array, same order, F1..Fn -
+				     so reading a label and finding its arrow should not cost a
+				     glance across the page. -->
 				{#if slice}
 					<FormantLane
 						f0Hz={slice.f0_hz}
@@ -735,14 +780,8 @@
 						representation={slice._manifest.representation}
 						gutter="{GUTTER_PX}px"
 					/>
-				{:else if sliceNote}
-					<p class="hint">{sliceNote}</p>
-				{:else}
-					<p class="hint">Click a lane, or press <kbd>?</kbd> for the keyboard commands.</p>
 				{/if}
-			</div>
 
-			<div class="lanes">
 				<SpectrumLane
 					dft={dftSlice?.spectrum ?? null}
 					envelope={envelopeRep ? (slice?.spectrum ?? null) : null}
@@ -857,6 +896,14 @@
 		flex-direction: column;
 		gap: 0.75rem;
 		min-width: 0;
+	}
+	/* Annotation tiers of one file are one object seen at several levels -
+	   words above their phonemes - so they stack flush and share a border
+	   rather than floating apart as separate panels. */
+	.tier-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
 	}
 	.hint {
 		color: var(--muted);

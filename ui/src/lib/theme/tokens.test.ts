@@ -60,6 +60,11 @@ for (const file of sourceFiles(SRC)) {
 	// var(--x) in stylesheets, and read('--x', …) where a canvas needs a string.
 	for (const m of text.matchAll(/var\(\s*(--[a-z0-9-]+)/g)) used.add(m[1]);
 	for (const m of text.matchAll(/read\(\s*'(--[a-z0-9-]+)'/g)) used.add(m[1]);
+	// getPropertyValue('--x'), which is how the spectrogram reads its ramp.
+	// Without this line the gram stops were invisible to the scan: a lane
+	// could ask for a token no palette defined and get an empty string, which
+	// parseRgb turns into its fallback rather than an error.
+	for (const m of text.matchAll(/getPropertyValue\(\s*'(--[a-z0-9-]+)'/g)) used.add(m[1]);
 }
 
 describe('theme tokens', () => {
@@ -110,7 +115,11 @@ describe('theme tokens', () => {
  * silently, and only in the theme somebody edited.
  */
 describe('the spectrogram ramps', () => {
-	const STOPS = ['--gram-1', '--gram-2', '--gram-3', '--gram-4'];
+	// Five, not four. The dark ramp is a heat map - it has to get from the
+	// lane's near-black surface to a yellow peak through violet and rose, and
+	// four evenly spaced stops cannot hold that arc without one leg of it
+	// turning to mud.
+	const STOPS = ['--gram-1', '--gram-2', '--gram-3', '--gram-4', '--gram-5'];
 
 	function hexLuminance(hex: string): number {
 		const h = hex.trim().replace('#', '');

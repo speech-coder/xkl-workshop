@@ -15,6 +15,7 @@ import (
 
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/logging"
 	"github.com/speech-coder/xkl-workshop/api/registry"
 )
 
@@ -80,7 +81,7 @@ func newServer(t *testing.T, dsp *stubDSP) (http.Handler, string) {
 	cfg := config.Default()
 	cfg.Corpus = root
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(cfg, c, reg, log).Routes(), root
+	return New(cfg, c, reg, log, logging.Default()).Routes(), root
 }
 
 func post(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
@@ -161,7 +162,7 @@ func TestAnalyzeRefusesAnItemOutsideTheCorpus(t *testing.T) {
 
 	for _, item := range []string{"../../etc/passwd", "/etc/passwd", ""} {
 		rec := post(t, h, "/api/analyze",
-			`{"item":`+strconv(item)+`,"analyses":[{"type":"energy"}]}`)
+			`{"item":`+jsonQuote(item)+`,"analyses":[{"type":"energy"}]}`)
 		if rec.Code == http.StatusOK {
 			t.Errorf("item %q was accepted", item)
 		}
@@ -272,7 +273,7 @@ func TestAudioWithNoServiceIsUnavailable(t *testing.T) {
 	}
 }
 
-func strconv(s string) string {
+func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }

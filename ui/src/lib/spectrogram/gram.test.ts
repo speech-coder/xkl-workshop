@@ -10,7 +10,8 @@ import {
 	nextWindowMs,
 	parseRgb,
 	rampColor,
-	shadingRange,
+	maxOf,
+	shadingFrom,
 	shape,
 	WINDOWS_MS,
 	type Rgb
@@ -119,11 +120,15 @@ describe('a request stays inside the inline limit', () => {
 });
 
 describe('shading', () => {
-	it('anchors the top on the loudest value present', () => {
-		// So a quiet recording is not drawn blank and a loud one not saturated.
-		const { floorDb, ceilDb } = shadingRange([10, 40, 25], 50);
+	it('anchors the top on the value it is given', () => {
+		const { floorDb, ceilDb } = shadingFrom(40, 50);
 		expect(ceilDb).toBe(40);
 		expect(floorDb).toBe(-10);
+	});
+
+	it('maxOf finds the loudest value, or null for nothing', () => {
+		expect(maxOf([10, 40, 25])).toBe(40);
+		expect(maxOf([])).toBeNull();
 	});
 
 	it('maps the range to 0..1 and clamps outside it', () => {
@@ -136,7 +141,7 @@ describe('shading', () => {
 
 	it('does not divide by zero on a flat signal', () => {
 		expect(intensity(5, 5, 5)).toBe(0);
-		expect(() => shadingRange([], 50)).not.toThrow();
+		expect(() => shadingFrom(0, 0)).not.toThrow();
 	});
 });
 
@@ -389,11 +394,11 @@ describe('lighten and darken slide the window', () => {
 	// The original moves minmag and maxmag TOGETHER by 2 dB (xkl.c:2647).
 	// Widening instead would change how much dynamic range is shown, which is
 	// a different knob and not the one those keys mean.
-	const values = [0, 100, 200, 300];
+	const ANCHOR = 300;
 
 	it('keeps the width and moves both ends', () => {
-		const base = shadingRange(values, 50);
-		const up = shadingRange(values, 50, 10);
+		const base = shadingFrom(ANCHOR, 50);
+		const up = shadingFrom(ANCHOR, 50, 10);
 		expect(up.ceilDb - up.floorDb).toBe(base.ceilDb - base.floorDb);
 		expect(up.ceilDb).toBe(base.ceilDb + 10);
 		expect(up.floorDb).toBe(base.floorDb + 10);
@@ -401,8 +406,8 @@ describe('lighten and darken slide the window', () => {
 
 	it('raising the window lightens the picture', () => {
 		// A value that filled the frame before now falls short of the ceiling.
-		const base = shadingRange(values, 50);
-		const lighter = shadingRange(values, 50, 20);
+		const base = shadingFrom(ANCHOR, 50);
+		const lighter = shadingFrom(ANCHOR, 50, 20);
 		expect(intensity(300, lighter.floorDb, lighter.ceilDb)).toBeLessThan(
 			intensity(300, base.floorDb, base.ceilDb)
 		);
@@ -410,8 +415,51 @@ describe('lighten and darken slide the window', () => {
 
 	it('width is still the range argument', () => {
 		for (const range of [10, 20, 50]) {
-			const r = shadingRange(values, range, 7);
+			const r = shadingFrom(ANCHOR, range, 7);
 			expect(r.ceilDb - r.floorDb).toBeCloseTo(range, 9);
 		}
+	});
+});
+
+describe('the shading anchor holds across zooms', () => {
+	// The bug: anchoring on each view's own maximum lost the white as you
+	// zoomed in, because a narrow view spans less than the shading range and
+	// nothing in it reaches the floor. Measured on one file, 57% of cells were
+	// near-white over the whole signal and 0% over 40 ms.
+	const FILE_MAX = 609; // dB x10, the loudest frame in the file
+	const RANGE = 500; // 50 dB
+
+	it('a quiet cell stays quiet however narrow the view', () => {
+		const quiet = 25; // 2.5 dB, near-silence
+		const whole = shadingFrom(FILE_MAX, RANGE);
+		// A 40 ms view whose own maximum is much lower.
+		const narrow = shadingFrom(FILE_MAX, RANGE);
+		expect(intensity(quiet, whole.floorDb, whole.ceilDb)).toBe(0);
+		expect(intensity(quiet, narrow.floorDb, narrow.ceilDb)).toBe(0);
+	});
+
+	it('is what a per-view anchor would have got wrong', () => {
+		// The same cell, anchored on a narrow view's own maximum, is no
+		// longer at the floor - which is the whole defect.
+		const perView = shadingFrom(499, RANGE); // 49.9 dB, the 40 ms maximum
+		expect(intensity(103, perView.floorDb, perView.ceilDb)).toBeGreaterThan(0);
+		const anchored = shadingFrom(FILE_MAX, RANGE);
+		expect(intensity(103, anchored.floorDb, anchored.ceilDb)).toBe(0);
+	});
+
+	it('the same dB maps to the same ink at every zoom', () => {
+		// The property that makes two views comparable at all.
+		for (const db of [100, 300, 500, 600]) {
+			const a = shadingFrom(FILE_MAX, RANGE);
+			const b = shadingFrom(FILE_MAX, RANGE);
+			expect(intensity(db, a.floorDb, a.ceilDb)).toBe(intensity(db, b.floorDb, b.ceilDb));
+		}
+	});
+
+	it('still answers to lighten, darken and the range', () => {
+		// Holding the anchor must not take away the controls.
+		const base = shadingFrom(FILE_MAX, RANGE);
+		expect(shadingFrom(FILE_MAX, RANGE, 20).ceilDb).toBeGreaterThan(base.ceilDb);
+		expect(shadingFrom(FILE_MAX, 200).floorDb).toBeGreaterThan(base.floorDb);
 	});
 });

@@ -7,7 +7,8 @@
 		chooseParams,
 		DEFAULT_WINDOW_MS,
 		parseRgb,
-		shadingRange,
+		maxOf,
+		shadingFrom,
 		type Rgb
 	} from '../spectrogram/gram';
 
@@ -69,6 +70,23 @@
 	// nothing material does not refetch.
 	let served = '';
 
+	/**
+	 * The dB the shading is anchored on: the loudest value seen for this file
+	 * at these parameters, kept ACROSS zooms.
+	 *
+	 * Anchoring on each view's own maximum made the picture lose its white as
+	 * you zoomed in - a narrow view of a vowel spans less than the shading
+	 * range, so nothing in it reaches the floor. Holding the anchor makes the
+	 * mapping stable, which is what the original gets from having absolute
+	 * minmag and maxmag.
+	 *
+	 * It only ever RISES within a file. The app opens on the whole signal, so
+	 * the first fetch already sees the loudest frame; a later, louder view
+	 * raises it and zooming back in does not lower it again.
+	 */
+	let anchorDb = $state<number | null>(null);
+	let anchorKey = '';
+
 	let params = $derived(chooseParams(timeline, width, windowMs));
 	let visible = $derived({
 		from: Math.max(0, Math.floor(timeline.viewStartSample)),
@@ -93,6 +111,18 @@
 					gram = got;
 					served = key;
 					error = null;
+					// Reset when the ANALYSIS changes, not when the view does:
+					// a different window or DFT size produces different dB
+					// values, and carrying an anchor across would misplace the
+					// whole scale.
+					const ak = `${id}:${p.window_ms}:${p.sizfft}`;
+					const seen = maxOf(got.values);
+					if (ak !== anchorKey) {
+						anchorKey = ak;
+						anchorDb = seen;
+					} else if (seen !== null && (anchorDb === null || seen > anchorDb)) {
+						anchorDb = seen;
+					}
 				})
 				.catch((e) => {
 					if (!ac.signal.aborted) error = String(e);
@@ -132,7 +162,8 @@
 			parseRgb(style.getPropertyValue('--gram-1'), ground),
 			parseRgb(style.getPropertyValue('--gram-2'), ground),
 			parseRgb(style.getPropertyValue('--gram-3'), ink),
-			parseRgb(style.getPropertyValue('--gram-4'), ink)
+			parseRgb(style.getPropertyValue('--gram-4'), ink),
+			parseRgb(style.getPropertyValue('--gram-5'), ink)
 		];
 
 		// The empty lane is the ramp's own quiet end, so "no data yet" and
@@ -145,7 +176,11 @@
 		if (!data || data.frames === 0) return;
 
 		// The layer carries dB times ten, so the parameters scale with it.
-		const { floorDb, ceilDb } = shadingRange(data.values, rangeDb * 10, shiftDb * 10);
+		const { floorDb, ceilDb } = shadingFrom(
+			anchorDb ?? maxOf(data.values) ?? 0,
+			rangeDb * 10,
+			shiftDb * 10
+		);
 		const pixels = buildImage(
 			data.values,
 			data.frames,
@@ -198,7 +233,7 @@
 	}
 
 	$effect(() => {
-		void [gram, timeline, cursorSample, themeKey, width, height, rangeDb, shiftDb, levels, gamma];
+		void [gram, anchorDb, timeline, cursorSample, themeKey, width, height, rangeDb, shiftDb, levels, gamma];
 		draw();
 	});
 

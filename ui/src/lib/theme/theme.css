@@ -49,8 +49,9 @@
 	   parseRgb reads back from a custom property. */
 	--gram-1: #ffffff;
 	--gram-2: #b4b4ba;
-	--gram-3: #5a5a61;
-	--gram-4: #141418;
+	--gram-3: #84848b;
+	--gram-4: #5a5a61;
+	--gram-5: #141418;
 
 	/* The cursor stays the accent: interaction, not data. */
 	--wave-cursor: #8570ff;
@@ -100,9 +101,10 @@
 		--wave-progress: #d9b877;
 
 		--gram-1: #16161a;
-		--gram-2: #4a3a26;
-		--gram-3: #9c7c4a;
-		--gram-4: #ecd9ac;
+		--gram-2: #332e63;
+		--gram-3: #8a4f8c;
+		--gram-4: #e08a72;
+		--gram-5: #f5dd96;
 		--wave-cursor: rgb(109 74 255);
 
 		--tick: rgb(255 255 255 / 0.16);
@@ -141,9 +143,10 @@
 	--wave-progress: #d9b877;
 
 	--gram-1: #16161a;
-	--gram-2: #4a3a26;
-	--gram-3: #9c7c4a;
-	--gram-4: #ecd9ac;
+	--gram-2: #332e63;
+	--gram-3: #8a4f8c;
+	--gram-4: #e08a72;
+	--gram-5: #f5dd96;
 	--wave-cursor: rgb(109 74 255);
 
 	--tick: rgb(255 255 255 / 0.16);
@@ -199,8 +202,9 @@
 
 	--gram-1: #f9f2e4;
 	--gram-2: #b0a898;
-	--gram-3: #5e5850;
-	--gram-4: #1b1815;
+	--gram-3: #878076;
+	--gram-4: #5e5850;
+	--gram-5: #1b1815;
 	--wave-cursor: #8c88d6;
 
 	--tick: rgb(61 52 39 / 0.22);

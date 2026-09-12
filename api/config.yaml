@@ -32,3 +32,25 @@ services:
 capabilities_refresh: 5s
 
 service_timeout: 30s
+
+# Per-request logging. See the logging package for the rule.
+#
+# The level filters REQUEST lines only - startup messages are logged at every
+# level, because a log whose first lines are missing cannot be interpreted. A
+# request's severity comes from the request:
+#
+#   error   status >= 400
+#   warn    slower than `slow`, or larger than `large_bytes`
+#   info    routine
+#
+# and this level is the floor. XKL_LOG_LEVEL overrides it, which is how dev.sh
+# runs xkl-ws quieter than this service without editing either file.
+#
+# info here and not warn, on purpose: this service is the one whose requests a
+# developer is usually reading, and it is not the one being polled every five
+# seconds. xkl-ws is.
+log:
+  level: info
+  slow: 500ms
+  # C13's inline limit, the same number xkl-ws uses. One size means "big".
+  large_bytes: 1048576

@@ -153,27 +153,39 @@ export function shape(v: number, gamma = 1, levels = 0): number {
 	return out;
 }
 
+/** The loudest value present, or null for no data. */
+export function maxOf(values: ArrayLike<number>): number | null {
+	let max = -Infinity;
+	for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
+	return Number.isFinite(max) ? max : null;
+}
+
 /**
- * The dB range to shade across, from the data itself.
+ * The dB window to shade across, from an ANCHOR rather than from the data in
+ * view.
  *
- * The original carries fixed minmag/maxmag display parameters and lets the
- * user push them about with ',' and '.'. Anchoring the top on the loudest
- * value present does the same job without asking first: a quiet recording is
- * not drawn blank, and a loud one is not drawn saturated.
+ * Anchoring on the visible maximum looked right until you zoomed: the data's
+ * own span shrinks with the window, so a 50 dB range around a 40 ms view of a
+ * vowel contains nothing quiet enough to reach the floor and the picture has
+ * no white in it at all. Measured on one file:
+ *
+ *     whole file   58.4 dB span   57% of cells near-white
+ *     300 ms       54.4 dB        9%
+ *     40 ms        39.6 dB        0%
+ *
+ * The original does not have this, because its minmag and maxmag are absolute
+ * - the mapping does not move when the view does. An anchor held across zooms
+ * gives the same stability without asking anyone to choose dB values.
+ *
+ * shiftDb slides the window, as the original's lighten and darken do
+ * (xkl.c:2647); it moves both ends and never changes the width.
  */
-export function shadingRange(
-	values: ArrayLike<number>,
+export function shadingFrom(
+	anchorDb: number,
 	rangeDb: number,
 	shiftDb = 0
 ): { floorDb: number; ceilDb: number } {
-	let max = -Infinity;
-	for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
-	if (!Number.isFinite(max)) return { floorDb: 0, ceilDb: 1 };
-	// shiftDb SLIDES the window rather than widening it, which is what the
-	// original's lighten and darken do: xkl.c:2647 moves minmag and maxmag
-	// together by 2 dB. Widening changes how much dynamic range is shown;
-	// sliding changes what counts as black, which is the knob people mean.
-	const ceilDb = max + shiftDb;
+	const ceilDb = anchorDb + shiftDb;
 	return { floorDb: ceilDb - rangeDb, ceilDb };
 }
 

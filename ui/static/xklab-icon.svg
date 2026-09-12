@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="32" height="32" role="img" aria-label="xklab">
+	<!--
+		The wordmark's five Pontormo hues, laid along the trace in the same
+		order and the same direction the letters are read: rose at x=2 where
+		"x" sits, periwinkle at x=22 where "b" does. The icon and the logotype
+		are then one colour axis rather than two that happen to share a palette.
+
+		The stops are hardcoded hex, and they have to be. A favicon is rendered
+		by the browser chrome, outside the document, so no CSS custom property
+		from theme.css reaches it: a var() reference to a title token here
+		would silently draw nothing. When a title token changes, this file has
+		to change with it by hand, and icon.test.ts is what makes that a
+		failure rather than a slow drift.
+
+		Two palettes, because the tab strip is the browser's ground and not the
+		app's: the light set on light chrome, the luminous set on dark. A
+		browser that does not evaluate CSS in a favicon ignores the media query
+		and gets the light set, which is mid-toned enough to hold on either.
+	-->
+	<defs>
+		<linearGradient id="xklab-light" gradientUnits="userSpaceOnUse" x1="2" y1="0" x2="22" y2="0">
+			<stop offset="0" stop-color="#c25e6b" />
+			<stop offset="0.25" stop-color="#a86e22" />
+			<stop offset="0.5" stop-color="#5f8342" />
+			<stop offset="0.75" stop-color="#3a8290" />
+			<stop offset="1" stop-color="#7273b3" />
+		</linearGradient>
+		<linearGradient id="xklab-dark" gradientUnits="userSpaceOnUse" x1="2" y1="0" x2="22" y2="0">
+			<stop offset="0" stop-color="#f0919b" />
+			<stop offset="0.25" stop-color="#ebbe72" />
+			<stop offset="0.5" stop-color="#afc77e" />
+			<stop offset="0.75" stop-color="#7fcbd4" />
+			<stop offset="1" stop-color="#a9a6e8" />
+		</linearGradient>
+		<style>
+			.trace {
+				fill: none;
+				stroke: url(#xklab-light);
+				stroke-width: 2.5;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+			}
+			@media (prefers-color-scheme: dark) {
+				.trace {
+					stroke: url(#xklab-dark);
+				}
+			}
+		</style>
+	</defs>
+	<polyline class="trace" points="22 12 18 12 15 21 9 3 6 12 2 12" />
+</svg>

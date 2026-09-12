@@ -20,6 +20,16 @@
 # Editors and OS
 .DS_Store
 *.swp
+# LibreOffice/Inkscape lock files, left behind while a file is open.
+.~lock.*#
+# The alternate data stream Windows attaches to a downloaded file. It survives
+# a copy into WSL as a real file on ext4, so it shows up as untracked next to
+# whatever was dragged in.
+#
+# No colon in the pattern: the separator is not ASCII ':' but U+F03A, which is
+# how WSL encodes a character NTFS forbids in a filename. `*:Zone.Identifier`
+# looks right and matches nothing.
+*Zone.Identifier
 
 # bun
 
