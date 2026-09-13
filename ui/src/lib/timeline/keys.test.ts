@@ -1,4 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 import { createTimeline, type TimelineState } from './timeline';
 import {
 	BINDINGS,
@@ -239,10 +244,13 @@ describe('the help list matches what is implemented', () => {
 	it('every key the dispatcher handles is advertised', () => {
 		// And the reverse: an undocumented binding is one nobody will find.
 		const advertised = new Set(BINDINGS.flatMap((b) => b.keys));
+		// Generated, not listed. A hand-written candidate list only catches an
+		// undocumented binding if someone remembers to add the key to it too -
+		// which is the same omission, one file over. Every printable ASCII
+		// character plus the named keys means a new binding is covered the
+		// moment it exists.
 		const candidates = [
-			'b', 'f', 'B', 'F', 'w', 'e', 'W', 'E', '^', '1', '2', 'J',
-			't', 'p', 'P', '0', '?', ' ', ',', '.',
-			'u', '[', ']', 'g', '{', '}', 'G', 'd', 's', 'l',
+			...Array.from({ length: 0x7e - 0x20 + 1 }, (_, i) => String.fromCharCode(0x20 + i)),
 			'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'
 		];
 		const undocumented = candidates.filter(
@@ -303,11 +311,25 @@ describe('the help lists the mouse without pretending it is a key', () => {
 		for (const b of mouse) expect(b.keys).toEqual([]);
 	});
 
-	it('still documents every group the overlay renders', () => {
-		const groups = new Set(BINDINGS.map((b) => b.group));
-		for (const g of ['Move', 'Zoom', 'Select', 'Audio', 'Mouse', 'Help']) {
-			expect(groups.has(g), `no bindings in group ${g}`).toBe(true);
-		}
+	it('the overlay and the bindings name the same groups', () => {
+		// Both directions, against the overlay's OWN list rather than a
+		// hardcoded subset. A group renamed in one file and not the other
+		// drops its entire section off the help screen and nothing errors -
+		// which is exactly what happened when Spectrum became Spectrum slice
+		// and the old check stayed green.
+		const overlay = readFileSync(
+			join(HERE, '..', 'components', 'KeyHelp.svelte'),
+			'utf8'
+		);
+		const block = overlay.slice(
+			overlay.indexOf('const GROUPS'),
+			overlay.indexOf('];', overlay.indexOf('const GROUPS'))
+		);
+		const rendered = [...block.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+		expect(rendered.length).toBeGreaterThan(4);
+
+		const declared = [...new Set(BINDINGS.map((b) => b.group))];
+		expect([...rendered].sort()).toEqual([...declared].sort());
 	});
 });
 

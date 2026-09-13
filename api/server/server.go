@@ -283,10 +283,13 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(matches)
 
 	type set struct {
-		Source     string       `json:"source"`
-		Tiers      []tiers.Tier `json:"tiers"`
-		PointTiers int          `json:"point_tiers_skipped"`
-		XMaxS      float64      `json:"xmax_s"`
+		Source string       `json:"source"`
+		Tiers  []tiers.Tier `json:"tiers"`
+		// Was a COUNT of what had been skipped. These carry the Klatt/Stevens
+		// landmark alphabet in this corpus, which is the layer the application
+		// exists to look at, so they are read and drawn rather than tallied.
+		PointTiers []tiers.PointTier `json:"point_tiers"`
+		XMaxS      float64           `json:"xmax_s"`
 	}
 	out := struct {
 		Sets []set `json:"sets"`

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Two services and a SPA, in one repository. `xkl-ws` (separate repo) does the
 DSP; `api/` orchestrates and owns the corpus and annotations; `ui/` is the
-SvelteKit SPA. Design decisions are **W1–W28** in `docs/decisions.md`; the DSP
+SvelteKit SPA. Design decisions are **W1–W33** in `docs/decisions.md`; the DSP
 service's are **C1–C17** in `xkl-ws/docs/xkl-ws-implementation.md`. Read those
 before changing anything they cover — several were reversed once and the
 reasoning is recorded.
@@ -17,15 +17,24 @@ reasoning is recorded.
   and the native Klatt container (specified in
   `xkl-ws/docs/klatt-wav-format.md`, documented nowhere else public).
 - **Lanes**, all on one timeline (W6), all answering the cursor: waveform,
-  spectrogram, time axis, energy, annotation tiers, and — in the right-hand
-  column — the spectrum at the cursor and a detail waveform with the analysis
-  window drawn over it.
+  spectrogram, time axis, energy and F0 contours, annotation tiers — spans and
+  landmark points alike (W33) — and — in
+  the right-hand column — the formant readings, the spectrum at the cursor, and
+  a detail waveform with the analysis window drawn over it.
 - **Keyboard navigation** taken from the Motif application's own menu tables:
   `b`/`f`/`B`/`F`, the arrows, `t`, `w`/`e`/`W`/`E`/`^`/`1`/`2`/`J`, `p`/`P`/`0`,
-  `d`/`s`/`l`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists them, and a
-  test asserts the list and the dispatcher cannot disagree in either direction.
+  `d`/`s`/`l`/`L`, `n`/`N`, `<`/`>`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists
+  them, and a test asserts the list and the dispatcher cannot disagree in
+  either direction.
+- **The spectral slice** draws the smoothed spectrum, the LPC envelope, or both
+  at once, with the LPC order settable from 2 to 20 (W32).
+- **Energy and F0 contours**, each a line on the shared timeline with the value
+  at the cursor in the gutter (W30). F0 comes from `xkl.f0.v1`, the same
+  computation as the slice's reading and pinned to it frame for frame (W31).
 - **Three themes**, with the data palette per theme and the invariants tested
   (W28).
+- **Levelled request logging** in both back ends (W29): the level filters
+  requests, never startup, and a request's severity comes from the request.
 - **`./dev.sh`** starts all three services in one terminal.
 
 ### What is a placeholder
@@ -33,10 +42,6 @@ reasoning is recorded.
 - **Annotation tiers** are read from Praat `TextGrid` sidecars **for display
   only**. Nothing on that path mints an identifier, because that is O1 and W8
   records that stable per-annotation ids cannot be retrofitted.
-- **Point tiers** (Praat `TextTier`) are counted and not drawn — they are marks
-  rather than spans.
-- The **energy tier** is synthetic, decimated from the energy layer for
-  something to align against.
 
 ### Habits this project has paid for
 
@@ -52,6 +57,22 @@ reasoning is recorded.
 ## Commands
 
 ```sh
+./build.sh                # all three; ws | api | ui to pick
+./build.sh ws --test      # build one and run its own test gate
+./dev.sh                  # start all three, logs in logs/
+```
+
+`build.sh` produces exactly the three artifacts `dev.sh` checks for before it
+starts anything — `~/xkl-ws/build/xkl-ws`, `api/xkl-workshop`, `ui/build/` —
+and prints their paths so "it built" and "dev.sh will find it" are the same
+claim. `--test` adds each target's own gate (`run-all.sh`, `go test`/`vet`/
+`gofmt`, `vitest`/`eslint`); `-n` prints the commands without running them.
+The `ui` target is not needed to run the stack in development: Vite compiles
+the SPA on demand.
+
+The underlying commands, if you want one of them on its own:
+
+```sh
 # Go orchestrator
 cd api && go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
 cd api && go test ./... && go vet ./... && gofmt -l .
@@ -61,6 +82,10 @@ cd ui && bun run dev      # Vite on :5173, /api proxied to the Go binary
 cd ui && bun run test     # vitest
 cd ui && bun run lint     # eslint, including the W17 rule
 cd ui && bun run build    # static output in build/
+
+# DSP service (separate repository)
+cd ~/xkl-ws && cmake -S . -B build && cmake --build build -j
+cd ~/xkl-ws && ./tests/run-all.sh
 ```
 
 The whole stack needs three processes: `xkl-ws` on `:3000`, this orchestrator
@@ -83,6 +108,25 @@ Three things in it are load-bearing rather than decoration:
   why it once appeared to log nothing at all.
 - **Killing the tree.** `bun run dev` spawns Vite as a child; killing bun alone
   leaves the dev server holding `:5173`.
+
+Log levels are per service and filter **requests only** — startup is logged at
+every level (W29). `xkl-ws` defaults to `warn` here because it is the one being
+polled: the orchestrator asks it for `/capabilities` every five seconds.
+
+```sh
+WS_LOG_LEVEL=info ./dev.sh     # turn xkl-ws back up for one run
+LOG_LEVEL=warn ./dev.sh        # quieten all three
+```
+
+| | |
+|---|---|
+| `info` | every request |
+| `warn` | only failures, over 500 ms, or over 1 MiB in or out |
+| `error` | only failures |
+
+Both back ends read `XKL_LOG_LEVEL`, which overrides their config files; the UI
+gets Vite's own `--logLevel`. Every log is truncated at the start of a session,
+so a file never holds two runs.
 
 ## Architecture
 
@@ -202,8 +246,8 @@ None is urgent; all are recorded so they are not rediscovered.
   mints no identifiers. The importer proper has to decide how Praat's model
   reconciles with W8's stable per-annotation ids — and W8 records that those
   cannot be retrofitted, so whatever the importer mints is what the corpus is
-  stuck with. Point tiers are counted and not drawn; the richest LaMIT level
-  has eight.
+  stuck with. Both interval and point tiers are now drawn (W33); what is
+  missing is identity, not display.
 
 - **Two unanswered questions about the Klatt container**, recorded in full at
   `xkl-ws/docs/klatt-wav-format.md` §10. No version-1 file exists anywhere in

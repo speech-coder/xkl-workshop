@@ -55,7 +55,12 @@ export type NavRequest =
 	| { kind: 'reset-gram' }
 	| { kind: 'spectrum-dft' }
 	| { kind: 'spectrum-smoothed' }
-	| { kind: 'spectrum-lpc' };
+	| { kind: 'spectrum-lpc' }
+	| { kind: 'spectrum-both' }
+	| { kind: 'lpc-fewer' }
+	| { kind: 'lpc-more' }
+	| { kind: 'tier-back' }
+	| { kind: 'tier-forward' };
 
 export interface NavResult {
 	state: NavState;
@@ -311,6 +316,28 @@ export function handleKey(s: NavState, key: string, widthPx: number): NavResult 
 			return { state: s, request: { kind: 'spectrum-smoothed' } };
 		case 'l':
 			return { state: s, request: { kind: 'spectrum-lpc' } };
+		// Not in the original, whose spectrum window holds one representation
+		// at a time. The capital follows the app's own idiom - b/B, f/F, w/W -
+		// where a shifted key is the same control at another setting.
+		case 'L':
+			return { state: s, request: { kind: 'spectrum-both' } };
+
+		// The LPC order, params[NC]. 'n' is the original's own symbol for it
+		// in the parameter table (xkl.c:224); there it opens a dialog, which
+		// this has no equivalent of, so n/N step it the way [ and ] step the
+		// spectrogram's range.
+		// Step the active annotation tier. Not in the original, which has
+		// simple labels rather than tiers; the shifted forms of , and . read
+		// as "back" and "forward" and leave the unshifted pair to contrast.
+		case '<':
+			return { state: s, request: { kind: 'tier-back' } };
+		case '>':
+			return { state: s, request: { kind: 'tier-forward' } };
+
+		case 'n':
+			return { state: s, request: { kind: 'lpc-fewer' } };
+		case 'N':
+			return { state: s, request: { kind: 'lpc-more' } };
 
 		default:
 			return null;
@@ -363,12 +390,30 @@ export const BINDINGS: Binding[] = [
 	{ group: 'Audio', keys: ['p'], display: 'p', action: 'Play the selected region w\u2192e' },
 	{ group: 'Audio', keys: ['P'], display: 'P', action: 'Play the whole file' },
 	{ group: 'Audio', keys: ['0'], display: '0', action: 'Stop playback' },
-	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause (not in the original)' },
+	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause (new)' },
 	{
-		group: 'Spectrum',
+		group: 'Spectrum slice',
 		keys: ['d', 's', 'l'],
 		display: 'd / s / l',
 		action: 'DFT only / + smoothed / + LPC'
+	},
+	{
+		group: 'Spectrum slice',
+		keys: ['L'],
+		display: 'L',
+		action: 'Both envelopes at once (new)'
+	},
+	{
+		group: 'Spectrum slice',
+		keys: ['n', 'N'],
+		display: 'n / N',
+		action: 'LPC coefficients down / up (2-20, default 14)'
+	},
+	{
+		group: 'Annotation',
+		keys: ['<', '>'],
+		display: '< / >',
+		action: 'Cursor to the previous / next annotation in the active tier (new)'
 	},
 	{
 		group: 'Spectrogram',

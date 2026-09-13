@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { binHz, dbRange, dbTicks, dbToY, f0Marker, hzToX, hzTicks, peakMarker } from './plot';
+import { binHz, dbRange, dbTicks, dbToY, f0Marker, hzToX, hzTicks, peakMarker,
+	envelopeFlags,
+	envelopeMode,
+	type EnvelopeMode
+} from './plot';
 
 describe('the frequency axis', () => {
 	it('spans zero to Nyquist across the bins', () => {
@@ -158,5 +162,40 @@ describe('the f0 tick', () => {
 		// there is no dB value to place it at. A marker with a y would invite
 		// a caller to draw it against a curve it does not belong to.
 		expect(Object.keys(f0Marker(150, 8000, 400)!).sort()).toEqual(['hz', 'x']);
+	});
+});
+
+describe('the envelope mode and its two switches', () => {
+	const MODES: EnvelopeMode[] = ['none', 'smoothed', 'lpc', 'both'];
+
+	it('round-trips through the flags', () => {
+		// The property that matters: the checkboxes and the fetch must never
+		// disagree about what is on screen. Anything lost here shows up as a
+		// curve drawn with no box ticked, or a box ticked with no curve.
+		for (const mode of MODES) {
+			const { smoothed, lpc } = envelopeFlags(mode);
+			expect(envelopeMode(smoothed, lpc), mode).toBe(mode);
+		}
+	});
+
+	it('reads each mode the way the name says', () => {
+		expect(envelopeFlags('none')).toEqual({ smoothed: false, lpc: false });
+		expect(envelopeFlags('smoothed')).toEqual({ smoothed: true, lpc: false });
+		expect(envelopeFlags('lpc')).toEqual({ smoothed: false, lpc: true });
+		expect(envelopeFlags('both')).toEqual({ smoothed: true, lpc: true });
+	});
+
+	it('clearing both leaves the DFT, not an empty plot', () => {
+		// 'none' still draws the raw DFT. If this returned something that
+		// suppressed every curve, unticking the second box would blank the
+		// lane and look like a failure rather than a choice.
+		expect(envelopeMode(false, false)).toBe('none');
+	});
+
+	it('covers every mode the union allows', () => {
+		// Guards the test itself: a fifth mode added to the type without a
+		// case here would leave that mode unexercised above.
+		expect(new Set(MODES).size).toBe(4);
+		for (const mode of MODES) expect(typeof envelopeFlags(mode)).toBe('object');
 	});
 });

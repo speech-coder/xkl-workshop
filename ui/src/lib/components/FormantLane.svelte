@@ -27,14 +27,17 @@
 	}
 
 	let {
-		f0Hz,
+		f0Hz = null,
 		peaks = [],
 		rmsDb = null,
 		representation = null,
 		maxFormants = 0,
-		gutter = '7rem'
+		gutter = '7rem',
+		note = null
 	}: {
-		f0Hz: number;
+		/** null means there is no analysis at this instant - distinct from 0,
+		 *  which is a reading (unvoiced). */
+		f0Hz?: number | null;
 		peaks?: Peak[];
 		rmsDb?: number | null;
 		representation?: string | null;
@@ -44,11 +47,15 @@
 		 *  would find two arrows with no chip. */
 		maxFormants?: number;
 		gutter?: string;
+		/** Why there is nothing to show, when that is an ordinary fact. */
+		note?: string | null;
 	} = $props();
 
 	// f0 = 0 is a real reading — unvoiced, or detection declined to guess —
 	// not a missing value, so it is shown as such rather than as "0 Hz".
-	let voiced = $derived(f0Hz > 0);
+	// null is the missing one: no slice was analysed at all.
+	let analysed = $derived(f0Hz !== null);
+	let voiced = $derived((f0Hz ?? 0) > 0);
 	let shown = $derived(maxFormants > 0 ? peaks.slice(0, maxFormants) : peaks);
 	let extra = $derived(maxFormants > 0 ? Math.max(0, peaks.length - maxFormants) : 0);
 </script>
@@ -63,7 +70,9 @@
 		<div class="row">
 			<div class="cell f0" class:unvoiced={!voiced}>
 				<span class="tag">F0</span>
-				{#if voiced}
+				{#if !analysed}
+					<span class="freq none">—</span>
+				{:else if voiced}
 					<span class="freq">{f0Hz}</span><span class="unit">Hz</span>
 				{:else}
 					<span class="freq none">unvoiced</span>
@@ -78,7 +87,9 @@
 					{#if peak.hidden}<span class="star" title="inferred from the derivative, not a located peak">*</span>{/if}
 				</div>
 			{:else}
-				<div class="cell empty">no peaks in this frame</div>
+				<div class="cell empty">
+					{analysed ? 'no peaks in this frame' : (note ?? 'no analysis at this instant')}
+				</div>
 			{/each}
 
 			{#if rmsDb !== null}
@@ -105,6 +116,23 @@
 		border-radius: 6px;
 		overflow: hidden;
 		background: var(--surface);
+
+		/* A CONSTANT height, so the spectrum plot below it never moves.
+		
+		   The chip list wraps, so this lane grew and shrank with the number of
+		   peaks - and at many instants that changes between adjacent frames
+		   (golden-motif-xkl.json records a peak appearing over a 2 ms cursor
+		   move). Every such change shifted the plot under it while the reader
+		   was looking at it.
+		
+		   Room for three rows of chips plus the caveat:
+		     3 chips   3 x (1.15rem line + 0.4rem padding + 2px border)
+		     2 gaps    2 x 0.4rem
+		     padding   2 x 0.5rem            (.track)
+		     caveat    0.45rem + 2 x 0.98rem (two lines at 0.7rem/1.4)
+		   border-box, so the 1px border above is inside the figure. */
+		box-sizing: border-box;
+		height: calc(8.9rem + 8px);
 	}
 	.name {
 		flex-grow: 0;
@@ -131,6 +159,9 @@
 		flex: 1;
 		min-width: 0;
 		padding: 0.5rem 0.75rem;
+		/* Scrolls rather than clips: a fourth row of chips is rare, and losing
+		   a formant silently is worse than a scrollbar. */
+		overflow-y: auto;
 	}
 	.row {
 		display: flex;
@@ -142,6 +173,8 @@
 		align-items: baseline;
 		gap: 0.3rem;
 		padding: 0.2rem 0.5rem;
+		/* Explicit, because the lane's fixed height is computed from it. */
+		line-height: 1.15rem;
 		border: 1px solid var(--border);
 		border-radius: 4px;
 		background: var(--surface-sunken);

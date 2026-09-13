@@ -122,3 +122,35 @@ export function f0Marker(
 	if (f0Hz > maxHz) return null;
 	return { x: hzToX(f0Hz, maxHz, width), hz: f0Hz };
 }
+
+/**
+ * Which envelopes are drawn over the DFT.
+ *
+ * 'none' is the original's `d` — the DFT alone; 'smoothed' and 'lpc' are its
+ * `s` and `l`. 'both' is not in the original, whose spectrum window holds one
+ * representation at a time.
+ */
+export type EnvelopeMode = 'none' | 'smoothed' | 'lpc' | 'both';
+
+/**
+ * The mode as two independent switches, which is what a pair of checkboxes is.
+ *
+ * A four-valued enum and two booleans carry the same information, and the app
+ * needs both shapes: the fetch asks "which representations do I request", the
+ * legend asks "is this one on". Converting in one tested place is what stops a
+ * third encoding appearing inline the first time someone needs the other form.
+ */
+export function envelopeFlags(mode: EnvelopeMode): { smoothed: boolean; lpc: boolean } {
+	return {
+		smoothed: mode === 'smoothed' || mode === 'both',
+		lpc: mode === 'lpc' || mode === 'both'
+	};
+}
+
+/** The inverse. Clearing both gives 'none' — the DFT on its own, not nothing. */
+export function envelopeMode(smoothed: boolean, lpc: boolean): EnvelopeMode {
+	if (smoothed && lpc) return 'both';
+	if (smoothed) return 'smoothed';
+	if (lpc) return 'lpc';
+	return 'none';
+}

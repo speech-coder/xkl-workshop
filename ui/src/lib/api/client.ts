@@ -154,7 +154,7 @@ export interface SliceResult {
 export async function spectralSlice(
 	item: string,
 	t0_ms: number,
-	opts: { window_ms?: number; representation?: string } = {}
+	opts: { window_ms?: number; representation?: string; lpc_coefficients?: number } = {}
 ): Promise<SliceResult> {
 	const res = await fetch('/api/spectral-slice', {
 		method: 'POST',
@@ -225,11 +225,20 @@ export interface TierInterval {
 	text: string;
 }
 
+export interface TierPoint {
+	t_s: number;
+	text: string;
+}
+
 export interface TierSet {
 	/** The sidecar it came from, e.g. "MGDB_001_v1_LEXI.TextGrid". */
 	source: string;
 	tiers: { name: string; intervals: TierInterval[] }[];
-	point_tiers_skipped: number;
+	/** Praat TextTiers: annotations at an instant. In this corpus they carry
+	 *  the Klatt/Stevens landmark alphabet, and the richest LaMIT level has
+	 *  EIGHT of them against two interval tiers - so a reader that skipped
+	 *  them saw two annotations out of ten. */
+	point_tiers: { name: string; points: TierPoint[] }[];
 	xmax_s: number;
 }
 

@@ -40,6 +40,7 @@
 	   and the cursor standing out is the point of stopping short of black. */
 	--wave: rgb(61 61 69 / 0.9);
 	--wave-progress: #3d3d45;
+	--spectrum-lpc: #3a8290;
 
 	/* The spectrogram ramp, quiet to loud. The quiet end is the LANE's own
 	   surface, not the page behind it: silence should be the colour of the
@@ -99,6 +100,7 @@
 		   would give, and it keeps the violet for the cursor. */
 		--wave: rgb(217 184 119 / 0.32);
 		--wave-progress: #d9b877;
+		--spectrum-lpc: #7fcbd4;
 
 		--gram-1: #16161a;
 		--gram-2: #332e63;
@@ -141,6 +143,7 @@
 	   would give, and it keeps the violet for the cursor. */
 	--wave: rgb(217 184 119 / 0.32);
 	--wave-progress: #d9b877;
+	--spectrum-lpc: #7fcbd4;
 
 	--gram-1: #16161a;
 	--gram-2: #332e63;
@@ -199,6 +202,7 @@
 	   grey keeps a trace of warmth so it belongs to the paper. */
 	--wave: rgb(74 65 54 / 0.9);
 	--wave-progress: #4a4136;
+	--spectrum-lpc: #316e79;
 
 	--gram-1: #f9f2e4;
 	--gram-2: #b0a898;

@@ -53,6 +53,10 @@ describe('the lanes agree about what a track is', () => {
 		}
 	});
 
+	it('the point lane is treated as a time lane', () => {
+		expect(TIME_LANES).toContain('PointLane.svelte');
+	});
+
 	it('the trace lane is treated as a time lane', () => {
 		// Named explicitly because it is the newest, and because the energy
 		// contour replacing a tier is exactly the kind of swap that loses a
@@ -107,8 +111,79 @@ describe('the formant list and the spectrum markers agree', () => {
 	const route = readFileSync(ROUTE, 'utf8');
 
 	it('both read the same slice', () => {
-		expect(route).toContain('peaks={slice.peaks}');
-		expect(route).toContain('peaks={envelopeRep ? (slice?.peaks ?? []) : []}');
+		// One array, one slice. With two envelopes on screen this matters more
+		// than it did with one: `slice` points at whichever curve owns the
+		// peaks, and if the plot took its markers from anywhere else the
+		// arrows would belong to one curve and the chips to the other.
+		expect(route).toContain('peaks={slice?.peaks ?? []}');
+		expect(route).toContain("peaks={mode === 'none' ? [] : (slice?.peaks ?? [])}");
+	});
+
+	it('the markers are drawn on the curve they are maxima of', () => {
+		// Marking both curves would put two arrows on one formant, and the
+		// formant lane could not say which set it had listed.
+		expect(route).toContain("peaksOn={lpcSlice ? 'lpc' : smoothedSlice ? 'smoothed' : 'none'}");
+		expect(read('SpectrumLane.svelte')).toContain("peaksOn !== 'none'");
+	});
+
+	it('the legend is the control, so the modes can be found without the keys', () => {
+		// The keys are the original's and they stay, but nothing on screen
+		// named them: a reader had no way to discover that s, l and L exist.
+		// Ticking a box beside the curve's own name needs no documentation.
+		const lane = read('SpectrumLane.svelte');
+		expect(lane).toContain('type="checkbox"');
+		expect(lane).toContain("onToggle('smoothed'");
+		expect(lane).toContain("onToggle('lpc'");
+		// The lane reports; the route owns the mode.
+		expect(lane).not.toMatch(/\bmode\s*=/);
+		expect(route).toContain('onToggle={(which, on) =>');
+	});
+
+	it('the boxes follow what was requested, not what has arrived', () => {
+		// Bound to the curve data instead, every cursor move would blink them
+		// off and on again while the next slice was in flight.
+		expect(route).toContain('showSmoothed={envelopeShown.smoothed}');
+		expect(route).toContain('showLpc={envelopeShown.lpc}');
+	});
+
+	it('the mode has one encoding, converted in one place', () => {
+		// The enum and the two booleans carry the same fact. A second
+		// conversion written inline is how they start to disagree.
+		expect(route).toContain('envelopeFlags(mode)');
+		expect(route).toContain('mode = envelopeMode(');
+	});
+
+	it('LPC owns the peaks whenever it is on screen', () => {
+		// It is the pole model: its maxima ARE its formant estimates, which is
+		// what you turned it on to read. The rule has to be stated somewhere,
+		// and a ternary in the markup is where it is enforced.
+		const at = route.indexOf('peaksOn=');
+		expect(at).toBeGreaterThan(-1);
+		expect(route.slice(at, at + 80)).toMatch(/lpcSlice \? 'lpc'/);
+	});
+
+	it('the readings lane keeps its height whatever it has to show', () => {
+		// It wraps a variable number of chips, and the peak count changes
+		// between adjacent frames - so every cursor move used to resize it and
+		// shove the spectrum plot below up or down the page.
+		const lane = read('FormantLane.svelte');
+		expect(lane).toMatch(/height:\s*calc\(/);
+		expect(lane).toContain('box-sizing: border-box');
+		// Scrolls rather than clips: losing a formant silently is worse than
+		// a scrollbar.
+		expect(lane).toContain('overflow-y: auto');
+	});
+
+	it('the readings lane is always rendered', () => {
+		// Within half a window of either end there is no slice. Hiding the
+		// lane there was the largest jump of all.
+		//
+		// Comments are stripped first: this is an assertion about the markup,
+		// and a prose mention of `{#if slice}` explaining why it is gone would
+		// otherwise fail it.
+		const markup = route.replace(/<!--[\s\S]*?-->/g, '');
+		expect(markup).not.toContain('{#if slice}');
+		expect(markup).toContain('f0Hz={slice ? slice.f0_hz : null}');
 	});
 
 	it('the formant lane no longer truncates by default', () => {
@@ -139,7 +214,7 @@ describe('the formant list and the spectrum markers agree', () => {
 		// The dft representation returns none, and the plot is passed an
 		// empty array explicitly - so neither invents markers the other
 		// cannot label.
-		expect(route).toContain('envelopeRep ? (slice?.peaks ?? []) : []');
+		expect(route).toContain("mode === 'none' ? []");
 	});
 });
 
@@ -227,6 +302,131 @@ describe('the contour lanes', () => {
 		expect(route).toContain("res.layers.find((l) => l.type === 'energy')");
 		expect(route).toContain("res.layers.find((l) => l.type === 'f0')");
 		expect(route).not.toContain('res.layers[0]');
+	});
+});
+
+/**
+ * Point tiers are most of the annotation in this corpus and were none of the
+ * display: the richest LaMIT level has two interval tiers and EIGHT point
+ * tiers, and the reader counted them and moved on.
+ */
+describe('the annotation levels are all drawn', () => {
+	const route = readFileSync(ROUTE, 'utf8');
+
+	it('point tiers are rendered, not tallied', () => {
+		expect(route).toContain('<PointLane');
+		// The old surface said how many it was NOT showing. A count of what a
+		// reader cannot see is not a feature.
+		expect(route).not.toContain('point_tiers_skipped');
+	});
+
+	it('a landmark is a tick, never a span', () => {
+		// Giving it a width invites reading a duration into it that nobody
+		// annotated. TierLane positions boxes; this one strokes lines.
+		const lane = read('PointLane.svelte');
+		expect(lane).not.toContain('spanToWidth');
+		expect(lane).toContain('g.stroke()');
+	});
+
+	it('the canvas measures its own labels', () => {
+		// The thinning module cannot know the font, and a guessed width is
+		// how labels either overlap or vanish for no visible reason.
+		expect(read('PointLane.svelte')).toContain('g.measureText');
+	});
+
+	it('both kinds of tier step by the same rule', () => {
+		// Spans and instants look like different problems and are not: each
+		// offers a sorted list of samples the cursor can land on. Two
+		// implementations would drift, and the two lanes would stop behaving
+		// alike under the same key.
+		expect(route).toContain("from '$lib/tiers/step'");
+		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
+			expect(read(f), f).toContain('StepButtons');
+			expect(read(f), f).toContain('onStep');
+		}
+	});
+
+	it('the stepped tier is marked, because ten lanes can be on screen', () => {
+		// "Which one does < move" cannot be guessed from an unmarked stack.
+		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
+			expect(read(f), f).toContain('class:active');
+		}
+		expect(route).toContain('active={steppingTier === tier.name}');
+	});
+
+	it('the ends of a tier are visible, not discovered by pressing', () => {
+		// A key that does nothing reads as broken. The buttons disable.
+		expect(route).toContain('canStepBack={canStep(tier.name, -1)}');
+		expect(read('StepButtons.svelte')).toContain('disabled={!canBack}');
+	});
+
+	it('the active lane is outlined, not merely recoloured', () => {
+		// Stacked lanes drop their top border so neighbours do not draw a
+		// double rule, and a border that is not there cannot be recoloured -
+		// the active lane was missing its top edge. An outline is drawn on
+		// all four sides and takes up no space, so marking a lane active
+		// never nudges the stack by a pixel.
+		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
+			const src = read(f);
+			expect(src, f).toMatch(/\.active \{[^}]*outline:/);
+			expect(src, f).toContain('outline-offset: -1px');
+		}
+	});
+
+	it('the spectrum is captioned with the annotation it belongs to', () => {
+		// Stepping a tier re-analyses the slice, and the question that follows
+		// is always "of what?". Without the caption the plot changes and the
+		// reader looks back up the stack to find out where they landed.
+		expect(route).toContain('annotation={cursorAnnotation}');
+		const lane = read('SpectrumLane.svelte');
+		expect(lane).toContain('annotation.tier');
+		expect(lane).toContain('annotation.text');
+		// In the annotation ink - the colour its own ticks are drawn in.
+		expect(lane).toMatch(/\.annotation \{[^}]*var\(--wave-progress\)/);
+	});
+
+	it('the caption follows the active tier only', () => {
+		// Ten lanes can be on screen; naming all of them beside the plot
+		// would be a second copy of the stack rather than a caption for it.
+		expect(route).toContain('if (!steppingTier || cursorSample === null) return null;');
+	});
+
+	it('the tier stack scrolls instead of pushing the plots off the page', () => {
+		// An arbitrary number of tiers cannot all be on screen, and the
+		// waveform, spectrogram and spectrum are what the page is for - so the
+		// annotation stack is the part that gives way. Sized against the
+		// viewport, because the corpus decides the tier count and the window
+		// decides the room, and only one of those is knowable here.
+		expect(route).toContain('data-tier-scroll');
+		expect(route).toMatch(/\.tiers \{[^}]*overflow-y: auto/);
+		expect(route).toMatch(/max-height: clamp\([^)]*vh/);
+	});
+
+	it('a scrollable stack owns the wheel outright', () => {
+		// W23's one exception. A region with a scrollbar that ignores the
+		// wheel is broken by every expectation a reader brings to a page.
+		//
+		// Ownership must NOT depend on how far it has scrolled: absorbing the
+		// wheel only while there was room left meant that reaching the bottom
+		// and carrying on handed the same gesture to the cursor, and the time
+		// line jumped mid-scroll.
+		expect(route).toContain('ownsWheel(box)');
+		expect(route).not.toContain('event.deltaY)');
+		expect(route).toContain("closest?.('[data-tier-scroll]')");
+	});
+
+	it('the stepped tier is scrolled into view', () => {
+		// The scroller made a hole: with ten tiers and six visible, pressing
+		// < on a tier scrolled away moved the cursor and showed nothing.
+		expect(route).toContain("scrollIntoView({ block: 'nearest' })");
+		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
+			expect(read(f), f).toContain('data-tier={name}');
+		}
+	});
+
+	it('both kinds of tier come from the selected level', () => {
+		expect(route).toContain('set.point_tiers');
+		expect(route).toContain('tierSets[tierSetIndex]');
 	});
 });
 

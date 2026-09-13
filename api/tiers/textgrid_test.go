@@ -38,10 +38,13 @@ item []:
         name = "LM" 
         xmin = 0 
         xmax = 4.5 
-        points: size = 1 
+        points: size = 2 
         points [1]:
             number = 1.25 
             mark = "x" 
+        points [2]:
+            number = 2.5 
+            mark = "Nc" 
 `
 
 func TestParsesIntervalTiers(t *testing.T) {
@@ -77,12 +80,70 @@ func TestEmptyIntervalsAreKept(t *testing.T) {
 	}
 }
 
-func TestPointTiersAreCountedNotReturned(t *testing.T) {
-	// They are marks rather than spans; a lane that draws intervals cannot
-	// draw them, and silently dropping them would hide annotation levels.
-	f, _ := Parse(strings.NewReader(sample))
-	if f.PointTiers != 1 {
-		t.Errorf("PointTiers = %d, want 1", f.PointTiers)
+func TestPointTiersAreRead(t *testing.T) {
+	// They used to be counted and discarded, which hid most of the annotation
+	// in this corpus: the richest LaMIT level has two interval tiers and EIGHT
+	// point tiers, and the point tiers are the ones carrying the Klatt/Stevens
+	// landmark alphabet.
+	f, err := Parse(strings.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.PointTiers) != 1 {
+		t.Fatalf("PointTiers = %d, want 1", len(f.PointTiers))
+	}
+	pt := f.PointTiers[0]
+	if pt.Name != "LM" {
+		t.Errorf("name = %q, want LM", pt.Name)
+	}
+	if len(pt.Points) != 2 {
+		t.Fatalf("points = %d, want 2", len(pt.Points))
+	}
+	// Praat calls these `number` and `mark`, not `xmin` and `text`. A reader
+	// written for intervals sees nothing at all in a point tier.
+	if pt.Points[0].T != 1.25 || pt.Points[0].Text != "x" {
+		t.Errorf("point 0 = %+v, want {1.25 x}", pt.Points[0])
+	}
+	// The LAST point needs an explicit flush at end of file, so it is the one
+	// an off-by-one drops.
+	if pt.Points[1].T != 2.5 || pt.Points[1].Text != "Nc" {
+		t.Errorf("point 1 = %+v, want {2.5 Nc}", pt.Points[1])
+	}
+}
+
+func TestAnEmptyMarkIsStillAPoint(t *testing.T) {
+	// "Something happens here and it is not yet named" is a real annotation.
+	// Requiring a mark would drop it and shift every landmark after it in a
+	// reader that counts.
+	const grid = `File type = "ooTextFile"
+Object class = "TextGrid"
+xmin = 0
+xmax = 2
+tiers? <exists>
+size = 1
+item []:
+    item [1]:
+        class = "TextTier"
+        name = "marks"
+        xmin = 0
+        xmax = 2
+        points: size = 2
+        points [1]:
+            number = 0.4
+            mark = ""
+        points [2]:
+            number = 0.9
+            mark = "x"
+`
+	f, err := Parse(strings.NewReader(grid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.PointTiers[0].Points); n != 2 {
+		t.Fatalf("points = %d, want 2 (the unnamed one was dropped)", n)
+	}
+	if f.PointTiers[0].Points[0].Text != "" {
+		t.Error("the unnamed point gained a label")
 	}
 }
 

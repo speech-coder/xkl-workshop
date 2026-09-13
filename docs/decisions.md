@@ -235,6 +235,15 @@ Below 1100px the grid collapses to one column. `minmax(0, 3fr)` rather than
 `3fr`: without it a canvas refuses to shrink past its intrinsic width and the
 grid overflows the page instead of dividing it.
 
+**A panel goes in the column whose axis it describes, not the one that produced
+it.** The F0/formant readings are a text lane with no time axis, so they first
+sat at the foot of the time lanes — where they had come from. They belong above
+the spectrum plot: they name the very peaks it marks, the same array in the same
+F1..Fn order, and matching a label to its arrow across the width of the page is
+a cost paid on every cursor move. Moving them also removed two duplicated
+messages — a failed slice and the "click a lane" prompt were each being rendered
+in both columns.
+
 #### W25 — Display parameters are read off the original, not invented
 
 Where the port reproduces xkl, the *rendering* follows it too, and the values
@@ -305,6 +314,360 @@ four palette blocks, and tests enforce what cannot be seen by reading:
 
 The paper themes draw in black with greyscale spectrograms, as the Motif
 application does. Colour is left to mean one thing: the cursor.
+
+**The dark spectrogram is a heat map in the wordmark's own hues** — five stops,
+`--gram-1` … `--gram-5`, from the lane's near-black surface through indigo and
+violet to a warm rose and a pale gold peak. It is `inferno`'s shape (dark, inky
+low end; a long violet-to-magenta middle; heat only at the top) drawn in
+Pontormo's register rather than in a colormap's saturated primaries, so the
+lane and the logotype belong to one palette.
+
+Two consequences worth stating, because both look like omissions:
+
+- **Teal and olive are deliberately absent**, though the icon has them. They are
+  the two *brightest* hues in the wordmark (L ≈ 0.52 against rose's 0.41), so
+  placing either mid-ramp would force everything above it brighter still and
+  push the top toward white. The peak has to be the one unmistakably brightest,
+  warmest thing on the lane; a rainbow that is also a heat map can only spend
+  its cool hues where the energy is low.
+- **Five stops, not four.** `rampColor` spreads stops evenly over the intensity
+  range, and four cannot hold surface → indigo → violet → warm → gold without
+  one leg turning to mud. The paper themes gained a fifth grey to match; they
+  stay greyscale.
+
+The stops were chosen against the invariants rather than by eye — luminance
+strictly rising, span ratio 13.5 where the test demands more than 6 — and the
+scan that checks every token is defined in every palette now also reads
+`getPropertyValue('--x')`, which is how the spectrogram asks for its ramp. It
+had only matched `var()` and `read()`, so the gram stops had never been covered
+by it at all.
+
+**The favicon is the one exception, and it cannot be otherwise.**
+`static/xklab-icon.svg` carries the five wordmark hues as literal hex, because a
+favicon is rendered by the browser chrome, outside the document: no custom
+property reaches it, and a `var()` there draws nothing at all. It carries two
+sets — the light palette and the dark — switched by a `prefers-color-scheme`
+query inside the file, because the tab strip is the browser's ground and not the
+app's. `icon.test.ts` holds every stop to `theme.css`, since nothing about a
+stale favicon looks wrong: it renders, at 16 pixels, in a palette that used to
+be current.
+
+It is declared in `app.html` and served from `static/`, not imported. Both
+halves of that were found by building it the other way: a `<svelte:head>` link
+exists only after hydration, so `index.html` went out with no `rel="icon"` and
+the browser fell back to a 404 on `/favicon.ico`; and an import of an asset this
+small is inlined by Vite as a base64 `data:` URI, which is a poor host for a
+media query the browser is meant to evaluate.
+
+#### W30 — A contour is a lane; a reading is a number. Both, never one standing in for the other
+
+Energy shipped as text boxes on a tier lane — every twenty-fifth frame, labelled
+in dB. That is a readout wearing a lane's clothes: it shows no shape at all, and
+the number on a box is right for one instant in twenty-five. The layer was
+always fetched whole; only the drawing threw it away.
+
+So every per-frame scalar now draws as a **line over the shared timeline**, with
+the value at the cursor in the gutter. The line answers "what is the shape of
+this"; the gutter answers "what is it here", for the frame the cursor is
+actually on. `TraceLane` is generic because energy and F0 differ in unit,
+colour, and one thing below — nothing structural — and two lanes that are nearly
+the same drift.
+
+**The one thing below: zero can be a reading.** F0 of 0 means *unvoiced*, not
+"no pitch was found". Drawn as a pitch it sits on the floor of the lane; drawn
+through, it joins the pitch before a silence to the pitch after and invents a
+glide nobody spoke. The line has to **break** — `gapBelow`, tested in both
+directions, because the mirror mistake (a `gapBelow` copied onto energy, whose
+dB values are all negative) erases the entire lane.
+
+Two properties follow the rest of the stack: the range is taken over the **whole
+layer**, not the visible part, for W26's reason — a range that re-fits as you
+scroll makes a quiet passage look like a shout; and the cost is bounded by the
+**width of the lane** (W27), since a second point in the same pixel column
+cannot be drawn.
+
+**A contour needs a scale, or it is a shape with no units.** Each lane labels
+its gridlines and prints the span it is drawn against in the gutter, under the
+cursor reading — `-54 … -14 dB`, `82 … 302 Hz`. Three details are deliberate:
+
+- The tick labels are drawn **on the canvas at the left edge**, the way the
+  waveform lane labels its amplitude axis. An axis column beside the gutter
+  would be the tidier layout and would widen the gutter — and the gutter width
+  is exactly what makes `sampleToX` land on the same pixel in every lane, so
+  that track would slide out of line with all the others.
+- The lanes are **38px against the waveform's 160 and the spectrogram's 180**,
+  and the ratio is asserted rather than the number. Those two are what the page
+  is *for*; a contour tall enough to compete with them states a hierarchy by
+  accident. The gridline count follows the height for the same reason, so a
+  short lane is not crowded with labels it has no room for.
+- The legend takes the **range**, not the values, so it cannot report anything
+  but what the axis shows. Computed from the layer a second time it would drift
+  from the gridlines — and `traceRange` pads a flat layer, so the two would
+  differ precisely where a reader most needs the number.
+- An **ellipsis**, not a dash. These ranges are routinely negative, and
+  `-54 - -14 dB` is three minus signs in six characters.
+
+#### W31 — F0 was only ever an instant; the contour is the same computation on a grid
+
+Asked where F0 came from, the honest answer was: from the **spectral slice
+only**. `xkl_getf0` runs as a by-product of `/spectral-slice`, so the UI could
+show a reading under the cursor and nothing else. No analyzer ever ran it over
+a grid, so there was no contour to plot.
+
+`xkl.f0.v1` is that same computation on the absolute grid (C9) — `quickspec`
+with `type_spec = DFT_MAG`, then `getf0` — and it shares `XklSizfftFor` with the
+slice rather than choosing its own DFT size. That sharing is load-bearing:
+`getf0` reads harmonic spacing off a magnitude spectrum, so a different bin
+width gives a different answer from identical samples, and the UI shows **both
+numbers at once** — the contour lane and the cursor's F0 readout. A drift would
+be visible to the user and invisible to every other test.
+
+`test_f0_matches_slice.py` pins it, frame for frame, and it runs at **two sample
+rates on purpose**. 25.6 ms is 256 samples at 10 kHz and 410 at 16 kHz, which
+take *different* DFT sizes — 256 and 512. A single-rate test at 16 kHz passes
+against a contour that hardcodes 512, which is exactly the bug it exists to
+catch; that was found by injecting it and watching the test stay green.
+
+The default window is the **slice's 25.6 ms, not the spectrogram's 6.4**.
+Copying the neighbouring analyzer's defaults is the obvious mistake and has its
+own test: a wideband window cannot resolve a harmonic series, so `getf0` on one
+is not a coarser answer to the same question but an answer to a different one.
+
+The UI fetches F0 in a **separate request** from energy. One combined request
+would be the usual advice — decode once, share the PCM — but it would also make
+the energy lane depend on an analyzer that older services do not have. W22 says
+capabilities are discovered; the graceful outcome is a page missing one lane,
+and the PCM cache makes the extra round trip nearly free.
+
+#### W32 — Both spectral envelopes at once, and the LPC order is the analyst's to set
+
+The Motif spectrum window holds **one** representation at a time — `s` smoothed,
+`l` LPC — so comparing them means flipping between them and remembering. The
+smoothed spectrum follows the signal; the LPC envelope follows a *pole model* of
+it. Where they disagree is exactly where the model is deciding something, and
+that is the thing you cannot see by flipping. So `L` draws both, in two colours,
+which the original cannot do and which is the reason to have them.
+
+**The order is a real parameter, and its bounds are the original's.** `params[NC]`
+is the predictor order handed to `pcode()`, so it sets how many resonances the
+envelope can have — roughly one per pair of coefficients. Lowering it is how an
+analyst asks the model to commit to fewer formants, and measured on
+`heavens.wav` at 170 ms it does exactly that: 4 coefficients finds 2 peaks, 6
+finds 3, 14 finds 4. The range **2–20, default 14** is not a guess — it is
+`xkl.c:224`'s own table entry, `{INT, "n", 2, 20, 14, "# of coefficients in
+analysis for LPC"}`, which is also where the `n` key comes from (W25).
+
+Three rules keep the two curves honest:
+
+- **The peaks belong to one curve.** They are its maxima, so marking both would
+  put two arrows on one formant and leave the formant lane unable to say which
+  set it listed. With both up, **LPC owns them** — the pole model's maxima *are*
+  its formant estimates, which is what you turned it on to read.
+- **The legend is in the curves' own colours.** Two envelopes with a plain-text
+  key make the reader match a word to a line from memory.
+- **The order is rejected out of range, never clamped.** A substituted order
+  returns an envelope answering a question nobody asked, with nothing in the
+  response recording the substitution.
+
+**A panel that resizes under the reader is a panel they lose their place in.**
+The readings lane wraps a variable number of chips, and the peak count changes
+between adjacent frames — `golden-motif-xkl.json` records a 2219 Hz peak
+vanishing over a 2 ms cursor move — so every step shoved the spectrum plot up or
+down the page while someone was looking at it. It now has a constant height with
+room for three rows, and it is rendered **always**: hiding it when there is no
+slice was the largest jump of all, since within half a window of either end
+there never is one. It scrolls rather than clips, because losing a formant
+silently is worse than a scrollbar.
+
+**The legend is the control.** The keys are the original's and they stay, but
+nothing on screen named them — a reader had no way to discover that `s`, `l` and
+`L` exist at all. A checkbox beside each curve's own name, in that curve's
+colour, needs no documentation: what you can see is what you can switch. The
+boxes follow what was **requested**, not what has arrived, or every cursor move
+would blink them off and on again while the next slice was in flight.
+
+Two details the control brought with it. The page ignores shortcuts while focus
+is in an input — correct, or typing in a dialog would drive the cursor — so a
+clicked checkbox would silently disable `s`/`l`/`L`/`n` with no way to know why;
+it blurs itself after a *pointer* click (`detail > 0`) and keeps focus after a
+keyboard one, so tabbing still works. And the mode has **one** encoding: the
+four-valued enum and the two booleans convert through one tested pair of
+functions, because a second conversion written inline is how they start to
+disagree.
+
+`--spectrum-lpc` is the wordmark's teal in every palette — a hue already defined
+and already tested, so the second curve does not introduce a colour the theme
+tests have never seen. This is the one lane where colour distinguishes *data
+from data* rather than marking the cursor (W28): the spectrum plot is the only
+place two curves of the same kind are drawn together, and telling them apart is
+the whole point of drawing them.
+
+#### W33 — A landmark is a tick, not a zero-length span, and it is most of the annotation
+
+Praat point tiers (`TextTier`) were parsed, **counted**, and discarded — the UI
+reported "8 point tiers not shown". A count of what a reader cannot see is not a
+feature. In this corpus it meant showing **two of ten tiers**, and the eight
+missing ones are the Klatt/Stevens landmarks (`G`, `V`, `Nc`, `Nr`) — the layer
+this application exists to look at.
+
+| level | interval | point |
+|---|---|---|
+| `…_LEXI` | 2 | 0 |
+| `…_LEXI_LM` | 2 | 1 |
+| `…_LEXI_LMm` | 2 | 2 |
+| `…_LEXI_LMm_VG_C_N_G` | 2 | 7 |
+| `…_LEXI_LMm_VGm_C_N_G` | 2 | **8** |
+
+**A point is not an interval with `t0 == t1`.** It marks an *event*, so it draws
+as a tick rather than a box with two edges; a box invites reading a duration
+into it that nobody annotated. Praat agrees — a point's fields are `number` and
+`mark`, not `xmin`/`xmax`/`text`, which is exactly why a reader written for
+intervals sees nothing at all in a point tier.
+
+**Every tick is drawn; only labels are thinned.** `VG Place` in `MGDB_003` holds
+195 marks across 4.1 seconds — four of them inside three milliseconds — with
+labels like `<m_back>`. The density *is* information, so dropping crowded marks
+would show a sparser corpus than the one on disk. Thinning is greedy and
+left-to-right, so the label you can read belongs to the tick you are looking at,
+and an unnamed mark never consumes a label's space — otherwise a tier of
+unnamed marks would silently suppress the labels of the named ones beside it.
+
+The **canvas measures its own labels**: the module doing the thinning cannot
+know the font, and a guessed width is how labels either overlap or vanish for
+no visible reason. The cursor readout names a landmark only within a few
+**pixels** — a readout that always shows something is a readout nobody trusts —
+and clicking a tick seeks to where the annotator put it rather than to the pixel
+that was hit.
+
+**Stepping treats both kinds as one problem.** An interval tier and a point
+tier look different — spans against instants — and are not: each offers a
+sorted list of samples the cursor can land on, its starts or its marks. One
+function (`tiers/step.ts`) serves both, which is what keeps the two lanes
+behaving identically under the same key. Two rules in it are load-bearing:
+
+- **Strictly greater, never nearest.** Landing on a boundary and pressing
+  forward again must move. A step that can return where it started looks like a
+  key that does nothing, and the reader presses harder.
+- **Null at the ends, not wrapping and not clamping.** Wrapping sends a reader
+  back to the beginning of a tier without saying so; clamping makes the key look
+  broken at the exact moment it is telling the truth. The buttons disable
+  instead, so a tier's extent is visible rather than discovered by pressing.
+
+`<` and `>` step the **active** tier, marked in the stack — with ten lanes on
+screen, which one a key moves cannot be guessed. Clicking a lane or its buttons
+makes it active, and the active tier is remembered **by name**, so switching
+annotation level does not silently point the keys at a different tier. The
+label comes free: a step lands exactly on the annotation, and each lane's gutter
+already names what the cursor is on.
+
+**The active lane is outlined, not recoloured.** Stacked lanes drop their top
+border so two neighbours do not draw a double rule between them — and a border
+that is not there cannot be recoloured, which left the active lane missing its
+top edge. An `outline` with a negative offset is drawn on all four sides
+regardless, sits inside the element, and takes up no space, so marking a lane
+active never nudges the stack by a pixel.
+
+**Stepping captions the spectrum.** A step re-analyses the slice, and the
+question that follows is always "of what?" — so the active tier's name and the
+annotation's text sit in the spectrum legend, in the annotation ink
+(`--wave-progress`, the colour its own ticks are drawn in) so the caption and
+the lane it came from read as one thing. Only the *active* tier: ten lanes can
+be on screen, and naming all of them beside the plot would be a second copy of
+the stack rather than a caption for it.
+
+`spanAt` is half-open, `[start, end)`, and that is what makes stepping and
+reading agree: a step lands on a start, so the label it reports should be the
+one it moved to rather than the one it just left.
+
+**The annotation stack is the part that gives way.** A corpus decides how many
+tiers a file has — ten here, and nothing caps it — while the window decides how
+much room there is. Only one of those is knowable in the layout, so the tier
+stack scrolls inside a height sized against the **viewport**
+(`clamp(6.5rem, 32vh, 24rem)`) rather than against a tier count. The floor keeps
+three rows usable on a short window; the ceiling stops a tall one handing the
+annotation more space than the spectrogram. The waveform, the spectrogram and
+the spectrum are what the page is *for*, and they stay put.
+
+This is **W23's one exception**: a scrollable region that ignored the wheel would
+be broken by every expectation a reader brings to a page. While it has a
+scrollbar it owns the wheel **completely**.
+
+The first rule here was narrower — absorb only *while there is still room to
+scroll*, so the wheel was never dead over a lane — and it was wrong. Reaching
+the bottom of the tier list and carrying on handed the same gesture to the
+cursor, and the time line jumped mid-scroll. A surprise **inside** a gesture is
+worse than a wheel that does nothing at the end of a list, which is what every
+other scrollable region on the web does anyway.
+
+What still falls through is a stack with nothing to scroll: no scrollbar, no
+ownership, and the lanes behave exactly as they did before any of this existed.
+That boundary is a static property of the view rather than something a gesture
+can cross, so it surprises nobody. The rule is kept honest by keeping scroll
+position out of the module entirely — a test asserts the source never mentions
+`scrollTop`, because a function cannot be asked about what it was not given.
+
+Scrolling created a hole and closing it is part of the feature: with ten tiers
+and six visible, pressing `<` on a tier scrolled out of view moved the cursor
+and showed nothing. The stepped tier is scrolled into view, `block: 'nearest'`
+so a lane already on screen does not jump to the middle on every press.
+
+Still display-only: no identifier is minted here either. O1 stands.
+
+#### W29 — A log level filters requests, not startup; severity comes from the request
+
+Every service takes a level — `info`, `warn`, `error` — and it decides which
+**request** lines are written. It never gates startup. What a process is, which
+port and corpus it has, how many work threads, and *what level it resolved to*
+are logged at every level, because an empty log and a quiet log are
+indistinguishable from the outside, and a log missing its first lines cannot be
+interpreted at all.
+
+A request's severity is a property of the request, not of the configured level:
+
+| | |
+|---|---|
+| `error` | the request failed — status ≥ 400 |
+| `warn` | slower than 500 ms, or over 1 MiB in or out |
+| `info` | routine |
+
+and the level is the **floor**. So `warn` means exactly what the word suggests
+— the requests something could be wrong with — rather than an arbitrary subset,
+and `info` is all of them. One rule, readable in both directions: from a line to
+why it is there, and from a level to what it will show.
+
+Both thresholds are **strictly greater**, and that is a tested property rather
+than an implementation accident: "takes more than half a second" and "above a
+limit" both read that way, and the other reading is just as plausible.
+
+Three specifics worth keeping:
+
+- **1 MiB is C13's inline limit, on purpose.** `xkl-ws` already reasons about
+  that number as "too big to inline". A second, different size meaning "big"
+  would be two answers to one question.
+- **`XKL_LOG_LEVEL` beats the config file**, which is how `dev.sh` runs one
+  service quieter than another without editing a file that is checked in — and
+  why the startup line says *where* the level came from. A level exported in a
+  shell three terminals ago is exactly the thing that makes a log look broken.
+- **Each line says why it is there** (`why=resp-bytes`). Without it a lone
+  `warn` is a puzzle: every number is on the line, but which one crossed a
+  threshold is left to the reader to work out against limits they would have to
+  go and look up.
+
+The rule is **implemented twice** — `xkl-ws/src/service/log_policy.h` and
+`api/logging` — because the services are different languages in different
+repositories. Both have tests stating the same properties, including the case
+that motivated the whole thing: the orchestrator's five-second `/capabilities`
+poll is present at `info` and absent at `warn`. That duplication is the cost of
+the two-process split (W2); two services logging by different rules cannot be
+read side by side, and `dev.sh` interleaves them into one terminal constantly.
+
+Vite is the exception and is left alone: it has its own `--logLevel` with the
+same three words, but at `warn` it also drops its startup banner. `dev.sh`
+prints the URL itself so the invariant survives at the script level.
+
+**Logs are truncated per session.** `dev.sh` clears the whole `logs/` directory
+at start, not just the files it is about to write — otherwise a `--no-ui` run
+leaves the previous run's `ui.log` looking current, which is worse than no log.
 
 ### Storage
 

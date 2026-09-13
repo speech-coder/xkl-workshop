@@ -1,12 +1,17 @@
 <script lang="ts">
 	import WaveformLane from '$lib/components/WaveformLane.svelte';
 	import TierLane from '$lib/components/TierLane.svelte';
+	import PointLane from '$lib/components/PointLane.svelte';
+	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
+	import { at as pointAt } from '$lib/tiers/points';
+	import { ownsWheel } from '$lib/tiers/scroll';
 	import TimeLane from '$lib/components/TimeLane.svelte';
 	import FormantLane from '$lib/components/FormantLane.svelte';
 	import TraceLane from '$lib/components/TraceLane.svelte';
 	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
+	import { envelopeFlags, envelopeMode, type EnvelopeMode } from '$lib/spectrum/plot';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
 	import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
 	import { wheelPixels } from '$lib/waveform/render';
@@ -187,9 +192,39 @@
 	 * cheaper than widening its contract.
 	 */
 	let dftSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
-	/** 'smoothed' or 'lpc': which envelope is drawn over the DFT. 'd' shows
-	 *  the DFT alone, which is the original's own d/s/l. */
-	let envelopeRep = $state<'smoothed' | 'lpc' | null>('smoothed');
+	/**
+	 * Which envelope(s) are drawn over the DFT.
+	 *
+	 * 'none' is the original's 'd' - the DFT alone. 'smoothed' and 'lpc' are
+	 * its 's' and 'l'. 'both' is NOT in the original, whose spectrum window
+	 * holds one representation at a time; it is the view where the smoothed
+	 * spectrum and the pole model can be compared, which is where the model's
+	 * decisions actually show.
+	 */
+	let mode = $state<EnvelopeMode>('smoothed');
+	let envelopeShown = $derived(envelopeFlags(mode));
+
+	/**
+	 * The LPC order: params[NC], "# of coefficients in analysis for LPC".
+	 *
+	 * Bounds and default are the original's own parameter table (xkl.c:224),
+	 * not a guess - 2 to 20, default 14. It is the predictor order, so it sets
+	 * how many resonances the envelope can have, roughly one per pair. Lowering
+	 * it is how an analyst asks the model to commit to fewer formants.
+	 */
+	const LPC_MIN = 2;
+	const LPC_MAX = 20;
+	let lpcCoefficients = $state(14);
+
+	/**
+	 * The two envelopes, held separately so both can be drawn at once.
+	 *
+	 * `slice` still points at whichever of them owns the peaks, because the
+	 * formant lane and the peak markers must describe one reading rather than
+	 * a mixture of two.
+	 */
+	let smoothedSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+	let lpcSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
 	/** Why there is no slice, when that is an ordinary fact rather than a fault. */
 	let sliceNote = $state<string | null>(null);
 
@@ -239,6 +274,8 @@
 		error = null;
 		slice = null;
 		dftSlice = null;
+		smoothedSlice = null;
+		lpcSlice = null;
 		sliceNote = null;
 		energyLayer = null;
 		f0Layer = null;
@@ -364,16 +401,35 @@
 				gramGamma = Math.min(3, Math.round(gramGamma * 1.25 * 100) / 100);
 				break;
 			case 'spectrum-dft':
-				envelopeRep = null;
+				mode = 'none';
 				refreshSlice();
 				break;
 			case 'spectrum-smoothed':
-				envelopeRep = 'smoothed';
+				mode = 'smoothed';
 				refreshSlice();
 				break;
 			case 'spectrum-lpc':
-				envelopeRep = 'lpc';
+				mode = 'lpc';
 				refreshSlice();
+				break;
+			case 'tier-back':
+				stepTier(steppingTier, -1);
+				break;
+			case 'tier-forward':
+				stepTier(steppingTier, 1);
+				break;
+			case 'spectrum-both':
+				mode = 'both';
+				refreshSlice();
+				break;
+			// Only worth a round trip if an LPC curve is actually on screen.
+			case 'lpc-fewer':
+				lpcCoefficients = Math.max(LPC_MIN, lpcCoefficients - 1);
+				if (envelopeShown.lpc) refreshSlice();
+				break;
+			case 'lpc-more':
+				lpcCoefficients = Math.min(LPC_MAX, lpcCoefficients + 1);
+				if (envelopeShown.lpc) refreshSlice();
 				break;
 			case 'reset-gram':
 				({
@@ -429,6 +485,18 @@
 	 */
 	function onWheel(event: WheelEvent) {
 		if (event.ctrlKey || event.metaKey) return; // the browser's page zoom
+
+		// The one exception to "every lane answers the wheel" (W23): a tier
+		// stack with a scrollbar that ignored the wheel would be broken by
+		// every expectation a reader brings to a page.
+		//
+		// It owns the wheel COMPLETELY while it has a scrollbar. Absorbing it
+		// only while there was room left to scroll meant that reaching the
+		// bottom of the list and carrying on handed the same gesture to the
+		// cursor - so the time line jumped mid-scroll, which is a worse
+		// surprise than a wheel that does nothing at the end of a list.
+		const box = (event.target as HTMLElement | null)?.closest?.('[data-tier-scroll]');
+		if (box instanceof HTMLElement && ownsWheel(box)) return;
 		// deltaY is not pixels until wheelPixels says what it is.
 		const px = wheelPixels(event, laneWidth || 1);
 		if (px === 0) return;
@@ -517,6 +585,116 @@
 
 
 	/**
+	 * The point tiers of the selected level.
+	 *
+	 * Times arrive in SECONDS (the TextGrid's own unit) and are converted here,
+	 * because this is where the manifest's sample rate is known. No identifier
+	 * is minted, for the same reason the interval tiers mint none: that is the
+	 * importer's decision (O1) and W8 records it cannot be retrofitted.
+	 */
+	let pointTiers = $derived.by(() => {
+		const set = tierSets[tierSetIndex];
+		if (!set || !timeline.sampleRate) return [];
+		return (set.point_tiers ?? []).filter((t) => t.points.length > 0);
+	});
+
+	/**
+	 * The tier the keyboard steps, named rather than indexed.
+	 *
+	 * Ten lanes can be on screen, so "which one does < move" cannot be
+	 * guessed; the active one is marked. A name survives switching annotation
+	 * level, where a position would silently point at a different tier.
+	 */
+	let activeTier = $state<string | null>(null);
+
+	/**
+	 * Every tier's step positions, by name.
+	 *
+	 * Interval tiers offer their STARTS and point tiers their marks - "the
+	 * next annotation" means the next thing that begins, in both cases, which
+	 * is why one function serves both lanes.
+	 */
+	// A plain record rather than a Map: this is rebuilt whole on every change
+	// and never mutated, which a Map cannot express to Svelte's reactivity
+	// lint - and reaching for SvelteMap to satisfy it would add reactivity
+	// that nothing here needs.
+	let tierStopsByName = $derived.by(() => {
+		const out: Record<string, number[]> = {};
+		for (const t of labelTiers) {
+			out[t.name] = tierStops(t.intervals.map((iv) => iv.start_sample));
+		}
+		for (const t of pointTiers) {
+			out[t.name] = tierStops(t.points.map((p) => p.t_s * timeline.sampleRate));
+		}
+		return out;
+	});
+
+	/** Falls back to the first tier, so the keys work before anything is picked. */
+	let steppingTier = $derived(
+		activeTier && activeTier in tierStopsByName
+			? activeTier
+			: (labelTiers[0]?.name ?? pointTiers[0]?.name ?? null)
+	);
+
+	/**
+	 * What the ACTIVE tier says about the instant under the cursor.
+	 *
+	 * Shown beside the spectrum, because stepping a tier re-analyses the slice
+	 * and the question that follows is always "of what?". Without it the plot
+	 * changes and the reader has to look back up the stack to find out which
+	 * annotation they landed on.
+	 *
+	 * Only the active tier: ten lanes can be on screen, and naming all of them
+	 * here would be a second copy of the stack rather than a caption for it.
+	 */
+	let cursorAnnotation = $derived.by(() => {
+		if (!steppingTier || cursorSample === null) return null;
+		const span = labelTiers.find((t) => t.name === steppingTier);
+		if (span) {
+			const iv = spanAt(span.intervals, cursorSample);
+			return iv ? { tier: span.name, text: iv.label } : null;
+		}
+		const marks = pointTiers.find((t) => t.name === steppingTier);
+		if (marks) {
+			const p = pointAt(marks.points, timeline, cursorSample);
+			return p ? { tier: marks.name, text: p.text } : null;
+		}
+		return null;
+	});
+
+	/**
+	 * Keep the stepped tier on screen.
+	 *
+	 * The scroller made a hole: with ten tiers and six visible, pressing < on
+	 * a tier scrolled out of view moved the cursor and showed nothing at all.
+	 * `block: 'nearest'` scrolls the minimum, so a lane already visible does
+	 * not jump to the middle on every step.
+	 *
+	 * Keyed on the tier NAME rather than on the cursor: this must fire when
+	 * the active tier changes, not on every step within one.
+	 */
+	let scrolledTo = $state<string | null>(null);
+	$effect(() => {
+		const name = steppingTier;
+		if (!name || name === scrolledTo) return;
+		scrolledTo = name;
+		const el = document.querySelector(`[data-tier="${CSS.escape(name)}"]`);
+		el?.scrollIntoView({ block: 'nearest' });
+	});
+
+	function stepTier(name: string | null, direction: number) {
+		if (!name) return;
+		activeTier = name;
+		const target = stepStops(tierStopsByName[name] ?? [], cursorSample ?? -1, direction);
+		if (target !== null) seek(target);
+	}
+
+	/** Whether a tier can move from where the cursor is, for the button state. */
+	function canStep(name: string, direction: number): boolean {
+		return stepStops(tierStopsByName[name] ?? [], cursorSample ?? -1, direction) !== null;
+	}
+
+	/**
 	 * Adopt a measured width, and keep the view valid against it.
 	 *
 	 * Re-clamping matters on a resize: a window made narrower leaves
@@ -583,25 +761,35 @@
 		// a slow early request would overwrite a fast later one and the
 		// readout would disagree with the cursor.
 		const token = ++sliceToken;
+		const ms = sampleToMs(timeline, sample);
+		const want = (representation: string, extra: Record<string, unknown> = {}) =>
+			spectralSlice(selected!, ms, {
+				window_ms: SLICE_WINDOW_MS,
+				representation,
+				...extra
+			});
 		try {
-			// Both curves for one cursor position, in parallel: the envelope
-			// carries the peaks and the DFT is the detail drawn behind it.
-			const [envelope, dft] = await Promise.all([
-				envelopeRep
-					? spectralSlice(selected, sampleToMs(timeline, sample), {
-							window_ms: SLICE_WINDOW_MS,
-							representation: envelopeRep
-						})
-					: Promise.resolve(null),
-				spectralSlice(selected, sampleToMs(timeline, sample), {
-					window_ms: SLICE_WINDOW_MS,
-					representation: 'dft'
-				})
+			// Every curve for one cursor position, in parallel. The service
+			// returns one representation per call, and at 17 KB and 20 ms,
+			// debounced, three requests are cheaper than widening its contract
+			// - and it decodes the PCM once, cached by digest, so only the
+			// analysis is repeated.
+			const showSmoothed = envelopeShown.smoothed;
+			const showLpc = envelopeShown.lpc;
+			const [smoothed, lpc, dft] = await Promise.all([
+				showSmoothed ? want('smoothed') : Promise.resolve(null),
+				showLpc ? want('lpc', { lpc_coefficients: lpcCoefficients }) : Promise.resolve(null),
+				want('dft')
 			]);
 			if (token === sliceToken) {
-				// The envelope is the authority on peaks, f0 and rms; the DFT
-				// call returns no peaks at all.
-				slice = envelope ?? dft;
+				// One curve is the authority on peaks, f0 and rms; the DFT
+				// call returns no peaks at all. With both envelopes up it is
+				// the LPC one, because the pole model's maxima ARE its formant
+				// estimates - that is what you turned it on to read - and the
+				// formant lane says which representation it listed.
+				slice = lpc ?? smoothed ?? dft;
+				smoothedSlice = smoothed;
+				lpcSlice = lpc;
 				dftSlice = dft;
 				sliceNote = null;
 				error = null;
@@ -725,6 +913,12 @@
 				     display only. Nothing here mints an identifier - that is
 				     the importer's decision (O1), and W8 records that ids
 				     cannot be retrofitted. -->
+				<!-- One scroller for both kinds, sized against the viewport.
+				     An arbitrary number of tiers cannot all be on screen at
+				     once, and the waveform, the spectrogram and the spectrum
+				     are what the page is FOR - so the annotation stack is the
+				     part that gives way. -->
+				<div class="tiers" data-tier-scroll>
 				{#if labelTiers.length}
 					<div class="tier-group">
 						{#each labelTiers as tier, i (tier.name)}
@@ -736,11 +930,50 @@
 								gutter="{GUTTER_PX}px"
 								flushTop={i > 0}
 								flushBottom={i < labelTiers.length - 1}
-								onSelect={(iv) => seek(iv.start_sample)}
+								active={steppingTier === tier.name}
+								canStepBack={canStep(tier.name, -1)}
+								canStepForward={canStep(tier.name, 1)}
+								onStep={(d) => stepTier(tier.name, d)}
+								onSelect={(iv) => {
+									activeTier = tier.name;
+									seek(iv.start_sample);
+								}}
 							/>
 						{/each}
 					</div>
 				{/if}
+
+				<!-- Every point tier of the selected level. These were counted
+				     and dropped, which showed two of the ten tiers in the
+				     richest LaMIT file - and the eight missing ones are the
+				     landmarks. -->
+				{#if pointTiers.length}
+					<div class="tier-group">
+						{#each pointTiers as tier, i (tier.name)}
+							<PointLane
+								name={tier.name}
+								points={tier.points}
+								{timeline}
+								width={laneWidth}
+								{cursorSample}
+								gutter="{GUTTER_PX}px"
+								themeKey={themeMode}
+								flushTop={i > 0}
+								flushBottom={i < pointTiers.length - 1}
+								active={steppingTier === tier.name}
+								canStepBack={canStep(tier.name, -1)}
+								canStepForward={canStep(tier.name, 1)}
+								onStep={(d) => stepTier(tier.name, d)}
+								onSelect={(sample) => {
+									activeTier = tier.name;
+									seek(sample);
+								}}
+							/>
+						{/each}
+					</div>
+				{/if}
+
+				</div>
 
 				{#if tierSets.length > 1}
 					<p class="hint">
@@ -750,9 +983,7 @@
 								<option value={i}>{set.source}</option>
 							{/each}
 						</select>
-						{#if tierSets[tierSetIndex]?.point_tiers_skipped}
-							· {tierSets[tierSetIndex].point_tiers_skipped} point tiers not shown
-						{/if}
+						· {labelTiers.length + pointTiers.length} tiers
 					</p>
 				{/if}
 
@@ -772,21 +1003,39 @@
 				     the peaks the plot marks - same array, same order, F1..Fn -
 				     so reading a label and finding its arrow should not cost a
 				     glance across the page. -->
-				{#if slice}
-					<FormantLane
-						f0Hz={slice.f0_hz}
-						peaks={slice.peaks}
-						rmsDb={slice.rms_db}
-						representation={slice._manifest.representation}
-						gutter="{GUTTER_PX}px"
-					/>
-				{/if}
+				<!-- Always rendered, never {#if slice}. Vanishing was the
+				     largest jump of all: within half a window of either end
+				     there is no slice, so moving the cursor there removed the
+				     lane and pulled the whole plot up the page. -->
+				<FormantLane
+					f0Hz={slice ? slice.f0_hz : null}
+					peaks={slice?.peaks ?? []}
+					rmsDb={slice?.rms_db ?? null}
+					representation={slice?._manifest.representation ?? null}
+					note={sliceNote}
+					gutter="{GUTTER_PX}px"
+				/>
 
 				<SpectrumLane
 					dft={dftSlice?.spectrum ?? null}
-					envelope={envelopeRep ? (slice?.spectrum ?? null) : null}
-					envelopeName={envelopeRep ?? 'none'}
-					peaks={envelopeRep ? (slice?.peaks ?? []) : []}
+					smoothed={smoothedSlice?.spectrum ?? null}
+					lpc={lpcSlice?.spectrum ?? null}
+					showSmoothed={envelopeShown.smoothed}
+					showLpc={envelopeShown.lpc}
+					onToggle={(which, on) => {
+						// Two switches in, one mode out - through the same
+						// mapping the flags came from, so the boxes and the
+						// fetch can never disagree about what is on screen.
+						mode = envelopeMode(
+							which === 'smoothed' ? on : envelopeShown.smoothed,
+							which === 'lpc' ? on : envelopeShown.lpc
+						);
+						refreshSlice();
+					}}
+					annotation={cursorAnnotation}
+					lpcCoefficients={lpcSlice ? lpcCoefficients : 0}
+					peaksOn={lpcSlice ? 'lpc' : smoothedSlice ? 'smoothed' : 'none'}
+					peaks={mode === 'none' ? [] : (slice?.peaks ?? [])}
 					f0Hz={slice?.f0_hz ?? 0}
 					sampleRate={timeline.sampleRate}
 					windowMs={SLICE_WINDOW_MS}
@@ -880,6 +1129,19 @@
 	   than a bare fraction: without it a canvas refuses to shrink past its
 	   intrinsic width and the grid overflows the page instead of dividing it,
 	   which is the usual way a responsive grid fails on a phone. */
+	/* Sized against the VIEWPORT, not against a tier count: the corpus decides
+	   how many tiers a file has and the window decides how much room there is,
+	   and only one of those is knowable here. The floor keeps three rows
+	   usable on a short window; the ceiling stops a tall one handing the
+	   annotation more space than the spectrogram. */
+	.tiers {
+		max-height: clamp(6.5rem, 32vh, 24rem);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
 	.workspace {
 		display: grid;
 		gap: 0.75rem;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
+	import StepButtons from './StepButtons.svelte';
 
 	/**
 	 * An annotation tier.
@@ -31,6 +32,10 @@
 		readout = null,
 		flushTop = false,
 		flushBottom = false,
+		active = false,
+		canStepBack = true,
+		canStepForward = true,
+		onStep = (_direction: number) => {},
 		onSelect = (_interval: Interval) => {}
 	}: {
 		name: string;
@@ -49,6 +54,12 @@
 		 *  one block rather than as separate panels. */
 		flushTop?: boolean;
 		flushBottom?: boolean;
+		/** The tier the keyboard steps. Marked, because with ten lanes on
+		 *  screen "which one does < move" cannot be guessed. */
+		active?: boolean;
+		canStepBack?: boolean;
+		canStepForward?: boolean;
+		onStep?: (direction: number) => void;
 		onSelect?: (interval: Interval) => void;
 	} = $props();
 
@@ -68,12 +79,20 @@
 
 <div
 	class="tier"
+	data-tier={name}
+	class:active
 	class:flush-top={flushTop}
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
 >
 	<div class="name" style="flex-basis: {gutter}">
-		<span class="tier-name">{name}:</span>
+		<span class="tier-name">{name}</span>
+		<StepButtons
+			{onStep}
+			canBack={canStepBack}
+			canForward={canStepForward}
+			label="{name} interval"
+		/>
 		<span class="tier-value">{readout ?? '—'}</span>
 	</div>
 	<div class="track" data-timeline>
@@ -119,13 +138,33 @@
 		background: var(--surface-sunken);
 		overflow: hidden;
 	}
+	/* An OUTLINE, not a border colour. Stacked lanes drop their top border so
+	   two neighbours do not draw a double rule between them - and a border
+	   that is not there cannot be recoloured, so the active lane was missing
+	   its top edge. An outline is drawn on all four sides regardless, sits
+	   inside the element with a negative offset, and takes up no space, so
+	   marking a lane active never nudges the stack by a pixel. */
+	.tier.active {
+		outline: 1px solid var(--accent);
+		outline-offset: -1px;
+		/* Above its neighbours, or the lane below paints over the bottom
+		   edge of the outline where the two meet. */
+		position: relative;
+		z-index: 1;
+	}
 	.tier-name {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		color: var(--muted);
 		font-size: 0.7rem;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 	}
 	.tier-value {
+		margin-left: auto;
 		color: var(--text);
 		font-size: 0.74rem;
 		font-variant-numeric: tabular-nums;

@@ -18,17 +18,32 @@
 	 * the timeline kernel - a TimelineState that sometimes meant frequency
 	 * would force every consumer to ask which it was holding.
 	 *
-	 * Two curves are drawn together, as the Motif "Smoothed spectrum + DFT"
-	 * view does: the raw DFT underneath and the smoothed envelope over it.
-	 * The peaks belong to the SMOOTHED curve - they are its maxima - so they
-	 * are marked on that one.
+	 * Up to three curves together. The raw DFT underneath, as the Motif
+	 * "Smoothed spectrum + DFT" view draws it, and over it either envelope or
+	 * both at once - which the Motif application cannot do, since its spectrum
+	 * window holds one representation at a time.
+	 *
+	 * Showing both is the point of having them: the smoothed spectrum follows
+	 * the signal and the LPC envelope follows a pole model of it, so where
+	 * they disagree is exactly where the model is deciding something. That is
+	 * invisible when you can only flip between them.
+	 *
+	 * The peaks belong to ONE curve - they are its maxima - and are marked in
+	 * the cursor's colour on that one. `peaksOn` says which, so the markers,
+	 * the formant lane and the numbers under them are all the same reading.
 	 *
 	 * No $app, $env or store imports (W17).
 	 */
 	let {
 		dft = null,
-		envelope = null,
-		envelopeName = 'smoothed',
+		smoothed = null,
+		lpc = null,
+		showSmoothed = false,
+		showLpc = false,
+		onToggle = (_which: 'smoothed' | 'lpc', _on: boolean) => {},
+		lpcCoefficients = 0,
+		annotation = null,
+		peaksOn = 'smoothed',
 		peaks = [],
 		f0Hz = 0,
 		sampleRate,
@@ -39,8 +54,29 @@
 		note = null
 	}: {
 		dft?: number[] | null;
-		envelope?: number[] | null;
-		envelopeName?: string;
+		smoothed?: number[] | null;
+		lpc?: number[] | null;
+		/** What is REQUESTED, which is not the same as what has arrived: the
+		 *  boxes must stay ticked while a slice is in flight, or every cursor
+		 *  move would flicker them off and back on. */
+		showSmoothed?: boolean;
+		showLpc?: boolean;
+		/** The lane reports the click; the route owns the mode (W6's rule for
+		 *  the timeline, applied to everything else a lane can be asked to
+		 *  change). */
+		onToggle?: (which: 'smoothed' | 'lpc', on: boolean) => void;
+		/** The LPC order the envelope was computed with, for the legend. 0
+		 *  hides it, which is what a view with no LPC curve wants. */
+		lpcCoefficients?: number;
+		/** What the active annotation tier says about this instant. Stepping a
+		 *  tier re-analyses the slice, and the question that follows is always
+		 *  "of what?" - so the answer belongs beside the plot rather than back
+		 *  up the stack. */
+		annotation?: { tier: string; text: string } | null;
+		/** Which curve the peaks are maxima of. Drawn in the cursor's colour
+		 *  on that curve only: marking both would put two arrows on one
+		 *  formant and leave the formant lane unable to say which it listed. */
+		peaksOn?: 'smoothed' | 'lpc' | 'none';
 		peaks?: Peak[];
 		/** 0 means unvoiced, which is a reading rather than a gap - see
 		 *  f0Marker. Nothing is drawn for it. */
@@ -55,6 +91,21 @@
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let width = $state(0);
+
+	/**
+	 * Give the keyboard back after a MOUSE toggle.
+	 *
+	 * The page ignores shortcuts while focus is in an input, which is right -
+	 * otherwise typing in a dialog would drive the cursor. But it means a
+	 * clicked checkbox silently disables s / l / L / n until focus moves, and
+	 * the reader has no way to know why the keys stopped.
+	 *
+	 * detail > 0 distinguishes a real pointer click from a keyboard-activated
+	 * one, so someone tabbing through and pressing Space keeps their place.
+	 */
+	function releaseFocus(event: MouseEvent & { currentTarget: HTMLElement }) {
+		if (event.detail > 0) event.currentTarget.blur();
+	}
 
 	const PAD_L = 34;
 	const PAD_B = 22;
@@ -81,7 +132,7 @@
 		const plotH = Math.max(1, height - PAD_T - PAD_B);
 		const maxHz = sampleRate / 2;
 
-		const curves = [dft, envelope].filter((c): c is number[] => !!c && c.length > 0);
+		const curves = [dft, smoothed, lpc].filter((c): c is number[] => !!c && c.length > 0);
 		if (curves.length === 0) return;
 		const { minDb, maxDb } = dbRange(curves);
 
@@ -125,10 +176,14 @@
 			}
 			g.stroke();
 		};
-		// The DFT first and thinner: it is the detail the envelope summarises,
-		// so it should read as texture behind rather than compete with it.
+		// The DFT first and thinner: it is the detail the envelopes summarise,
+		// so it should read as texture behind rather than compete with them.
 		if (dft) stroke(dft, read('--wave'), 0.8);
-		if (envelope) stroke(envelope, read('--wave-progress'), 1.4);
+		if (smoothed) stroke(smoothed, read('--wave-progress'), 1.4);
+		// LPC last, so where the two envelopes coincide the pole model is the
+		// one you can see - it is the curve with a parameter under it, and the
+		// one a reader is adjusting when both are up.
+		if (lpc) stroke(lpc, read('--spectrum-lpc'), 1.4);
 
 		// --- f0 -------------------------------------------------------------
 		// On the AXIS, not against the curve: f0 is a pitch estimate from the
@@ -153,7 +208,7 @@
 		// --- peaks ----------------------------------------------------------
 		// In the cursor's colour, so "what the analysis picked out" is the same
 		// visual language as "where the cursor is".
-		if (envelope) {
+		if (peaksOn !== 'none' && peaks.length) {
 			const accent = read('--wave-cursor');
 			g.strokeStyle = accent;
 			g.fillStyle = accent;
@@ -186,7 +241,7 @@
 	}
 
 	$effect(() => {
-		void [dft, envelope, peaks, f0Hz, sampleRate, themeKey, width, height];
+		void [dft, smoothed, lpc, peaksOn, peaks, f0Hz, sampleRate, themeKey, width, height];
 		draw();
 	});
 </script>
@@ -195,9 +250,40 @@
 	<div class="name" style="flex-basis: {gutter}">
 		<span class="label">spectrum</span>
 		<span class="value">{windowMs} ms</span>
-		<span class="sub">DFT + {envelopeName}</span>
+		<!-- The legend IS the control. Each curve names itself in its own
+		     colour - the only thing that makes two envelopes readable at once -
+		     and the box beside the name turns it on. Keeping the two together
+		     means there is nothing to look up: what you can see is what you
+		     can switch. The keys still work and the tooltip names them. -->
+		<span class="sub">DFT</span>
+		<label class="sub toggle key-smoothed" title="Smoothed spectrum (key: s)">
+			<input
+				type="checkbox"
+				checked={showSmoothed}
+				onchange={(e) => onToggle('smoothed', e.currentTarget.checked)}
+				onclick={releaseFocus}
+			/>
+			smoothed
+		</label>
+		<label class="sub toggle key-lpc" title="LPC envelope (keys: l, and n / N for the order)">
+			<input
+				type="checkbox"
+				checked={showLpc}
+				onchange={(e) => onToggle('lpc', e.currentTarget.checked)}
+				onclick={releaseFocus}
+			/>
+			LPC{#if showLpc && lpcCoefficients > 0}&nbsp;{lpcCoefficients}{/if}
+		</label>
+		{#if annotation}
+			<!-- In the annotation ink, the colour its own ticks are drawn in,
+			     so the caption and the lane it came from read as one thing. -->
+			<span class="sub annotation" title="{annotation.tier}: {annotation.text}">
+				<span class="ann-tier">{annotation.tier}</span>
+				<span class="ann-text">{annotation.text || '(unnamed)'}</span>
+			</span>
+		{/if}
 		{#if f0Hz > 0}<span class="sub">F0 {f0Hz} Hz</span>{/if}
-		{#if peaks.length}<span class="sub">{peaks.length} peaks</span>{/if}
+		{#if peaks.length}<span class="sub">{peaks.length} peaks · {peaksOn}</span>{/if}
 	</div>
 	<div class="track" bind:clientWidth={width}>
 		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
@@ -242,6 +328,53 @@
 		color: var(--faint);
 		font-size: 0.66rem;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.name .toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		cursor: pointer;
+		user-select: none;
+	}
+	.name .toggle input {
+		/* Small enough to sit in a 0.66rem legend without dominating it, and
+		   tinted to its own curve so the box and the line match even before
+		   the label is read. */
+		width: 0.72rem;
+		height: 0.72rem;
+		margin: 0;
+		accent-color: currentColor;
+		cursor: pointer;
+	}
+	/* Each envelope's name in its own curve's colour. With two curves up, a
+	   legend that does not carry the colour makes the reader match a word to
+	   a line from memory. */
+	.name .key-smoothed {
+		color: var(--wave-progress);
+	}
+	.name .key-lpc {
+		color: var(--spectrum-lpc);
+	}
+	.name .annotation {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.3rem;
+		min-width: 0;
+		color: var(--wave-progress);
+	}
+	.name .ann-tier {
+		font-size: 0.6rem;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		opacity: 0.75;
+		flex: none;
+	}
+	.name .ann-text {
+		font-size: 0.78rem;
+		font-weight: 500;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.track {

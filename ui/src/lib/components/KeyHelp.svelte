@@ -12,7 +12,21 @@
 	 */
 	let { open = false, onClose = () => {} }: { open?: boolean; onClose?: () => void } = $props();
 
-	const GROUPS = ['Move', 'Zoom', 'Select', 'Audio', 'Spectrum', 'Spectrogram', 'Mouse', 'Help'];
+	// The reading order of the overlay, and the only reason this is a list
+	// rather than derived from BINDINGS. keys.test.ts holds the two to the
+	// same SET, in both directions: a group renamed in one place and not the
+	// other drops its whole section off the overlay in silence.
+	const GROUPS = [
+		'Move',
+		'Zoom',
+		'Select',
+		'Audio',
+		'Spectrum slice',
+		'Spectrogram',
+		'Annotation',
+		'Mouse',
+		'Help'
+	];
 	const byGroup = (g: string): Binding[] => BINDINGS.filter((b) => b.group === g);
 </script>
 
