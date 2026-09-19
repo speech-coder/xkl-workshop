@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W22 decided. Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`. Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -73,6 +73,8 @@ The agreed surface, restated for reference only — `xkl-ws-implementation.md`
 | `GET /results/{content_hash}` | immutable fetch of a prior result |
 
 #### W3 — Ubuntu Linux first, everywhere
+
+> **Extended by W39.** The desktop is local-first and single-user; the hosted profile is built from separate services. The Ubuntu-first rule stands.
 
 Every milestone's exit criterion is met on Ubuntu Linux before Windows or macOS
 is attempted, in both `xkl-ws` and `xkl-workshop`. Desktop packaging — Tauri
@@ -673,6 +675,8 @@ leaves the previous run's `ui.log` looking current, which is worse than no log.
 
 #### W10 — Corpora are folders of files; the database is never a blob store
 
+> **Amended by W34 and W39.** The same-basename layout stands; the annotation file is native JSON, several variants per recording are allowed, and the identical tree is the S3 layout under `users/<id>/` and the desktop `~/.mxklab`.
+
 Waveforms, annotations and analysis output live as **files**, following the
 convention every linguistic corpus already uses: **same basename, different
 extension.** SQLite holds metadata and an index, and nothing that is not a
@@ -710,6 +714,8 @@ differ in *where the root resolves*, never in *what the layout is*.
 
 #### W11 — SQLite is metadata plus a rebuildable index
 
+> **Superseded by W35 and W40.** No SQL remains. Search is a derived, rebuildable index owned by `tiny-finder-ws`, and the principle that an index must be droppable and rebuildable from the store is kept.
+
 One SQLite database holds:
 
 - application configuration
@@ -738,6 +744,8 @@ and its Postgres server profile, are **superseded**: SQLite only, in both
 profiles. Recorded as a deliberate simplification, not an oversight.
 
 #### W8 — Annotation identity and provenance exist from the first annotation ever saved
+
+> **Amended by W34.** The file of record is the native JSON annotation (`<name>.annot.json`, schema `xkl.annotation/1`), not `.tiers.json`. Ids, provenance and the reserved `rev`/`base_rev` stand; provenance is now set by the server per revision (W38). Recording metadata becomes JSON, not YAML.
 
 `nb-ws-collaboration.md` §2.1 identifies this as the one decision that cannot be
 retrofitted: annotations created without stable ids are **permanently
@@ -795,6 +803,8 @@ handful of fields.
 but inert in v1, since v1 does not sync.
 
 #### W9 — Annotation tiers are a package inside `xkl-workshop`, not a service
+
+> **Superseded by W41.** Annotation logic runs in client-side TypeScript packages; the orchestrator stores and structurally validates the objects and contains no tier package.
 
 The `tiers` package is compiled into the Go binary. It shares `storage`, `db`
 and `config` with the rest of the orchestrator, and annotation edits are
@@ -883,6 +893,8 @@ questions and are complementary, not redundant:
 
 #### W21 — One repository, two trees: `api/` and `ui/`
 
+> **Extended by W36.** The repository also holds the TypeScript annotation packages; `tiny-auth-ws`, `tiny-finder-ws` and their companions are separate repositories.
+
 `xkl-workshop` holds both halves of the application:
 
 ```
@@ -942,6 +954,8 @@ Consequences worth stating:
 ### Identity
 
 #### W12 — Email-keyed identity, no passwords, no SuperTokens
+
+> **Superseded by W44.** Verification is now required: passwordless email code and magic link, per-device 30-day grants, in the separate `tiny-auth-ws` service.
 
 SuperTokens is removed entirely. It is not a library — its core is a separate
 service with its own datastore, which contradicts "single Go binary" and
@@ -1070,6 +1084,8 @@ implication that nothing is long-running is not.
 
 #### W16 — The browser uploads directly to object storage in the hosted profile
 
+> **Superseded by W38.** The orchestrator mediates all file I/O; browsers never reach the object store.
+
 The orchestrator mints a presigned `PUT` (it holds the credentials — C14) and
 the browser uploads **directly to Garage**. The orchestrator receives the
 resulting key and writes metadata. Audio is never streamed through the Go
@@ -1091,6 +1107,82 @@ The immediate action this decision was written for: the live key found in
 `~/s3-client/test_s3.py` is **rotated**, and that file is rewritten to read from
 the environment.
 
+### The cloud services, storage and the annotation model
+
+*Decided 2026-11-01 from `docs/design/` (documents 00–12) and the answers recorded in `design/open-questions-answers*.md`. Each entry states the decision and points at the design that holds the reasoning.*
+
+#### W34 — Native JSON is the annotation file of record; TextGrid on demand only
+
+The annotation of a recording is `<name>.annot.json`, schema `xkl.annotation/1`: tiers (interval and point), items with UUIDv7 ids, integer-sample times at the recording's native rate, a reference to the annotation schema it was validated against. Praat TextGrid, TIMIT and others are import/export formats, run on demand, never read back automatically. A recording may have several annotation documents (variants such as `manual-A`, `aligner-X`), one marked primary. Imported ids are minted at import and persisted at once. LaMIT is imported as one annotation: the richest adjusted file is the head, the earlier unadjusted generation is an earlier revision, `predLM` maps to `LM`. Resolves **O1**. See design 07.
+
+#### W35 — No SQL database anywhere; each service keeps its own bbolt file
+
+SQLite and Postgres are **not needed and not used**, in either deployment. Any service that needs persistent state of its own gets it from **its own embedded bbolt instance**, in a file that only that service opens:
+
+| Service | Its bbolt file holds | Authoritative? |
+|---|---|---|
+| `tiny-auth-ws` | users, allow-list, challenges, device grants, audit events, consent records | **Yes**, and so it is backed up (snapshot shipped to Garage) |
+| `tiny-finder-ws` | the trigram index and stored field text | No: derived from the store, droppable and rebuildable by a crawl |
+| Orchestrator (one per deployment, cloud and desktop) | the catalog: path, revision, hash, change sequence | No: derived from the store, rebuildable by a scan |
+| `xkl-ws` | nothing; its cache is in process memory | No |
+
+Rules that follow:
+1. **No shared database.** A service never opens, reads or queries another service's file. Services talk only through their HTTP interfaces. bbolt also takes an exclusive file lock, so this holds mechanically as well as by convention.
+2. **Everything a user authors is a JSON object in the store** (Garage, or `~/.mxklab`), never a row: settings, workspaces, annotations, schemas, recording metadata (W38).
+3. **One instance per service** that owns a bbolt file, because bbolt is single-process and single-writer. This is accepted for `tiny-auth-ws`, `tiny-finder-ws` and the orchestrator at the intended scale.
+4. **Derived files must stay droppable.** The index and the catalog can be deleted and rebuilt from the store (the W11 principle, kept); only the `tiny-auth-ws` file is irreplaceable.
+5. **Revisiting this needs a new W number.** The triggers would be a need for more than one instance of a service, for queries that join across entities, or for a sync of authoritative accounts between regions. Until then, adding a SQL engine is out of scope.
+
+Supersedes the SQLite and Postgres parts of W11 and the storage part of W12. Resolves **O3**. See designs 03, 04, 06.
+
+#### W36 — The cloud is separate services behind one reverse proxy
+
+`tiny-auth-ws` (login), the orchestrator (storage gateway, analysis forwarding, sync), `tiny-finder-ws` (search), Garage (storage), `xkl-ws` (DSP, internal only), behind Caddy. Repositories follow the suffix rule: `-ws`, `-cli`, `-ui`, `-lib`, `-test`. `tiny-auth-lib` is the Go library that verifies the identity token. W2 stands. Cloud analysis requires an http(s) audio reader in `xkl-ws`, because it reads audio through a short-lived internal presigned URL. See designs 00, 02.
+
+#### W37 — Identity is a signed token; no service trusts a bare user-id header
+
+After `tiny-auth-ws` validates a session, the proxy passes a short-lived Ed25519-signed token (user id, device id, expiry about a minute, key id); the proxy strips any client-supplied copy; every service verifies the signature. Service-to-service calls use separate service credentials. `xkl-ws` receives no identity (C8). The development and test bypass lives inside `tiny-auth-ws`, enabled only by explicit setting, loopback-only, refused in release images. See designs 02, 03.
+
+#### W38 — The orchestrator mediates all file I/O, and a JSON object must name its schema
+
+JSON objects carry a top-level `schema` id and are rejected with 422 if it is missing or unknown; the gateway validates structure with `santhosh-tekuri/jsonschema` v6 (chosen over `google/jsonschema-go` because it reports every problem with its instance pointer), rewrites to canonical form, and sets provenance from the verified identity. Every save is a revision with a base-revision check; history is kept by the server; volatile view state is not versioned. A rebuildable bbolt catalog lists objects and provides the change feed. Blobs are streamed. Limits are operator YAML. See design 04.
+
+#### W39 — The desktop is local-first and single-user; the cloud adds sync
+
+`~/.mxklab` holds the user's tree, identical to `users/<id>/` in the bucket. No auth or search service runs on the desktop; the UI says "local only". Logging in is optional and goes through the local orchestrator, which holds the device token in the OS keychain. Sync is a three-way comparison by revision; annotations are never overwritten (a conflicted copy is kept); waveforms sync per corpus, off by default. The loopback server requires a per-launch token and checks Host and Origin. See designs 02, 05.
+
+#### W40 — Search is a derived index with tenancy, owned by `tiny-finder-ws`
+
+Owner comes from the key; keys outside `users/` belong to the operator; every query is filtered to the verified caller. Ingest: the gateway pushes on save; the finder's crawl and `tiny-finder-cli` repair and index legacy objects. Phase 1 flattens stored files (JSON, YAML, Markdown, text, TextGrid); phase 2 accepts a client "search text" (`text`, `path`, opaque `locator`). Grammar v1.1: terms under three characters match whole tokens, `=` makes a term case-sensitive; text is normalised to NFC. See design 06.
+
+#### W41 — Annotation logic is client-side TypeScript; the server checks structure only
+
+Three packages (`annotation-schema`, `annotation-core`, `annotation-formats`): Zod definitions emitting JSON Schema, plain data and pure functions, no framework imports (W17). Anything a schema says must be expressible in both Zod and JSON Schema, enforced by a shared-fixture test. Semantic rules (containment, alphabets, tiling) run in the client and are advisory at the server; each save records the schema revision it was checked against. Containment is exact and half-open; boundaries coincident across tiers move together; a point does not move with a boundary unless selected with it. See designs 07, 08.
+
+#### W42 — A workspace is a grid of up to eight cards; each card is the present page
+
+Routes `/workspaces` and `/workspace/:id`, deep-linkable cards. The column count follows the card count and the user may set it; each card reflows by its own width, and one column is exactly today's page. Each card has its own recording, view state and user-chosen tracks, with optional time linking between cards. Structure (versioned, indexed) and volatile view state (not versioned) are separate objects. A search hit with no workspace opens in a scratch workspace named "Search Results". See design 09.
+
+#### W43 — Settings resolve from defaults, user, then workspace override
+
+A workspace override stores only the keys it changes; copying copies overrides. The analysis section of the schema is derived live from `xkl-ws` `/capabilities` (W22); invalid values are flagged, never clamped (W32). Controls inside a card change the view only; "make this the workspace default" is explicit. The theme boot cache stays in `localStorage` under `xkl.theme`. See design 10.
+
+#### W44 — Authentication: allow-list, passwordless, per-device, fixed 30 days
+
+Email one-time code and magic link in one message, the link bound to the requesting browser; a server-issued device token (not the user-agent) in a cookie or as a bearer token; fixed 30-day grant; allow-list sign-up, which answers **O4**; abuse limits as designed; sensitive values encrypted in bbolt with a logged admin path. See design 03.
+
+#### W45 — Consent, retention and erasure
+
+Two kinds of consent: the account holder's (recorded at login, texts and versions in operator YAML, a new version asks again, declining creates no account) and the recorded person's (in recording metadata). Withdrawal flags the account and offers erasure, which the operator performs across Garage, history, the search index and backups; backups expire after an operator-set age (default 30 days) and an erasure ledger is replayed on every restore. See design 11.
+
+#### W46 — Annotation comparison is a mode of the annotation tracks
+
+Two tiers, two revisions or two variants of the same waveform are drawn on the card's timeline with differences marked by shape as well as colour. Matching is geometric and by label, never by id alone. The default boundary tolerance is 10 ms, user-settable from 1 to 100 ms; the summary shows the share within 10, 20 and 50 ms. See design 12.
+
+#### W47 — The product's display name is mxklab
+
+Display branding only. The analysis engine is still "xkl"; repository, binary, package and storage-key names, including `xkl.theme`, are unchanged. The new letter reuses an existing wordmark hue or a neutral ink. See design 01.
+
 ---
 
 ## 3. Still open
@@ -1099,17 +1191,17 @@ Decide before the code that depends on them, not before v1 starts.
 
 | | Open question | Blocks |
 |---|---|---|
-| **O1** | Annotation import/export: Praat `TextGrid` first, then TIMIT `.PHN`/`.WRD`, then LaBB-CAT. Which is the round-trip *contract* — can we guarantee lossless export of what we import, given W8 adds ids that TextGrid cannot carry? | tier export; likely a sidecar id map |
+| ~~**O1**~~ | ~~Annotation import/export contract.~~ **Resolved by W34:** native JSON is the file of record, TextGrid and other formats are import/export on demand, ids are minted at import. Round trip is checked semantically. | — |
 | ~~**O2**~~ | ~~Service-registry YAML shape.~~ **Resolved by W22:** YAML registers endpoints; schemas come from `/capabilities`. | — |
-| **O3** | Full-text search engine for W11: SQLite FTS5 versus a plain normalised table with `LIKE`. FTS5 is the default answer; confirm it is compiled into the Go driver in use. Scope is the *interactive* path only — analytical queries go to DuckDB over the W19 export, so this does not need to serve corpus-wide joins. | tier search |
-| **O4** | Whether the hosted deployment is private or public. Public triggers W12's magic-link work and W8/§2.5 enforcement at the share boundary. | nothing in v1 |
+| ~~**O3**~~ | ~~Full-text search engine for W11.~~ **Resolved by W35 and W40:** no SQL; `tiny-finder-ws` keeps a bbolt trigram index. | — |
+| ~~**O4**~~ | ~~Whether the hosted deployment is private or public.~~ **Resolved by W44:** sign-up is by allow-list; public open sign-up remains a later decision. | — |
 | **O5** | `nb-ws-collaboration.md` §3 (v2 sharing and merge) remains open in full. W8 is what keeps it *possible*; none of it is scheduled. | v2 |
 
 ## 4. Deferred, deliberately
 
-Tauri and desktop packaging (W3) · accounts beyond W12 · the service registry
-beyond one hardcoded entry (O2) · Praat/TIMIT import-export (O1 — a
-display-only TextGrid *reader* exists; it mints no ids) · `POST /synthesize`
+Tauri and desktop packaging (W3) · accounts beyond W44 · DuckDB/Arrow export of annotations (W19) · item-level merge and sharing between users (O5) · passkeys · the service registry
+beyond one hardcoded entry (O2) · TIMIT and LaBB-CAT import adapters (W34 — the Praat
+importer is part of W34) · `POST /synthesize`
 and everything KLSYN93.
 
 ~~The spectrogram lane until W6's kernel is proven~~ — **done.** The kernel

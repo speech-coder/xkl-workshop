@@ -188,6 +188,12 @@ there are tests for all three.
 
 ## Storage
 
+> **Partly superseded.** Decisions **W34–W47** (2026-11-01, designs in
+> `docs/design/`) change this section: native JSON annotations are the file of
+> record, TextGrid is import/export only (W34), and no SQL database is used,
+> each service keeping its own bbolt file (W35). The text below describes the
+> state before them and is updated as each step lands.
+
 **A corpus is a folder of files** (W10), following the convention every
 linguistic corpus already uses — same basename, different extension:
 
@@ -208,6 +214,47 @@ UUIDv7, provenance, and the reserved `rev`/`base_rev` columns. Without ids,
 merge is undecidable — nothing can distinguish a nudged boundary from a
 different annotation nearby. This is the one thing in the whole design that
 cannot be added later.
+
+## Workflow
+
+Every implementation step goes through a branch and a pull request, and is
+reviewed before it reaches `main`. **Never commit or push implementation work
+directly to `main`.** (GitHub cannot enforce this: the repository is private on
+a free plan, so branch protection and rulesets are unavailable. It is a rule of
+practice.)
+
+1. **Branch** from an up-to-date `main`, one branch per step, named for it
+   (`a1-branding`, `a2-annotation-schema-package`; `docs/…` for documentation
+   only). The steps and their order are in `docs/design/00-plan.md`.
+2. **Build and test locally** before pushing: `go test ./... && go vet ./... &&
+   gofmt -l .` in `api/`, `bun run test && bun run lint` in `ui/`. There is no
+   CI yet, so the PR body carries the results.
+3. **Open a PR** into `main` from the pushed branch. The body gives the
+   summary, the design documents and W numbers it implements, the test output,
+   and anything deliberately left out.
+4. **Request a GitHub Copilot review** on the PR, read its comments, fix what is
+   right with new commits, re-run the tests, and say in the PR what was
+   accepted and what was declined and why. How (checked on PR #1):
+   `POST repos/<owner>/<repo>/pulls/<n>/requested_reviewers` with the reviewer
+   `copilot-pull-request-reviewer[bot]`. `gh pr edit --add-reviewer @copilot`
+   exited quietly in `gh` 2.83.1 and added nothing. The reviewer then shows as
+   "Copilot" in the PR's `review_requested` event, not in `requested_reviewers`,
+   and the review arrives within a few minutes as a `COMMENTED` review by
+   `copilot-pull-request-reviewer[bot]` (`pulls/<n>/reviews`, with any line
+   comments in `pulls/<n>/comments`).
+5. **A person approves and merges.** Merge with a **merge commit** so the
+   individual commits are kept. Merged branches are deleted automatically.
+
+Commit messages end with the co-author line; pass long ones with `git commit -F
+<file>` (see Environment). `gh` exists only on the Windows side
+(`C:\Program Files\GitHub CLI\gh.exe`), so call it the same way as git.
+PowerShell splits a native-command argument that contains spaces or double
+quotes (a `--jq` expression, say) into several, and `gh` then fails with
+"accepts 1 arg(s), received N". Put the commands in a `.ps1` file and run it
+with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <path>`, keep
+`--jq` expressions free of spaces and quotes, and pass JSON bodies with
+`--input <file>`. Use `--silent` on `gh api` calls whose response you do not
+need: an unfiltered pull request response is several screens long.
 
 ## Environment
 

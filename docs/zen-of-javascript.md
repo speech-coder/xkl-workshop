@@ -2,7 +2,7 @@
 
 > Inspired by [Go the right way](https://bitfieldconsulting.com/posts/go-right-way) (Bitfield Consulting)
 
-A practical, opinionated set of principles for writing clean, reliable, idiomatic JavaScript - both in Node.js and the browser.
+A practical, opinionated set of principles for writing clean, reliable, idiomatic JavaScript/Typescript - both in Node.js and the browser.
 
 ---
 
@@ -11,7 +11,99 @@ A practical, opinionated set of principles for writing clean, reliable, idiomati
 https://svelte.dev/docs/ai/overview
 
 
-## 1. Build modules, not monoliths
+## 1. Type every function signature
+
+A signature is the contract a function offers its callers. Write it down in TypeScript: what goes in, what comes out, and what can go wrong. The compiler then checks the first two at every call site, and the third is documented where the caller will see it.
+
+TypeScript has no `throws` clause, so exceptions are declared with a TSDoc `@throws` tag on the function. Editors show it on hover, beside the parameter and return types.
+
+**Guidelines:**
+
+- Annotate every parameter - never leave one to implicit `any`
+- Annotate every return type explicitly, including `void` and `Promise<T>`
+- Document every exception a caller might need to handle with `@throws {ErrorType}`
+- Prefer specific types (unions, literal types, named interfaces) over `string`, `object` or `any`
+- Use `unknown` instead of `any` for values you have not validated yet
+- Enable `strict` in `tsconfig.json`, and use `<script lang="ts">` in Svelte components
+
+**Example:**
+
+```typescript
+// Bad - the caller has to read the body to know what to pass and what to expect
+export async function loadConfig(path) {
+    const text = await fs.readFile(path, 'utf8');
+    return JSON.parse(text);
+}
+
+// Good - inputs, output and failure modes are all in the signature
+import fs from 'node:fs/promises';
+
+export interface Config {
+    port: number;
+    dbUrl: string;
+}
+
+export class ConfigError extends Error {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = 'ConfigError';
+    }
+}
+
+/**
+ * Reads and validates a JSON configuration file.
+ *
+ * @param path - Location of the config file on disk
+ * @returns The parsed and validated configuration
+ * @throws {ConfigError} If the file cannot be read, is not valid JSON,
+ *   or is missing a required field
+ */
+export async function loadConfig(path: string): Promise<Config> {
+    let raw: unknown;
+    try {
+        raw = JSON.parse(await fs.readFile(path, 'utf8'));
+    } catch (err) {
+        throw new ConfigError(`Failed to load config from ${path}`, { cause: err });
+    }
+    return parseConfig(raw);
+}
+
+/**
+ * @throws {ConfigError} If a required field is missing or has the wrong type
+ */
+function parseConfig(raw: unknown): Config {
+    if (typeof raw !== 'object' || raw === null) {
+        throw new ConfigError('Config must be a JSON object');
+    }
+    const { port, dbUrl } = raw as Record<string, unknown>;
+    if (typeof port !== 'number' || typeof dbUrl !== 'string') {
+        throw new ConfigError('Config requires a numeric "port" and a string "dbUrl"');
+    }
+    return { port, dbUrl };
+}
+```
+
+**Example (functions that cannot fail, and callbacks):**
+
+```typescript
+// No @throws tag: this function makes no promise to throw, so callers need no try/catch
+export function doubleValues(values: readonly number[]): number[] {
+    return values.map(v => v * 2);
+}
+
+// Function-typed parameters are typed too, including their own return type
+export function createIdGenerator(prefix: string): () => string {
+    let counter = 0;
+    return (): string => {
+        counter += 1;
+        return `${prefix}-${counter}`;
+    };
+}
+```
+
+---
+
+## 2. Build modules, not monoliths
 
 Good JavaScript is a constellation of small, composable modules. Your entry point should do almost nothing: load config, wire dependencies, call your core logic.
 
@@ -24,17 +116,28 @@ Good JavaScript is a constellation of small, composable modules. Your entry poin
 
 **Example:**
 
-```javascript
-// user-service.js
-export async function getUser(id, db) {
-    return db.query('SELECT * FROM users WHERE id = ?', [id]);
+```typescript
+// user-service.ts
+export interface User {
+    id: string;
+    name: string;
+    email: string;
 }
 
-// index.js (entry point)
-import { getUser } from './user-service.js';
-import { db } from './db.js';
+export interface Db {
+    query<T>(sql: string, params: unknown[]): Promise<T[]>;
+}
 
-async function main() {
+export async function getUser(id: string, db: Db): Promise<User | undefined> {
+    const rows = await db.query<User>('SELECT * FROM users WHERE id = ?', [id]);
+    return rows[0];
+}
+
+// index.ts (entry point)
+import { getUser } from './user-service';
+import { db } from './db';
+
+async function main(): Promise<void> {
     const id = process.argv[2];
     const user = await getUser(id, db);
     console.log(user);
@@ -45,7 +148,7 @@ main();
 
 ---
 
-## 2. Test everything (and enjoy it)
+## 3. Test everything (and enjoy it)
 
 Tests are a design tool, not a chore. If something is hard to test, the design is wrong.
 
@@ -58,15 +161,15 @@ Tests are a design tool, not a chore. If something is hard to test, the design i
 
 **Example (Vitest):**
 
-```javascript
-// sum.js
-export function sum(a, b) {
+```typescript
+// sum.ts
+export function sum(a: number, b: number): number {
     return a + b;
 }
 
-// sum.test.js
+// sum.test.ts
 import { describe, test, expect } from 'vitest';
-import { sum } from './sum.js';
+import { sum } from './sum';
 
 describe('sum', () => {
     test('adds two numbers', () => {
@@ -77,7 +180,7 @@ describe('sum', () => {
 
 ---
 
-## 3. Write code for reading
+## 4. Write code for reading
 
 Readable code is better than clever code. JavaScript's flexibility makes clarity essential.
 
@@ -90,23 +193,42 @@ Readable code is better than clever code. JavaScript's flexibility makes clarity
 
 **Example (prefer descriptive names):**
 
-```javascript
+```typescript
 // Bad
-function h(u) {
+function h(u: number[]): number[] {
     return u.map(x => x * 2);
 }
 
 // Good
-function doubleValues(values) {
+function doubleValues(values: readonly number[]): number[] {
     return values.map(v => v * 2);
 }
 ```
 
 **Example (keep functions at one level of abstraction):**
 
-```javascript
+```typescript
+interface OrderItem {
+    name: string;
+    price: number;
+}
+
+interface Order {
+    id: string;
+    items: OrderItem[];
+}
+
+interface PricedOrder extends Order {
+    total: number;
+}
+
+interface OrderConfirmation {
+    orderId: string;
+    total: number;
+}
+
 // Bad - mixes high-level flow with low-level details
-async function processOrder(order) {
+async function processOrder(order: Order): Promise<OrderConfirmation> {
     const tax = order.items.reduce((sum, item) => sum + item.price * 0.08, 0);
     const total = order.items.reduce((sum, item) => sum + item.price, 0) + tax;
     const response = await fetch('/api/orders', {
@@ -119,18 +241,21 @@ async function processOrder(order) {
 }
 
 // Good - each function operates at a single level
-async function processOrder(order) {
+
+/** @throws {Error} If the server rejects the order */
+async function processOrder(order: Order): Promise<OrderConfirmation> {
     const total = calculateTotal(order.items);
     return submitOrder({ ...order, total });
 }
 
-function calculateTotal(items) {
+function calculateTotal(items: readonly OrderItem[]): number {
     const subtotal = items.reduce((sum, item) => sum + item.price, 0);
     const tax = subtotal * 0.08;
     return subtotal + tax;
 }
 
-async function submitOrder(order) {
+/** @throws {Error} If the server rejects the order */
+async function submitOrder(order: PricedOrder): Promise<OrderConfirmation> {
     const response = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -143,16 +268,24 @@ async function submitOrder(order) {
 
 **Example (extract paperwork into helpers):**
 
-```javascript
+```typescript
+interface CalendarEvent {
+    name: string;
+    startDate: Date;
+    endDate: Date;
+}
+
+// The inputs arrive unvalidated (from a form, say), so they are typed `unknown`
+
 // Bad - validation "paperwork" clutters the main logic
-function createEvent(name, startDate, endDate) {
+function createEvent(name: unknown, startDate: unknown, endDate: unknown): CalendarEvent {
     if (typeof name !== 'string' || name.trim() === '') {
         throw new Error('Event name must be a non-empty string');
     }
-    if (!(startDate instanceof Date) || isNaN(startDate)) {
+    if (!(startDate instanceof Date) || isNaN(startDate.getTime())) {
         throw new Error('Start date must be a valid Date');
     }
-    if (!(endDate instanceof Date) || isNaN(endDate)) {
+    if (!(endDate instanceof Date) || isNaN(endDate.getTime())) {
         throw new Error('End date must be a valid Date');
     }
     if (endDate <= startDate) {
@@ -162,21 +295,25 @@ function createEvent(name, startDate, endDate) {
 }
 
 // Good - validation extracted to helpers
-function requireNonEmptyString(value, fieldName) {
+
+/** @throws {Error} If value is not a non-empty string */
+function requireNonEmptyString(value: unknown, fieldName: string): string {
     if (typeof value !== 'string' || value.trim() === '') {
         throw new Error(`${fieldName} must be a non-empty string`);
     }
     return value.trim();
 }
 
-function requireValidDate(value, fieldName) {
-    if (!(value instanceof Date) || isNaN(value)) {
+/** @throws {Error} If value is not a valid Date */
+function requireValidDate(value: unknown, fieldName: string): Date {
+    if (!(value instanceof Date) || isNaN(value.getTime())) {
         throw new Error(`${fieldName} must be a valid Date`);
     }
     return value;
 }
 
-function createEvent(name, startDate, endDate) {
+/** @throws {Error} If any field is invalid, or the event ends before it starts */
+function createEvent(name: unknown, startDate: unknown, endDate: unknown): CalendarEvent {
     const validName = requireNonEmptyString(name, 'Event name');
     const validStart = requireValidDate(startDate, 'Start date');
     const validEnd = requireValidDate(endDate, 'End date');
@@ -191,7 +328,7 @@ function createEvent(name, startDate, endDate) {
 
 ---
 
-## 4. Make invalid states impossible
+## 5. Make invalid states impossible
 
 Design your APIs so misuse is difficult or impossible.
 
@@ -204,38 +341,58 @@ Design your APIs so misuse is difficult or impossible.
 
 **Example (factory functions to enforce invariants):**
 
-```javascript
+```typescript
+type AccountStatus = 'active' | 'closed';
+
 // Bad - plain object allows invalid states
-const account = {
+interface AccountData {
+    balance: number;
+    status: AccountStatus;
+}
+
+const account: AccountData = {
     balance: 100,
     status: 'active'
 };
-account.balance = -500;  // Nothing prevents negative balance
-account.status = 'banana';  // Nothing prevents invalid status
+account.balance = -500;     // Nothing prevents negative balance
+account.status = 'closed';  // Nothing prevents closing an account that still holds money
+// The union type rejects 'banana', but types alone cannot enforce rules like these
 
 // Good - factory function enforces invariants
-function createAccount(initialBalance) {
+interface Account {
+    getBalance(): number;
+    /** @throws {Error} If amount is not positive */
+    deposit(amount: number): void;
+    /** @throws {Error} If amount is not positive or exceeds the balance */
+    withdraw(amount: number): void;
+    /** @throws {Error} If the balance is not zero */
+    close(): void;
+    getStatus(): AccountStatus;
+}
+
+/** @throws {Error} If initialBalance is negative */
+function createAccount(initialBalance: number): Account {
     if (initialBalance < 0) {
         throw new Error('Initial balance cannot be negative');
     }
 
     // can only be read/modified through the returned methods
     let balance = initialBalance;
-    let status = 'active';
+    let status: AccountStatus = 'active';
 
     return {
-        getBalance() {
+        getBalance(): number {
             return balance;
         },
 
-        deposit(amount) {
+        deposit(amount: number): void {
             if (amount <= 0) {
                 throw new Error('Deposit amount must be positive');
             }
             balance += amount;
         },
 
-        withdraw(amount) {
+        withdraw(amount: number): void {
             if (amount <= 0) {
                 throw new Error('Withdrawal amount must be positive');
             }
@@ -245,14 +402,14 @@ function createAccount(initialBalance) {
             balance -= amount;
         },
 
-        close() {
+        close(): void {
             if (balance !== 0) {
                 throw new Error('Cannot close account with non-zero balance');
             }
             status = 'closed';
         },
 
-        getStatus() {
+        getStatus(): AccountStatus {
             return status;
         }
     };
@@ -267,8 +424,19 @@ account.withdraw(30);     // balance: 120
 
 **Example (validate early and fail fast):**
 
-```javascript
-function createUser({ name, email }) {
+```typescript
+interface UserInput {
+    name?: string;
+    email?: string;
+}
+
+interface User {
+    name: string;
+    email: string;
+}
+
+/** @throws {Error} If name or email is missing */
+function createUser({ name, email }: UserInput): User {
     if (!name || !email) {
         throw new Error('User must have name and email');
     }
@@ -280,7 +448,7 @@ const user = createUser({ name: 'Alice', email: 'a@example.com' });
 
 ---
 
-## 5. Wrap errors, don't flatten them
+## 6. Wrap errors, don't flatten them
 
 Modern JavaScript (since ECMAScript 2022) supports error causes - use them. Preserve the original error while adding context.
 
@@ -292,10 +460,11 @@ Modern JavaScript (since ECMAScript 2022) supports error causes - use them. Pres
 
 **Example:**
 
-```javascript
+```typescript
 import fs from 'node:fs/promises';
 
-export async function loadConfig(path) {
+/** @throws {Error} If the file cannot be read or parsed; the original error is the cause */
+export async function loadConfig(path: string): Promise<unknown> {
     try {
         const text = await fs.readFile(path, 'utf8');
         return JSON.parse(text);
@@ -307,7 +476,7 @@ export async function loadConfig(path) {
 
 ---
 
-## 6. Avoid mutable global state
+## 7. Avoid mutable global state
 
 Globals are invisible dependencies. They make testing harder and bugs sneakier.
 
@@ -320,17 +489,17 @@ Globals are invisible dependencies. They make testing harder and bugs sneakier.
 
 **Example:**
 
-```javascript
+```typescript
 // Instead of:
 let counter = 0;
-export function nextId() {
+export function nextId(): number {
     return counter++;
 }
 
 // Prefer:
-export function createIdGenerator() {
+export function createIdGenerator(): () => string {
     let counter = 0;
-    return () => {
+    return (): string => {
         counter += 1;
         return `id-${counter}`;
     };
@@ -339,7 +508,7 @@ export function createIdGenerator() {
 
 ---
 
-## 7. Use concurrency sparingly - and always with async/await inside try/catch
+## 8. Use concurrency sparingly - and always with async/await inside try/catch
 
 Async code is powerful but easy to misuse. The safest default is simple: use `async/await` and wrap every awaited operation in `try/catch`.
 
@@ -353,8 +522,18 @@ Async code is powerful but easy to misuse. The safest default is simple: use `as
 
 **Example:**
 
-```javascript
-async function fetchUser(id, api) {
+```typescript
+interface User {
+    id: string;
+    name: string;
+}
+
+interface UserApi {
+    getUser(id: string): Promise<User>;
+}
+
+/** @throws {Error} If the API call fails; the original error is the cause */
+async function fetchUser(id: string, api: UserApi): Promise<User> {
     try {
         const user = await api.getUser(id);
         return user;
@@ -363,7 +542,8 @@ async function fetchUser(id, api) {
     }
 }
 
-async function fetchAll(ids, api) {
+/** @throws {Error} If any of the fetches fails */
+async function fetchAll(ids: readonly string[], api: UserApi): Promise<User[]> {
     try {
         return await Promise.all(ids.map(id => fetchUser(id, api)));
     } catch (err) {
@@ -375,8 +555,14 @@ async function fetchAll(ids, api) {
 
 **Example (AbortController for cancellation):**
 
-```javascript
-async function fetchWithTimeout(url, timeoutMs = 5000) {
+```typescript
+// A caught value is `unknown`, so narrow it before reading `.name`
+function isAbortError(err: unknown): err is Error {
+    return err instanceof Error && err.name === 'AbortError';
+}
+
+/** @throws {Error} If the request fails or times out */
+async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<unknown> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -384,7 +570,7 @@ async function fetchWithTimeout(url, timeoutMs = 5000) {
         const response = await fetch(url, { signal: controller.signal });
         return await response.json();
     } catch (err) {
-        if (err.name === 'AbortError') {
+        if (isAbortError(err)) {
             throw new Error(`Request to ${url} timed out after ${timeoutMs}ms`);
         }
         throw err;
@@ -394,7 +580,9 @@ async function fetchWithTimeout(url, timeoutMs = 5000) {
 }
 
 // Manual cancellation - the caller decides when to abort
-async function loadData(url, signal) {
+
+/** @throws {Error} If the request fails; an `AbortError` if it is cancelled */
+async function loadData(url: string, signal: AbortSignal): Promise<unknown> {
     const response = await fetch(url, { signal });
     return response.json();
 }
@@ -405,7 +593,7 @@ const controller = new AbortController();
 try {
     const data = await loadData('/api/data', controller.signal);
 } catch (err) {
-    if (err.name !== 'AbortError') throw err;
+    if (!isAbortError(err)) throw err;
 }
 
 // Later, if the user navigates away or clicks cancel:
@@ -414,7 +602,7 @@ controller.abort();
 
 ---
 
-## 8. Decouple code from the environment
+## 9. Decouple code from the environment
 
 Modules shouldn't know about environment variables, CLI args, or global browser state.
 
@@ -427,19 +615,24 @@ Modules shouldn't know about environment variables, CLI args, or global browser 
 
 **Example:**
 
-```javascript
-// config.js
-export function createConfig(env) {
+```typescript
+// config.ts
+export interface Config {
+    port: number;
+    dbUrl: string | undefined;
+}
+
+export function createConfig(env: Record<string, string | undefined>): Config {
     return {
         port: Number(env.PORT ?? 3000),
         dbUrl: env.DB_URL,
     };
 }
 
-// index.js
-import { createConfig } from './config.js';
+// index.ts
+import { createConfig } from './config';
 
-async function main() {
+async function main(): Promise<void> {
     const config = createConfig(process.env);
     console.log(config);
 }
@@ -449,7 +642,7 @@ main();
 
 ---
 
-## 9. Design for errors
+## 10. Design for errors
 
 JavaScript's error culture is inconsistent - fix that in your own code.
 
@@ -462,8 +655,9 @@ JavaScript's error culture is inconsistent - fix that in your own code.
 
 **Example:**
 
-```javascript
-export async function safeJsonParse(text) {
+```typescript
+// No @throws: a parse failure is part of the return type, not an exception
+export async function safeJsonParse(text: string): Promise<unknown> {
     try {
         return JSON.parse(text);
     } catch {
@@ -474,7 +668,7 @@ export async function safeJsonParse(text) {
 
 ---
 
-## 10. Log only actionable information
+## 11. Log only actionable information
 
 Logs should help someone fix a problem - not drown them in noise.
 
@@ -487,8 +681,8 @@ Logs should help someone fix a problem - not drown them in noise.
 
 **Example:**
 
-```javascript
-export function logError(err, context = {}) {
+```typescript
+export function logError(err: Error, context: Record<string, unknown> = {}): void {
     console.error(JSON.stringify({
         level: 'error',
         message: err.message,
@@ -500,7 +694,7 @@ export function logError(err, context = {}) {
 
 ---
 
-## 11. Use Dependency Injection to keep code pure, testable, and extensible
+## 12. Use Dependency Injection to keep code pure, testable, and extensible
 
 Dependency Injection (DI) keeps modules clean, predictable, and easy to test. Instead of creating dependencies inside your module, accept them as parameters.
 
@@ -510,43 +704,70 @@ Dependency Injection (DI) keeps modules clean, predictable, and easy to test. In
 - Prefer factory functions (`createX`) to construct services
 - Inject everything that varies: storage, ID generators, clocks, HTTP clients
 - Keep modules pure and free of global state
+- Describe each dependency with an interface, so any implementation that fits can be injected
 
 ### Example: A Task Service Built with Dependency Injection
 
 **1. The service module:**
 
-```javascript
-// task-service.js
-export function createTaskService({ generateId, storage }) {
+```typescript
+// task-service.ts
+export interface Task {
+    id: string;
+    title: string;
+    done: boolean;
+}
+
+export interface TaskStorage {
+    save(task: Task): Promise<void>;
+    load(id: string): Promise<Task | null>;
+    list(): Promise<Task[]>;
+}
+
+export interface TaskServiceDeps {
+    generateId: () => string;
+    storage: TaskStorage;
+}
+
+export interface TaskService {
+    /** @throws {Error} If title is empty */
+    createTask(title: string): Promise<Task>;
+    getTask(id: string): Promise<Task | null>;
+    /** @throws {Error} If no task has the given id */
+    markDone(id: string): Promise<Task>;
+    listTasks(): Promise<Task[]>;
+}
+
+export function createTaskService({ generateId, storage }: TaskServiceDeps): TaskService {
     return {
-        async createTask(title) {
+        async createTask(title: string): Promise<Task> {
             if (!title) {
                 throw new Error('Task must have a title');
             }
 
             const id = generateId();
-            const task = { id, title, done: false };
+            const task: Task = { id, title, done: false };
 
             await storage.save(task);
             return task;
         },
 
-        async getTask(id) {
+        async getTask(id: string): Promise<Task | null> {
             return storage.load(id);
         },
 
-        async markDone(id) {
+        async markDone(id: string): Promise<Task> {
             const task = await storage.load(id);
             if (!task) {
                 throw new Error(`Task ${id} not found`);
             }
 
-            const updated = { ...task, done: true };
+            const updated: Task = { ...task, done: true };
             await storage.save(updated);
             return updated;
         },
 
-        async listTasks() {
+        async listTasks(): Promise<Task[]> {
             return storage.list();
         }
     };
@@ -555,11 +776,11 @@ export function createTaskService({ generateId, storage }) {
 
 **2. ID generator dependency:**
 
-```javascript
-// createIdGenerator.js
-export function createIdGenerator() {
+```typescript
+// createIdGenerator.ts
+export function createIdGenerator(): () => string {
     let counter = 0;
-    return () => {
+    return (): string => {
         counter += 1;
         return `task-${counter}`;
     };
@@ -581,21 +802,23 @@ console.log(generateIdA()); // 'task-2'
 
 **3. In-memory storage dependency:**
 
-```javascript
-// memory-storage.js
-export function createMemoryStorage() {
-    const store = new Map();
+```typescript
+// memory-storage.ts
+import type { Task, TaskStorage } from './task-service';
+
+export function createMemoryStorage(): TaskStorage {
+    const store = new Map<string, Task>();
 
     return {
-        async save(task) {
+        async save(task: Task): Promise<void> {
             store.set(task.id, task);
         },
 
-        async load(id) {
+        async load(id: string): Promise<Task | null> {
             return store.get(id) ?? null;
         },
 
-        async list() {
+        async list(): Promise<Task[]> {
             return Array.from(store.values());
         }
     };
@@ -604,13 +827,13 @@ export function createMemoryStorage() {
 
 **4. User code wiring everything together:**
 
-```javascript
-// index.js
-import { createIdGenerator } from './createIdGenerator.js';
-import { createMemoryStorage } from './memory-storage.js';
-import { createTaskService } from './task-service.js';
+```typescript
+// index.ts
+import { createIdGenerator } from './createIdGenerator';
+import { createMemoryStorage } from './memory-storage';
+import { createTaskService } from './task-service';
 
-async function main() {
+async function main(): Promise<void> {
     const generateId = createIdGenerator();
     const storage = createMemoryStorage();
 
@@ -629,23 +852,23 @@ main();
 
 **5. Testing with Vitest becomes trivial:**
 
-```javascript
-// task-service.test.js
+```typescript
+// task-service.test.ts
 import { describe, test, expect } from 'vitest';
-import { createTaskService } from './task-service.js';
+import { createTaskService, type Task, type TaskStorage } from './task-service';
 
-function createFakeStorage() {
-    const store = new Map();
+function createFakeStorage(): TaskStorage {
+    const store = new Map<string, Task>();
     return {
-        async save(task) { store.set(task.id, task); },
-        async load(id) { return store.get(id) ?? null; },
-        async list() { return Array.from(store.values()); }
+        async save(task: Task): Promise<void> { store.set(task.id, task); },
+        async load(id: string): Promise<Task | null> { return store.get(id) ?? null; },
+        async list(): Promise<Task[]> { return Array.from(store.values()); }
     };
 }
 
 describe('task service', () => {
     test('creates a task', async () => {
-        const generateId = () => 'id-1';
+        const generateId = (): string => 'id-1';
         const storage = createFakeStorage();
 
         const tasks = createTaskService({ generateId, storage });
@@ -656,50 +879,55 @@ describe('task service', () => {
 });
 ```
 
-No mocks. No globals. No setup pain.
+No mocks. No globals. No setup pain. And because the fake is typed as `TaskStorage`, it cannot drift from the real storage without failing to compile.
 
 ---
 
-## 12. Use the Fluent Interface Pattern
+## 13. Use the Fluent Interface Pattern
 
 A fluent interface makes configuration read like a sentence. When each method returns the same object, callers can chain setup steps without burying options in a giant argument list or a fragile configuration object.
 
 **Guidelines:**
 
-- Return `this` from mutation methods
+- Return `this` from mutation methods, and declare the return type as `this` so chaining still type-checks in subclasses
 - Keep each method focused on a single change
 - Use fluent APIs for configuration and assembly, not for business logic
 
 **Example:**
 
-```javascript
+```typescript
+interface Query {
+    filters: string[];
+    limit: number;
+    order: string;
+}
+
 class QueryBuilder {
-    constructor() {
-        this.filters = [];
-        this.limit = 10;
-        this.order = 'created_at';
-    }
+    // Private fields, so the state cannot collide with the methods of the same name
+    #filters: string[] = [];
+    #limit = 10;
+    #order = 'created_at';
 
-    where(expr) {
-        this.filters.push(expr);
+    where(expr: string): this {
+        this.#filters.push(expr);
         return this;
     }
 
-    limit(n) {
-        this.limit = n;
+    limit(n: number): this {
+        this.#limit = n;
         return this;
     }
 
-    orderBy(column) {
-        this.order = column;
+    orderBy(column: string): this {
+        this.#order = column;
         return this;
     }
 
-    build() {
+    build(): Query {
         return {
-            filters: this.filters,
-            limit: this.limit,
-            order: this.order,
+            filters: [...this.#filters],
+            limit: this.#limit,
+            order: this.#order,
         };
     }
 }
@@ -719,18 +947,19 @@ This keeps setup readable and makes the intent obvious at the call site.
 
 | # | Principle |
 | --- | ----------- |
-| 1 | Build modules, not monoliths |
-| 2 | Test everything (and enjoy it) |
-| 3 | Write code for reading |
-| 4 | Make invalid states impossible |
-| 5 | Wrap errors, don't flatten them |
-| 6 | Avoid mutable global state |
-| 7 | Use concurrency sparingly - async/await + try/catch |
-| 8 | Decouple code from the environment |
-| 9 | Design for errors |
-| 10 | Log only actionable information |
-| 11 | Use Dependency Injection |
-| 12 | Use the Fluent Interface Pattern |
+| 1 | Type every function signature |
+| 2 | Build modules, not monoliths |
+| 3 | Test everything (and enjoy it) |
+| 4 | Write code for reading |
+| 5 | Make invalid states impossible |
+| 6 | Wrap errors, don't flatten them |
+| 7 | Avoid mutable global state |
+| 8 | Use concurrency sparingly - async/await + try/catch |
+| 9 | Decouple code from the environment |
+| 10 | Design for errors |
+| 11 | Log only actionable information |
+| 12 | Use Dependency Injection |
+| 13 | Use the Fluent Interface Pattern |
 
 ---
 
