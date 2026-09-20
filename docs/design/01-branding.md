@@ -34,6 +34,6 @@ Small. The only real risk is the favicon rule from W28: it cannot use CSS variab
 
 ## Decisions (your answers)
 
-- **Q1** The new "m" reuses an existing wordmark hue or a neutral ink, so no theme or favicon palette changes.
+- **Q1** First answered as "reuse an existing hue or a neutral ink", and built that way (the text ink). **Reversed on 2026-11-01 after seeing it:** on the sand ground the ink read as near-black beside a brown "k", the opposite of a rainbow. The "m" now has a hue of its own, an orchid (`--title-0`) at about 295 degrees, in the widest gap of the colour wheel between the periwinkle and the rose, defined in all four palettes and held to each palette's contrast and lightness by `brand.test.ts`. The favicon keeps its five letters and does not carry the "m".
 - **Q2** The `xkl.theme` storage key is kept.
 - **Q3** Display name only: the product is **mxklab**; the engine is still **xkl**; no change to code, storage keys, repository or binary names.

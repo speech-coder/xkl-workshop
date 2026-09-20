@@ -67,6 +67,10 @@ Semantic round-trip (import then export then import gives the same document) is 
 
 Schema equivalence test (Zod and JSON Schema agree on a shared fixture set); property tests for every operation and its inverse; import of every TextGrid in the corpus; sample-grid round-trip at 10, 16 and 44.1 kHz; each rule shown to fail against a deliberately broken rule.
 
+## As built in step A2
+
+The `annotation-schema` package (`packages/annotation-schema/`) implements the three document types above. Where the build made a choice the design left open, it is recorded in that package's README under "Choices made here, for review": the reserved `_provenance` block, the `$id` base, attributes as key/value pairs, `symbol_encoding` stated once per corpus, alphabets carrying `closed` and `case_sensitive`, tiling being implicit, extension rules named `x-...`. The other two packages (`annotation-core`, `annotation-formats`) are later steps.
+
 ## Open points
 
 Annotation variants (Q79, decided): a recording may hold several annotation documents, each with a variant label in its header and file name (for example `manual-A`, `aligner-X`), one marked primary for display and search; see 12. The Go JSON Schema validator is decided: `santhosh-tekuri/jsonschema` v6 (Q73, below).

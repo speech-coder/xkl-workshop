@@ -76,12 +76,18 @@ The underlying commands, if you want one of them on its own:
 # Go orchestrator
 cd api && go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
 cd api && go test ./... && go vet ./... && gofmt -l .
+cd api && go generate ./schemas   # copy the generated JSON Schemas into the Go embed (after bun run generate)
 
 # SPA (bun, not npm — see Environment below)
 cd ui && bun run dev      # Vite on :5173, /api proxied to the Go binary
 cd ui && bun run test     # vitest
 cd ui && bun run lint     # eslint, including the W17 rule
 cd ui && bun run build    # static output in build/
+
+# Annotation schema package (W41, design 07)
+cd packages/annotation-schema && bun run test      # Zod vs generated JSON Schema
+cd packages/annotation-schema && bun run lint && bun run check
+cd packages/annotation-schema && bun run generate  # rewrite schemas/ after changing src/
 
 # DSP service (separate repository)
 cd ~/xkl-ws && cmake -S . -B build && cmake --build build -j
@@ -245,6 +251,18 @@ practice.)
 5. **A person approves and merges.** Merge with a **merge commit** so the
    individual commits are kept. Merged branches are deleted automatically.
 
+**Every commit is authored as the account `gh` is logged in as**
+(`gh api user --jq .login`). The Windows global git identity is a different,
+work identity, so a repository without its own `user.name` and `user.email`
+silently commits as that. Never rely on the global setting and never change it:
+the identity is set per repository. Before the first commit in any repository
+(a fresh clone included), check that `git config user.name` is the `gh` login
+and that `user.email` comes from the repository's own `.git/config`
+(`git config --show-origin user.email`), not the global file. After pushing,
+check that GitHub attributes the commit to the account:
+`gh api repos/<owner>/<repo>/commits/<sha> --jq .author.login` must print the
+login; an empty answer means the commit email is not linked to the account.
+
 Commit messages end with the co-author line; pass long ones with `git commit -F
 <file>` (see Environment). `gh` exists only on the Windows side
 (`C:\Program Files\GitHub CLI\gh.exe`), so call it the same way as git.
@@ -269,6 +287,13 @@ need: an unfiltered pull request response is several screens long.
   alongside `xkl` and `xkl-ws` when the upstream relicense lands (W20).
 - Node and bun are WSL-native; `npm` was installed separately because Ubuntu's
   `nodejs` package ships without it.
+- **The product is called mxklab (W47); the analysis engine is still xkl.** The
+  name is display-only and comes from `ui/src/lib/brand.ts`. "xklab" survives
+  only in history (`decisions.md`, the design documents) and in file and
+  element names that must not change: the favicon is still
+  `static/xklab-icon.svg`, and `brand.test.ts` fails if the old name reappears
+  in anything a person reads. Repository, binary and package names and the
+  `xkl.theme` storage key are unchanged.
 
 ## Testing
 

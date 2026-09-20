@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`. Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice. Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1181,7 +1181,20 @@ Two tiers, two revisions or two variants of the same waveform are drawn on the c
 
 #### W47 — The product's display name is mxklab
 
-Display branding only. The analysis engine is still "xkl"; repository, binary, package and storage-key names, including `xkl.theme`, are unchanged. The new letter reuses an existing wordmark hue or a neutral ink. See design 01.
+Display branding only. The analysis engine is still "xkl"; repository, binary, package and storage-key names, including `xkl.theme`, are unchanged. The new letter has a hue of its own, an orchid (`--title-0`, about 295 degrees, between the periwinkle and the rose), defined in every palette; a first version in the neutral text ink read as near-black beside the brown "k" on the sand ground and was replaced. The favicon keeps its five letters. See design 01.
+
+#### W48 — Keys are portable across operating systems
+
+The desktop and cloud trees are one tree (W39), so a key must be a legal file name on every system the tree is synced to, not only a legal S3 key. Every store implementation, the local folder and the S3 bucket alike, enforces the same rules, in `api/store`:
+
+- at most **1024 bytes** in a key and **255 bytes** in a segment;
+- none of the characters `<>:"|?*`, no backslash, no control character, valid UTF-8;
+- no segment ending in a **dot or a space** (Windows silently drops them, so two keys would become one file);
+- no segment that is a **Windows device name** (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`9`, `LPT1`–`9`), with or without an extension (`NUL.txt`);
+- no segment that is `.` or `..`, none empty, none starting `.tmp-` (reserved for temporary files);
+- **no key is a prefix of another.** An S3 bucket would allow `a` and `a/b`; a folder cannot, so `Put` reports `ErrConflict` in every store.
+
+Keys that differ only by letter case are different keys, as in S3; keeping them apart on a case-insensitive disk (macOS, Windows) is sync's concern (05). The rules are stricter than S3 needs. The cost is that a few names are refused up front, with a clear error, instead of one object failing to sync later; they are cheap to apply before any object exists and costly to add after. See designs 02 and 04.
 
 ---
 

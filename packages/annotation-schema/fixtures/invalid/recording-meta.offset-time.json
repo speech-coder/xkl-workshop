@@ -1,0 +1,18 @@
+{
+  "schema": "xkl.recording-meta/1",
+  "recording": {
+    "name": "MGDB_001_v1",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "speaker": {
+    "id": "MGDB",
+    "sex": "female",
+    "age": 37,
+    "language": "it"
+  },
+  "recorded_at": "2019-05-14T09:30:00+02:00",
+  "licence": "CC-BY-4.0",
+  "consent": "informed consent obtained from all subjects",
+  "retention": null,
+  "notes": "44.1 kHz, 16 bit, mono"
+}

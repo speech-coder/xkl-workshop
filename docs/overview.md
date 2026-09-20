@@ -1,10 +1,10 @@
-# xklab — overview
+# mxklab — overview
 
-The xklab application brings the classic Klatt **xkl** speech-analysis program, a desktop application from the Motif era, to the web. An analyst opens a recording in the browser and sees the waveform, spectrogram, pitch, energy and annotations lined up on one time axis. Clicking anywhere shows the spectrum and formants at that instant.
+The mxklab application brings the classic Klatt **xkl** speech-analysis program, a desktop application from the Motif era, to the web. An analyst opens a recording in the browser and sees the waveform, spectrogram, pitch, energy and annotations lined up on one time axis. Clicking anywhere shows the spectrum and formants at that instant.
 
-## xlab architecture
+## mxklab architecture
 
-The xklab application is is made of three cooperating components, plus the speech corpora they analyze:
+The mxklab application is made of three cooperating components, plus the speech corpora they analyze:
 
 ```
    ┌────────────────────────────────────────────┐

@@ -1,0 +1,23 @@
+{
+  "schema": "xkl.annotation/1",
+  "id": "0190a1c2-5b3e-7000-8000-000000000001",
+  "recording": {
+    "name": "clip",
+    "sample_rate": 16000,
+    "total_samples": 100
+  },
+  "tiers": [
+    {
+      "id": "0190a1c2-5b3e-7000-8000-000000000010",
+      "name": "t",
+      "kind": "point",
+      "items": [
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000011",
+          "sample": 16086.0,
+          "label": "x"
+        }
+      ]
+    }
+  ]
+}

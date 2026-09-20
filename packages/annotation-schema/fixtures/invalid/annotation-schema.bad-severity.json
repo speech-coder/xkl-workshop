@@ -1,0 +1,119 @@
+{
+  "schema": "xkl.annotation-schema/1",
+  "id": "0190a1c2-5b3e-7000-8000-000000000002",
+  "name": "LaMIT landmarks",
+  "symbol_encoding": "ipa",
+  "alphabets": [
+    {
+      "id": "phones",
+      "name": "Italian phones",
+      "kind": "phonetic",
+      "case_sensitive": true,
+      "closed": true,
+      "symbols": [
+        {
+          "symbol": "a",
+          "name": "open front unrounded vowel",
+          "category": "vowel"
+        },
+        {
+          "symbol": "i",
+          "category": "vowel"
+        },
+        {
+          "symbol": "l",
+          "category": "consonant"
+        },
+        {
+          "symbol": "g",
+          "category": "consonant"
+        }
+      ]
+    },
+    {
+      "id": "landmarks",
+      "name": "Stevens landmarks",
+      "kind": "landmark",
+      "case_sensitive": true,
+      "closed": false,
+      "symbols": [
+        {
+          "symbol": "V"
+        },
+        {
+          "symbol": "G"
+        },
+        {
+          "symbol": "Sc"
+        },
+        {
+          "symbol": "Sr"
+        }
+      ]
+    }
+  ],
+  "tier_templates": [
+    {
+      "id": "words",
+      "name": "words",
+      "kind": "interval",
+      "role": "manual"
+    },
+    {
+      "id": "phoneme",
+      "name": "LEXI phoneme",
+      "kind": "interval",
+      "alphabet_id": "phones",
+      "parent_template_id": "words"
+    },
+    {
+      "id": "lm",
+      "name": "LM",
+      "kind": "point",
+      "alphabet_id": "landmarks",
+      "parent_template_id": "phoneme",
+      "role": "predicted"
+    },
+    {
+      "id": "lmmods",
+      "name": "LMmods",
+      "kind": "point",
+      "parent_template_id": "phoneme",
+      "role": "modification",
+      "modifies_template_id": "lm"
+    }
+  ],
+  "rules": [
+    {
+      "id": "phoneme-in-word",
+      "type": "containment",
+      "severity": "fatal",
+      "child_template_id": "phoneme",
+      "parent_template_id": "words"
+    },
+    {
+      "id": "lm-in-phoneme",
+      "type": "containment",
+      "severity": "warn",
+      "child_template_id": "lm",
+      "parent_template_id": "phoneme"
+    },
+    {
+      "id": "phone-alphabet",
+      "type": "alphabet",
+      "severity": "enforce",
+      "template_id": "phoneme"
+    },
+    {
+      "id": "x-syllable-shape",
+      "type": "x-syllable-structure",
+      "severity": "off",
+      "params": [
+        {
+          "key": "pattern",
+          "value": "CV(C)"
+        }
+      ]
+    }
+  ]
+}

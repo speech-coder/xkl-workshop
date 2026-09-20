@@ -68,7 +68,14 @@
 	   Two settings, because these are the one place in the app where the
 	   colour IS the content. On the near-white ground the hues have to be
 	   taken down to hold their own; on the dark ground they can go back up to
-	   the high-value key the paintings actually use. */
+	   the high-value key the paintings actually use.
+
+	   --title-0 is the "m" of mxklab, set before the five hues of x k l a b. It
+	   sits at about 295 degrees, in the widest gap of the wheel (between the
+	   periwinkle at 240 and the rose at 353), so the six letters read as one
+	   rainbow. It is held to each palette's contrast and lightness, not to a
+	   fixed hex. */
+	--title-0: #ad59b4;   /* orchid: the m */
 	--title-1: #c25e6b;   /* rose madder   */
 	--title-2: #a86e22;   /* burnt apricot */
 	--title-3: #5f8342;   /* acid olive    */
@@ -112,6 +119,7 @@
 		--tick: rgb(255 255 255 / 0.16);
 		--tick-major: rgb(255 255 255 / 0.34);
 
+		--title-0: #e29ee8;   /* orchid: the m */
 		--title-1: #f0919b;
 		--title-2: #ebbe72;
 		--title-3: #afc77e;
@@ -155,6 +163,7 @@
 	--tick: rgb(255 255 255 / 0.16);
 	--tick-major: rgb(255 255 255 / 0.34);
 
+	--title-0: #e29ee8;   /* orchid: the m */
 	--title-1: #f0919b;
 	--title-2: #ebbe72;
 	--title-3: #afc77e;
@@ -214,6 +223,7 @@
 	--tick: rgb(61 52 39 / 0.22);
 	--tick-major: rgb(61 52 39 / 0.45);
 
+	--title-0: #95499c;   /* orchid: the m */
 	--title-1: #ab4a56;
 	--title-2: #915c1a;
 	--title-3: #527038;

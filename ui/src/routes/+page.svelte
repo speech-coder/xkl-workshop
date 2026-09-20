@@ -17,6 +17,7 @@
 	import { wheelPixels } from '$lib/waveform/render';
 	import { decodeAtRate, type DecodedAudio } from '$lib/waveform/decode';
 	import ThemeToggle from '$lib/theme/ThemeToggle.svelte';
+	import { BRAND_NAME, WORDMARK } from '$lib/brand';
 	import {
 		gotoMs,
 		handleKey,
@@ -69,9 +70,6 @@
 	 * wrong misaligns the time axis from the waveform it is labelling.
 	 */
 	const GUTTER_PX = 148;
-
-	/** One span per letter, coloured in order by the --title-* tokens. */
-	const WORDMARK = ['x', 'k', 'l', 'a', 'b'];
 
 	let items = $state<CorpusItem[]>([]);
 	let selected = $state<string | null>(null);
@@ -817,8 +815,10 @@
 	<header>
 		<!-- aria-label carries the word; the spans are one letter each and a
 		     screen reader given them bare can spell it out. -->
-		<h1 aria-label="xklab">
-			{#each WORDMARK as letter, i (i)}<span aria-hidden="true">{letter}</span>{/each}
+		<h1 aria-label={BRAND_NAME}>
+			{#each WORDMARK as { letter, token }, i (i)}<span aria-hidden="true" style:color="var({token})"
+					>{letter}</span
+				>{/each}
 		</h1>
 		<select bind:value={selected}>
 			{#each items as item (item.id)}
@@ -1092,21 +1092,6 @@
 		/* The letters are the logotype, so they should not be re-flowed or
 		   half-selected by a stray drag across the header. */
 		user-select: none;
-	}
-	h1 span:nth-child(1) {
-		color: var(--title-1);
-	}
-	h1 span:nth-child(2) {
-		color: var(--title-2);
-	}
-	h1 span:nth-child(3) {
-		color: var(--title-3);
-	}
-	h1 span:nth-child(4) {
-		color: var(--title-4);
-	}
-	h1 span:nth-child(5) {
-		color: var(--title-5);
 	}
 	.meta {
 		color: var(--muted);

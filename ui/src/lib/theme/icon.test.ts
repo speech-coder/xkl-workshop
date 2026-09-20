@@ -66,7 +66,7 @@ describe('the favicon carries the wordmark palette', () => {
 	});
 
 	it('runs the hues in reading order, left to right', () => {
-		// x is --title-1 and b is --title-5 (WORDMARK in +page.svelte), and the
+		// x is --title-1 and b is --title-5 (WORDMARK in lib/brand.ts, after the "m"), and the
 		// trace spans x=2 to x=22. If the gradient ran the other way the icon
 		// and the logotype would disagree about which end is rose — visible
 		// only if you had both in front of you, which nobody does.

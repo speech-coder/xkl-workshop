@@ -4,6 +4,7 @@
 /ui/build/
 /ui/.svelte-kit/
 /ui/node_modules/
+/packages/*/node_modules/
 
 # The SPA build is copied into the Go tree for embedding; it is generated.
 /api/web/

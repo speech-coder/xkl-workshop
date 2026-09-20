@@ -1,0 +1,10 @@
+{
+  "schema": "xkl.annotation/1",
+  "id": "0190a1c2-5b3e-7000-8000-000000000001",
+  "recording": {
+    "name": "clip",
+    "sample_rate": 16000,
+    "total_samples": 0
+  },
+  "tiers": []
+}

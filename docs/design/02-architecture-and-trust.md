@@ -85,7 +85,9 @@ Everything a user owns lives under one root, identical on the desktop disk and i
      .xkl/blobs/<hash>.arrow           derived analysis cache, disposable
 ```
 
-Same-basename files (W10) are kept. A client names paths **relative to its own root**; the orchestrator prepends the verified user id, so a user cannot even express another user's prefix. Corpora are single-owner for now (Q8). Sharing later means explicit grants, not path tricks.
+Same-basename files (W10) are kept. **Keys are portable.** The desktop and cloud trees are one tree (W39), so a key must be a legal file name on every system it is synced to, not only a legal S3 key: at most 1024 bytes, no segment over 255, none of the characters `<>:"|?*`, none ending in a dot or a space, none that is a Windows device name (`CON`, `NUL.txt`, `COM1`, ...), no backslash or control character. No key may be a prefix of another (an S3 bucket would allow `a` and `a/b`; a folder cannot), so `Put` reports a conflict instead. Keys that differ only by letter case are different keys, as in S3; keeping them apart on a case-insensitive disk is sync's concern (05). These rules live in `api/store` and apply to every store implementation.
+
+A client names paths **relative to its own root**; the orchestrator prepends the verified user id, so a user cannot even express another user's prefix. Corpora are single-owner for now (Q8). Sharing later means explicit grants, not path tricks.
 
 Shared, operator-published objects: `schemas/…` (public read).
 

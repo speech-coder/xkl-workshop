@@ -1,0 +1,141 @@
+{
+  "schema": "xkl.annotation/1",
+  "id": "0190a1c2-5b3e-7000-8000-000000000001",
+  "recording": {
+    "name": "MGDB_001_v1",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sample_rate": 44100,
+    "total_samples": 199250
+  },
+  "annotation_schema": {
+    "id": "0190a1c2-5b3e-7000-8000-000000000002",
+    "revision": 3
+  },
+  "variant": {
+    "label": "manual",
+    "primary": true
+  },
+  "language": "it",
+  "notes": "Excerpt in the style of the LaMIT corpus, for tests.",
+  "tiers": [
+    {
+      "id": "0190a1c2-5b3e-7000-8000-000000000010",
+      "name": "words",
+      "kind": "interval",
+      "role": "manual",
+      "items": [
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000011",
+          "start_sample": 16086,
+          "end_sample": 21115,
+          "label": "il"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000012",
+          "start_sample": 21115,
+          "end_sample": 38610,
+          "label": "gatto"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000013",
+          "start_sample": 38610,
+          "end_sample": 48808,
+          "label": "della"
+        }
+      ]
+    },
+    {
+      "id": "0190a1c2-5b3e-7000-8000-000000000020",
+      "name": "LEXI phoneme",
+      "kind": "interval",
+      "parent_tier_id": "0190a1c2-5b3e-7000-8000-000000000010",
+      "alphabet_id": "phones",
+      "role": "manual",
+      "items": [
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000021",
+          "start_sample": 16086,
+          "end_sample": 18500,
+          "label": "i"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000022",
+          "start_sample": 18500,
+          "end_sample": 21115,
+          "label": "l"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000023",
+          "start_sample": 21115,
+          "end_sample": 24000,
+          "label": "g"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000024",
+          "start_sample": 24000,
+          "end_sample": 38610,
+          "label": "a",
+          "attributes": [
+            {
+              "key": "stress",
+              "value": "primary"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "0190a1c2-5b3e-7000-8000-000000000030",
+      "name": "LM",
+      "kind": "point",
+      "parent_tier_id": "0190a1c2-5b3e-7000-8000-000000000020",
+      "alphabet_id": "landmarks",
+      "role": "predicted",
+      "items": [
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000031",
+          "sample": 18790,
+          "label": "V"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000032",
+          "sample": 20600,
+          "label": "G"
+        },
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000033",
+          "sample": 22412,
+          "label": "Sc"
+        }
+      ]
+    },
+    {
+      "id": "0190a1c2-5b3e-7000-8000-000000000040",
+      "name": "LMmods",
+      "kind": "point",
+      "parent_tier_id": "0190a1c2-5b3e-7000-8000-000000000020",
+      "role": "modification",
+      "modifies_tier_id": "0190a1c2-5b3e-7000-8000-000000000030",
+      "items": [
+        {
+          "id": "0190a1c2-5b3e-7000-8000-000000000041",
+          "sample": 55112,
+          "label": "double burst?"
+        }
+      ]
+    }
+  ],
+  "_provenance": {
+    "saved_by": "0190a1c2-5b3e-7000-8000-0000000000aa",
+    "saved_at": "2026-11-01T17:30:00Z",
+    "rev": 4,
+    "base_rev": 3,
+    "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "device_id": "dev-1",
+    "client": {
+      "name": "mxklab-ui",
+      "version": "0.0.1"
+    },
+    "source": "MGDB_001_v1_LEXI_LMm_VGm_C_N_G.TextGrid"
+  }
+}
