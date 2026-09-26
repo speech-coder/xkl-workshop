@@ -611,3 +611,73 @@ func TestErrorsDoNotRevealThePathOnDisk(t *testing.T) {
 		t.Errorf("error %v mentions the root %s", err, s.Root())
 	}
 }
+
+func TestGetRange(t *testing.T) {
+	s := newLocal(t)
+	body := "0123456789"
+	mustPut(t, s, "a/b.wav", body)
+	read := func(off, n int64) (string, Info, error) {
+		rc, info, err := s.GetRange(context.Background(), "a/b.wav", off, n)
+		if err != nil {
+			return "", info, err
+		}
+		defer rc.Close()
+		b, err := io.ReadAll(rc)
+		return string(b), info, err
+	}
+	for _, c := range []struct {
+		off, n int64
+		want   string
+	}{
+		{0, 10, body}, {0, -1, body}, {3, 4, "3456"}, {3, -1, "3456789"}, {9, 100, "9"}, {10, -1, ""}, {10, 5, ""}, {0, 0, ""}, {5, 0, ""},
+	} {
+		got, info, err := read(c.off, c.n)
+		if err != nil || got != c.want {
+			t.Errorf("range %d,%d: %q %v, want %q", c.off, c.n, got, err, c.want)
+		}
+		if info.Size != 10 || info.Key != "a/b.wav" {
+			t.Errorf("the Info is the whole object's: %+v", info)
+		}
+	}
+	for _, off := range []int64{-1, 11, 1 << 40} {
+		if _, _, err := read(off, 1); !errors.Is(err, ErrInvalidRange) {
+			t.Errorf("offset %d: %v", off, err)
+		}
+	}
+	if _, _, err := s.GetRange(context.Background(), "a/missing.wav", 0, 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+	if _, _, err := s.GetRange(context.Background(), "../x", 0, 1); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("%v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.GetRange(ctx, "a/b.wav", 0, 1); err == nil {
+		t.Error("an ended context was accepted")
+	}
+}
+
+func TestGetRangeDoesNotReadTheRest(t *testing.T) {
+	// A range of a large object costs the range, not the object.
+	s := newLocal(t)
+	if _, err := s.Put(context.Background(), "big.wav", io.LimitReader(zeros{}, 64<<20)); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	rc, _, err := s.GetRange(context.Background(), "big.wav", 60<<20, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(rc)
+	rc.Close()
+	runtime.ReadMemStats(&after)
+	if len(b) != 1024 || after.TotalAlloc-before.TotalAlloc > 4<<20 {
+		t.Errorf("%d bytes read, %d allocated", len(b), after.TotalAlloc-before.TotalAlloc)
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }

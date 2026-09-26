@@ -19,6 +19,12 @@
 #   WS_LOG_LEVEL=info ./dev.sh     turn xkl-ws back up for one run
 #   LOG_LEVEL=warn ./dev.sh        quieten everything at once
 #
+#   GUARD=1 ./dev.sh               run with the desktop guard on (design 02, Q66):
+#                                  a random launch token for the orchestrator, added
+#                                  to proxied requests by vite, and only the vite
+#                                  origin accepted. The way to see what the desktop
+#                                  application will see.
+#
 # xkl-ws defaults to warn here and the other two to info. It is the only one
 # being polled: the orchestrator asks it for /capabilities every five seconds
 # (capabilities_refresh in api/config.yaml), which at info is twelve lines a
@@ -40,6 +46,15 @@ LOG_LEVEL=${LOG_LEVEL:-}
 WS_LOG_LEVEL=${WS_LOG_LEVEL:-${LOG_LEVEL:-warn}}
 API_LOG_LEVEL=${API_LOG_LEVEL:-${LOG_LEVEL:-info}}
 UI_LOG_LEVEL=${UI_LOG_LEVEL:-${LOG_LEVEL:-info}}
+
+# The desktop guard, if asked for. The token is made here, for this run, and
+# handed to the two processes that need it by environment, so it is written
+# nowhere and shown nowhere.
+if [[ ${GUARD:-} == 1 ]]; then
+	XKL_LAUNCH_TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	XKL_ALLOWED_ORIGINS="http://localhost:$UI_PORT,http://127.0.0.1:$UI_PORT"
+	export XKL_LAUNCH_TOKEN XKL_ALLOWED_ORIGINS
+fi
 
 pids=()
 names=()
@@ -149,6 +164,7 @@ wait_for() {
 
 printf '%sdev: logs -> %s (ws=%s api=%s ui=%s)%s\n' \
 	"$c_warn" "$LOG_DIR" "$WS_LOG_LEVEL" "$API_LOG_LEVEL" "$UI_LOG_LEVEL" "$c_off"
+[[ ${GUARD:-} == 1 ]] && printf '%sdev: desktop guard ON (launch token in the environment of api and ui only)%s\n' "$c_warn" "$c_off"
 
 # Order matters. The orchestrator discovers analyzers by calling /capabilities
 # at startup and then on a timer; starting it before xkl-ws answers means

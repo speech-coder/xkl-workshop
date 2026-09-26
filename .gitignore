@@ -12,6 +12,8 @@
 # Local configuration and anything holding a secret. W18: no secret ever
 # lands in a tracked file.
 *.local.yaml
+# The desktop guard's launch token (api/server/guard.go): a secret for one run.
+.launch-token
 .env
 .env.*
 

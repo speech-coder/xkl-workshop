@@ -39,6 +39,20 @@ var (
 	ErrConflict = errors.New("conflicts with a stored object")
 )
 
+// ErrInvalidRange: the offset is past the end of the object, or negative.
+var ErrInvalidRange = errors.New("invalid range")
+
+// ErrUncertain: a Put was sent and what became of it is not known. A store held
+// across a network can send the final request that publishes an object and then
+// lose the answer (a timeout, a dropped connection), so that the object may or may
+// not have been replaced, and asking again does not settle it. The store first
+// looks to see; it returns this only when it could not tell. Anything that undoes
+// work on a failed Put (a history entry, a reservation) must NOT undo it on this
+// error, because the write may have happened: leaving it is what a crash leaves,
+// and is repaired the same way. Local never returns it: a rename either happened or
+// it did not.
+var ErrUncertain = errors.New("outcome unknown")
+
 // Info describes one object.
 type Info struct {
 	Key     string
@@ -64,6 +78,13 @@ type Info struct {
 type Store interface {
 	// Get opens an object. The caller closes the reader.
 	Get(ctx context.Context, key string) (io.ReadCloser, Info, error)
+
+	// GetRange opens length bytes of an object starting at offset; a negative
+	// length means to the end. The Info is the whole object's, so a caller can
+	// answer a Range request without a second lookup. An offset past the end is
+	// ErrInvalidRange; an offset at the end gives an empty reader. A store that
+	// holds objects in a bucket asks the bucket for just those bytes.
+	GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, Info, error)
 
 	// Stat reports an object without reading it.
 	Stat(ctx context.Context, key string) (Info, error)

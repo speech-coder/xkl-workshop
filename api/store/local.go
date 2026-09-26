@@ -244,6 +244,38 @@ func (l *Local) Get(ctx context.Context, key string) (io.ReadCloser, Info, error
 	return f, l.info(key, fi), nil
 }
 
+// GetRange opens part of an object.
+func (l *Local) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, Info, error) {
+	if offset < 0 {
+		return nil, Info{}, fmt.Errorf("%w: offset %d", ErrInvalidRange, offset)
+	}
+	rc, info, err := l.Get(ctx, key)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	f := rc.(*os.File)
+	if offset > info.Size {
+		_ = f.Close()
+		return nil, Info{}, fmt.Errorf("%w: offset %d is past the end of %q (%d bytes)", ErrInvalidRange, offset, key, info.Size)
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, Info{}, opErr("seek in", key, err)
+	}
+	if length < 0 {
+		return f, info, nil
+	}
+	return limitedFile{io.LimitReader(f, length), f}, info, nil
+}
+
+// limitedFile reads part of a file and closes all of it.
+type limitedFile struct {
+	io.Reader
+	f *os.File
+}
+
+func (l limitedFile) Close() error { return l.f.Close() }
+
 // ctxReader stops a copy when the context ends, between reads. Without it a
 // cancelled upload would run to the end of a slow connection.
 type ctxReader struct {

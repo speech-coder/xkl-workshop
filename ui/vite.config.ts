@@ -13,10 +13,19 @@ export default defineConfig({
 		// produce CORS failures that look like server errors - the mistake in
 		// the original sketch, which set VITE_API_BASE and configured a proxy
 		// that could then never be used.
+		//
+		// When the orchestrator runs with its desktop guard on (dev.sh GUARD=1),
+		// it wants the launch token on every request. The browser never sees it:
+		// this proxy adds it, so the dev stack exercises the same checks the
+		// desktop application will.
 		proxy: {
 			'/api': {
-				target: 'http://localhost:8080',
-				changeOrigin: true
+				// The API listens on 127.0.0.1 only; "localhost" can resolve to ::1 first.
+				target: 'http://127.0.0.1:8080',
+				changeOrigin: true,
+				headers: process.env.XKL_LAUNCH_TOKEN
+					? { Authorization: `Bearer ${process.env.XKL_LAUNCH_TOKEN}` }
+					: {}
 			}
 		}
 	},

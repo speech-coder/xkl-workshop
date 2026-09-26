@@ -33,6 +33,22 @@ type Server struct {
 	client *http.Client
 
 	logPolicy logging.Policy
+	objects   *ObjectAPI
+	guard     *Guard
+}
+
+// WithGuard puts the desktop guard in front of every route. Without it the
+// server trusts whoever can reach it, which is right behind a proxy that has
+// authenticated the request and wrong on a desktop.
+func (s *Server) WithGuard(g *Guard) *Server {
+	s.guard = g
+	return s
+}
+
+// WithObjects adds the object routes (design 04). Without it the server has none.
+func (s *Server) WithObjects(a *ObjectAPI) *Server {
+	s.objects = a
+	return s
 }
 
 // New takes its dependencies rather than building them, so a test can supply
@@ -62,7 +78,15 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
 	mux.HandleFunc("POST /api/analyze", s.analyze)
 	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
-	return s.withLogging(mux)
+	var h http.Handler = mux
+	if s.objects != nil {
+		s.objects.Mount(mux)
+		h = s.objects.Wrap(mux)
+	}
+	if s.guard != nil {
+		h = s.guard.Wrap(h) // inside the log, so a refusal is logged
+	}
+	return s.withLogging(h)
 }
 
 // withLogging logs what someone would act on, and nothing else.
@@ -114,6 +138,10 @@ type statusRecorder struct {
 	status int
 	bytes  int64
 }
+
+// Unwrap lets http.ResponseController reach the connection through the
+// recorder, for deadlines and flushing. Without it they fail silently.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code

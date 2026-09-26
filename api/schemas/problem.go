@@ -38,6 +38,8 @@ const (
 	CodeDuplicateKey     = "duplicate_key"       // an object names a key twice
 	CodeNumberOutOfRange = "number_out_of_range" // a number no reader could hold
 	CodeTooDeep          = "too_deep"            // nested deeper than a reader should have to cope with
+	CodeInvalidString    = "invalid_string"      // text that is not valid Unicode: invalid UTF-8 or a lone surrogate escape
+	CodeTooLarge         = "too_large"           // the canonical form would be far larger than the document
 	CodeTruncated        = "truncated"           // more problems than are listed
 	CodeInternal         = "internal"            // the validator itself failed; a server fault, not the client's
 )

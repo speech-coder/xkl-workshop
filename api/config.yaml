@@ -1,6 +1,10 @@
 # xkl-workshop orchestrator configuration.
 
-listen: ":8080"
+# Loopback, not ":8080": that listens on every interface, which the desktop
+# guard (below) refuses because it could not know the names the server answers
+# to, and which would put an unauthenticated dev user on the network. For a
+# server that must be reachable elsewhere, list its names in desktop.allowed_hosts.
+listen: "127.0.0.1:8080"
 
 # W10: a corpus is a folder of files - same basename, different extension.
 # Point this at a directory of .wav files with optional .tiers.json sidecars.
@@ -54,3 +58,31 @@ log:
   slow: 500ms
   # C13's inline limit, the same number xkl-ws uses. One size means "big".
   large_bytes: 1048576
+
+# The JSON object store behind /api/store (design 04). Off unless root is set.
+# dev_user is required with it: every request is served as that one user, with
+# no authentication, until the identity middleware exists. Desktop and
+# development only, so `listen` must then be a loopback address (127.0.0.1:8080).
+# A leading ~/ in root is the home folder.
+#
+# objects:
+#   root: "../data"          # relative to this file
+#   dev_user: "me"
+#   max_document_bytes: 4194304
+#   max_blob_bytes: 536870912   # one recording
+#   quota_bytes: 0              # per user, history included; 0 = no limit (right on the desktop)
+#   catalog: "../data.catalog.db"   # derived; default is <root>.catalog.db; never inside root
+
+# The guard of a loopback server (design 02, Q66): any web page the user visits
+# can send requests to localhost, so the desktop server requires a per-launch
+# token and checks the Host and Origin of each request.
+#
+# The desktop launcher supplies the token in XKL_LAUNCH_TOKEN and opens the
+# window at /?token=<token> once (the server then sets a cookie and redirects).
+# "auto" turns the guard on when that variable is set; "on" requires it and
+# makes a token in token_file if there is none; "off" is for development.
+#
+# desktop:
+#   guard: auto
+#   token_file: .launch-token
+#   allowed_origins: []        # e.g. ["http://localhost:5173"] for a dev server
