@@ -405,7 +405,7 @@ func TestTwoUploadsOfOneNameOneWins(t *testing.T) {
 	g := newRig(t, object.Options{}, ObjectOptions{})
 	var wg sync.WaitGroup
 	var created, busy, exists atomic.Int32
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -508,7 +508,7 @@ func TestManyRangesAreRefused(t *testing.T) {
 	status(t, g.upload(wavKey, wavBytes(100_000)), 201)
 	ranges := func(n int) string {
 		var parts []string
-		for i := 0; i < n; i++ {
+		for i := range n {
 			parts = append(parts, fmt.Sprintf("%d-%d", i*10, i*10))
 		}
 		return "bytes=" + strings.Join(parts, ",")

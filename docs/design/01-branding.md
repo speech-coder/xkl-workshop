@@ -13,7 +13,7 @@ The product's display name becomes **mxklab** ("m" for modern, massive, marimo).
 | Favicon / icon (`static/xklab-icon.svg`) | CSS custom property names |
 | Text in README, overview, executive summary | Decision numbers and history in `decisions.md` (historical text keeps "xklab") |
 | Email sender name and subject lines (new, from design 03) | Log field names |
-| Tauri product name and window title (later) | |
+| Desktop product name and window title (Wails, W51; later) | |
 
 ## Approach
 

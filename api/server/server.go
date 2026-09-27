@@ -35,6 +35,47 @@ type Server struct {
 	logPolicy logging.Policy
 	objects   *ObjectAPI
 	guard     *Guard
+	identity  func(http.Handler) http.Handler
+}
+
+// WithIdentity puts an identity check in front of every route: whatever it lets
+// through has been verified (design 02). The cloud uses it, with every route but the
+// health check behind it. The desktop has none, because there the one person is the
+// only one there is.
+//
+// A refusal from it carries the same security headers as every answer under the
+// object routes (nothing cached, nothing sniffed into another type), whatever the
+// path: a 401 for /api/corpus is as private as one for /api/store. Only a 401 gets
+// them, so what the older routes answer to a verified caller is not changed.
+func (s *Server) WithIdentity(wrap func(http.Handler) http.Handler) *Server {
+	s.identity = func(next http.Handler) http.Handler { return refusalHeaders(wrap(next)) }
+	return s
+}
+
+// refusalHeaders puts the security headers on a 401 written by the handler it wraps.
+func refusalHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(refusalWriter{w}, r)
+	})
+}
+
+type refusalWriter struct{ http.ResponseWriter }
+
+func (w refusalWriter) WriteHeader(code int) {
+	if code == http.StatusUnauthorized {
+		setSecurityHeaders(w.Header())
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.NewResponseController reach the real writer (flushing, deadlines).
+func (w refusalWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Flush keeps a streaming handler working through the wrapper.
+func (w refusalWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // WithGuard puts the desktop guard in front of every route. Without it the
@@ -79,9 +120,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/analyze", s.analyze)
 	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
 	var h http.Handler = mux
+	if s.identity != nil {
+		h = s.identity(h) // inside the object API's wrap, so a refusal carries its security headers
+	}
 	if s.objects != nil {
 		s.objects.Mount(mux)
-		h = s.objects.Wrap(mux)
+		h = s.objects.Wrap(h)
 	}
 	if s.guard != nil {
 		h = s.guard.Wrap(h) // inside the log, so a refusal is logged

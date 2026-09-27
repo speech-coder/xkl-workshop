@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice. Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -76,9 +76,11 @@ The agreed surface, restated for reference only — `xkl-ws-implementation.md`
 
 > **Extended by W39.** The desktop is local-first and single-user; the hosted profile is built from separate services. The Ubuntu-first rule stands.
 
+> **Amended by W51:** the desktop shell is **Wails v3** (Go), not Tauri.
+
 Every milestone's exit criterion is met on Ubuntu Linux before Windows or macOS
-is attempted, in both `xkl-ws` and `xkl-workshop`. Desktop packaging — Tauri
-plus a Drogon/Arrow sidecar, vcpkg on Windows, signing and notarization on
+is attempted, in both `xkl-ws` and `xkl-workshop`. Desktop packaging — a Wails
+shell (W51) plus a Drogon/Arrow sidecar, vcpkg on Windows, signing and notarization on
 macOS, per-platform microphone permissions — is a **separate milestone with its
 own budget**, not a build-target flag. The hosted web deployment ships first.
 
@@ -1007,7 +1009,7 @@ GPLv2 to **MIT**. It lands coordinated with the simultaneous release of `xkl`,
 `LICENSE` file in `xkl-ws` is not changed ahead of the upstream change.
 
 **What it changes.** The real benefit is W3: an MIT `libxkl-core` can be shipped
-inside a Tauri desktop bundle with no copyleft obligations on the surrounding
+inside a desktop bundle (Wails, W51) with no copyleft obligations on the surrounding
 application and no written-offer-for-source requirement. That removes a genuine
 complication from desktop packaging.
 
@@ -1196,6 +1198,30 @@ The desktop and cloud trees are one tree (W39), so a key must be a legal file na
 
 Keys that differ only by letter case are different keys, as in S3; keeping them apart on a case-insensitive disk (macOS, Windows) is sync's concern (05). The rules are stricter than S3 needs. The cost is that a few names are refused up front, with a clear error, instead of one object failing to sync later; they are cheap to apply before any object exists and costly to add after. See designs 02 and 04.
 
+#### W49 — Licences: MIT for the xkl user-facing repositories, AGPL-3.0 for general-purpose cloud services
+
+`xkl`, `xkl-ws`, `xkl-workshop` and every other **xkl user-facing** repository stay **MIT** (W20; the stakeholders have agreed). New **cloud web services with a use beyond xkl** are **AGPL-3.0**: `tiny-auth-ws`, `tiny-finder-ws`, and later services of that kind. Anyone who runs a modified copy as a service must offer its source, so improvements flow back. This needs no new agreement, because it touches no repository the stakeholders already agreed on.
+
+Consequences that were checked or are still to do:
+- MIT code may be used inside an AGPL work, not the reverse. The xkl repositories therefore must **not import AGPL code**. Today they import only `tiny-auth-lib` (identity verification); **`tiny-auth-ui`, the embeddable login card, is MIT** (decided 2026-11-12), so any embedding host (the SPA, Marimo, the desktop) can stay MIT. `tiny-auth-lib` is **MIT** too (decided 2026-11-12, its PR #2), for the same reason and one more: an AGPL library imported by the MIT cloud server would make that server's build AGPL, which W49 rules out. The AGPL text is in `tiny-auth-ws` (its PR #24); it is **AGPL-3.0-only** (decided 2026-11-12).
+- The services must not import GPLv2-only code. `legacy/` is GPLv2 until W20 lands, and no service uses it.
+- Before the first outside contribution to an AGPL repository, **DCO or CLA** is decided; without one the repository can never be relicensed or dual-licensed.
+- The AGPL repositories get a `LICENSE` file when the stakeholders have confirmed the scope above, and not before: until then they are private and all rights are reserved. Third-party dependency licences are checked at that point (`go-licenses` or similar).
+- Distribution: AGPL on the services does not affect the desktop application, which contains no AGPL code. (The Mac App Store is hostile to GPL-family licences; it is not a target.)
+
+#### W50 — `tiny-proxy-ws`: the reverse-proxy configuration is its own repository
+
+The Caddy configuration that fronts the cloud deployment (routes, `forward_auth` to `tiny-auth-ws`, removal of client-supplied identity headers, headers, TLS) lives in a repository **`tiny-proxy-ws`**, a sibling of `xkl-workshop`. It holds the production `Caddyfile` for `officinavoce.it` **and the local one**, and the tests that run real Caddy against real services. Local and production differ only in values (host names, certificates), never in structure, so the local run tests what production will do, including the property that a forged identity header never reaches an upstream. The repository holds no secret.
+
+#### W51 — One application module, shared by the cloud service and the desktop; the desktop shell is Wails
+
+- **`api/app`.** The orchestrator's wiring (today in `package main`: configuration, identity, stores, routes) becomes an importable package that returns an `http.Handler` and its lifecycle. The cloud server is a thin `main` over it; the desktop shell is another. Behaviour does not change, and the existing tests are the check.
+- **Desktop shell: Wails v3** (the stable release, per the operator, who read v3.wails.io; multiple windows are a bonus), as a nested Go module `desktop/`, so that Wails and cgo never enter the server's dependency graph. It serves the SPA and mounts the orchestrator's handler **in-process** as the application's asset handler: no TCP port, so the loopback threats of design 02 (other programs, other pages, DNS rebinding) do not exist there. The guard of 02 stays for headless and development use.
+- **To be proven by a spike on Linux before the shell is built on** (none of it is verified): the exact v3 release and API we pin (search results conflicted on whether 3.0.0 had shipped, so the version is recorded when the spike starts); IPC and requests through the in-process handler; **`<audio>` playback with Range requests** through it; WebKitGTK versions on Ubuntu LTS; the `xkl-ws` sidecar started and stopped by the shell.
+- **The desktop carries no cloud identity.** Verifying the cloud's signed token (`tiny-auth-lib`) is in its own package, `api/cloudauth`, the only importer of that library. A build with `-tags desktop` leaves it out and refuses a bucket configuration with a message saying why; tests keep both true (done 2026-11-12, before `api/app` lands, where the same split carries over). The desktop's optional cloud sign-in is HTTP calls to `/auth/*`, not that library, so the desktop does not depend on `tiny-auth-lib` or its licence.
+- `xkl-ws` stays a separate C++ process (W2). Keychain: the cloud device token is held with a cross-platform keyring library, with a documented fallback where no Secret Service runs.
+- Builds need cgo, so **one build per operating system** (a CI matrix); signing is a release task: Windows through a cloud signing service or certificate, macOS through the Apple Developer Program and notarisation. Both are needed before any public release and are budgeted then (W3).
+
 ---
 
 ## 3. Still open
@@ -1212,7 +1238,7 @@ Decide before the code that depends on them, not before v1 starts.
 
 ## 4. Deferred, deliberately
 
-Tauri and desktop packaging (W3) · accounts beyond W44 · DuckDB/Arrow export of annotations (W19) · item-level merge and sharing between users (O5) · passkeys · the service registry
+Desktop packaging (W3, W51) · accounts beyond W44 · DuckDB/Arrow export of annotations (W19) · item-level merge and sharing between users (O5) · passkeys · the service registry
 beyond one hardcoded entry (O2) · TIMIT and LaBB-CAT import adapters (W34 — the Praat
 importer is part of W34) · `POST /synthesize`
 and everything KLSYN93.

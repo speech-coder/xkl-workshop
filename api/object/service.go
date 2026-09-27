@@ -248,7 +248,7 @@ type state struct {
 // the history entry down first, so the only state a crash can leave is the
 // newest history entry with no matching head.
 func (s *Service) current(ctx context.Context, key string) (state, error) {
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		head, err := s.read(ctx, key)
 		switch {
 		case err == nil:

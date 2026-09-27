@@ -35,11 +35,11 @@ const metaHead = `{"schema":"xkl.recording-meta/1","x":`
 func TestManyDuplicateKeysDoNotHideAHostileNumber(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`{"schema":"xkl.recording-meta/1","d":{`)
-	for i := 0; i < 102; i++ {
+	for range 102 {
 		b.WriteString(`"k":1,`)
 	}
 	b.WriteString(`"z":1},"a":[`)
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if i > 0 {
 			b.WriteByte(',')
 		}
@@ -144,7 +144,7 @@ func TestAPointerIsBoundedAndStaysAValidPointer(t *testing.T) {
 func TestTheWholeListIsBoundedInBytes(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`{"schema":"xkl.recording-meta/1"`)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		fmt.Fprintf(&b, `,"%s%03d":1`, strings.Repeat("a", 3500), i)
 	}
 	b.WriteString(`}`)
@@ -291,7 +291,7 @@ func TestTheKeyStackIsPoppedAsObjectsClose(t *testing.T) {
 func TestAnObjectWithManyKeysIsScannedFastAndStillFindsRepeats(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`{`)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		fmt.Fprintf(&b, `"k%03d":%d,`, i, i)
 	}
 	b.WriteString(`"k010":0,"k099":0,"k200":1}`) // k010 came before the set, k099 after it
@@ -306,7 +306,7 @@ func TestAnObjectWithManyKeysIsScannedFastAndStillFindsRepeats(t *testing.T) {
 
 	var big strings.Builder
 	big.WriteString(`{`)
-	for i := 0; i < 60000; i++ {
+	for i := range 60000 {
 		if i > 0 {
 			big.WriteByte(',')
 		}

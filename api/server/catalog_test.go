@@ -47,7 +47,7 @@ func listKeys(t *testing.T, m map[string]any) []string {
 
 func TestTheListingIsPagedByACursor(t *testing.T) {
 	g, _ := newCatalogRig(t, 1000)
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		g.create(fmt.Sprintf("corpora/c1/k%02d.json", i), "x")
 	}
 	status(t, g.upload("corpora/c1/rec.wav", wavBytes(300)), 201)
@@ -55,7 +55,7 @@ func TestTheListingIsPagedByACursor(t *testing.T) {
 
 	var seen []string
 	after := ""
-	for pages := 0; pages < 20; pages++ {
+	for range 20 {
 		u := "/api/store/list?prefix=corpora/c1&limit=4"
 		if after != "" {
 			u += "&after=" + after
@@ -94,7 +94,7 @@ func TestTheListingIsPagedByACursor(t *testing.T) {
 	}
 	// A limit is capped at the operator's maximum, and bad ones refused.
 	g2, _ := newCatalogRig(t, 2)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		g2.create(fmt.Sprintf("k%d.json", i), "x")
 	}
 	if n := len(listKeys(t, decode(t, g2.do("GET", "/api/store/list?limit=100", "")))); n != 2 {
@@ -182,12 +182,12 @@ func TestTheChangeFeed(t *testing.T) {
 		t.Errorf("%v", c)
 	}
 	// Paging.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		g.create(fmt.Sprintf("p%d.json", i), "x")
 	}
 	var n int
 	since := uint64(0)
-	for pages := 0; pages < 20; pages++ {
+	for range 20 {
 		m := decode(t, g.do("GET", fmt.Sprintf("/api/store/changes?since=%d&limit=3", since), ""))
 		n += len(m["changes"].([]any))
 		since = uint64(m["cursor"].(float64))

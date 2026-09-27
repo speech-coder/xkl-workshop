@@ -135,7 +135,7 @@ func NewGuard(o GuardOptions) (*Guard, error) {
 	if len(o.Token) < MinTokenBytes {
 		return nil, fmt.Errorf("the launch token is %d characters; it must be at least %d and random", len(o.Token), MinTokenBytes)
 	}
-	for i := 0; i < len(o.Token); i++ {
+	for i := range len(o.Token) {
 		if !tokenChar(o.Token[i]) {
 			return nil, fmt.Errorf("the launch token has a character that a header or cookie cannot carry (position %d); use letters, digits and - . _ ~ + / =", i)
 		}

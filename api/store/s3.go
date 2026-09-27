@@ -92,8 +92,18 @@ const (
 	defaultPartSize = 8 << 20
 	defaultAttempts = 5
 	// minPart is what S3 accepts for every part but the last.
-	minPart = 5 << 20
+	minPart = MinS3PartSize
 )
+
+// MinS3PartSize is the smallest part S3 accepts for any part but the last; see
+// config.MinS3PartSize, which is the same number.
+const MinS3PartSize = 5 << 20
+
+// MaxS3PartSize is the largest part this store will hold in memory. S3 takes
+// parts of up to 5 GiB, but a Put keeps one part at a time in memory and a
+// misconfigured size would otherwise be a way to exhaust the server; see
+// config.MaxS3PartSize, which is the same number.
+const MaxS3PartSize = 256 << 20
 
 // S3 is a Store in a bucket. Build one with OpenS3.
 type S3 struct {
@@ -110,7 +120,7 @@ var (
 	ErrS3Endpoint    = errors.New("s3 store: no endpoint")
 	ErrS3Credentials = errors.New("s3 store: no access key or secret key")
 	ErrS3Bucket      = errors.New("s3 store: no bucket")
-	ErrS3PartSize    = errors.New("s3 store: part size is under 5 MiB, which S3 refuses")
+	ErrS3PartSize    = errors.New("s3 store: part size must be between 5 MiB (what S3 accepts) and 256 MiB (what an upload may hold in memory)")
 )
 
 // OpenS3 builds the store. It does not contact the server; call Check to learn
@@ -131,7 +141,7 @@ func OpenS3(o S3Options) (*S3, error) {
 	// A test store with tiny parts talks to a fake that does not care; a real
 	// one would refuse them at Complete, far from the cause. Anything below the
 	// floor must be asked for knowingly, by a test in this package.
-	if part < minPart && !o.allowSmallParts {
+	if (part < minPart && !o.allowSmallParts) || part < 0 || part > MaxS3PartSize {
 		return nil, ErrS3PartSize
 	}
 	attempts := o.Attempts
@@ -164,11 +174,27 @@ func OpenS3(o S3Options) (*S3, error) {
 }
 
 // Check says whether the bucket can be reached with these credentials.
+//
+// A HEAD has no body, so the server's own error code never arrives, only a status;
+// the two that an operator will meet are said in words, because "Forbidden" does
+// not say whose fault it is.
 func (s *S3) Check(ctx context.Context) error {
-	if _, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)}); err != nil {
-		return s3Err(ctx, "check the bucket of", "", err)
+	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)})
+	if err == nil {
+		return nil
 	}
-	return nil
+	if ctx.Err() == nil {
+		var re *awshttp.ResponseError
+		if errors.As(err, &re) {
+			switch re.HTTPStatusCode() {
+			case http.StatusForbidden:
+				return errors.New("check the bucket: the access key or secret was refused, or may not use this bucket (403)")
+			case http.StatusNotFound:
+				return errors.New("check the bucket: there is no such bucket at this endpoint (404)")
+			}
+		}
+	}
+	return s3Err(ctx, "check the bucket of", "", err)
 }
 
 // --- errors ---------------------------------------------------------------------------
@@ -474,27 +500,38 @@ func (g *nsGuard) acquire(ctx context.Context, key string) (func(), error) {
 	}
 }
 
-// fill reads until buf is full or the source ends. Only the source's own io.EOF
-// is an end. io.ReadFull would turn a short read into io.ErrUnexpectedEOF, which
-// is also what net/http gives for a request body cut short, and the two cannot
-// then be told apart: a truncated upload would look like a complete one.
-func fill(r io.Reader, buf []byte) (int, error) {
-	n := 0
-	for empty := 0; n < len(buf); {
-		m, err := r.Read(buf[n:])
-		n += m
+// fill reads from r into buf, from the start, until it holds limit bytes or the
+// source ends, and returns it. The buffer GROWS as bytes arrive, up to limit and
+// no further, and is not sized up front: a Put of two hundred bytes must not cost
+// a whole part, however large parts are set to be. A buffer handed back in is
+// reused, so a large Put holds one part's worth and not one per part.
+//
+// Only the source's own io.EOF is an end. io.ReadFull would turn a short read
+// into io.ErrUnexpectedEOF, which is also what net/http gives for a request body
+// cut short, and the two cannot then be told apart: a truncated upload would look
+// like a complete one. The error is nil only when the buffer holds limit bytes.
+func fill(r io.Reader, buf []byte, limit int) ([]byte, error) {
+	buf = buf[:0]
+	for empty := 0; len(buf) < limit; {
+		if len(buf) == cap(buf) {
+			grown := make([]byte, len(buf), min(max(2*cap(buf), 64<<10), limit))
+			copy(grown, buf)
+			buf = grown
+		}
+		m, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+m]
 		if err != nil {
-			return n, err
+			return buf, err
 		}
 		if m == 0 {
 			if empty++; empty >= 100 {
-				return n, io.ErrNoProgress
+				return buf, io.ErrNoProgress
 			}
 		} else {
 			empty = 0
 		}
 	}
-	return n, nil
+	return buf, nil
 }
 
 // maybeCommitted says whether a failed publishing request may nonetheless have
@@ -585,7 +622,7 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) (Info, error) {
 	h := sha256.New()
 	br := bufio.NewReader(io.TeeReader(ctxReader{ctx, r}, h))
 
-	buf := make([]byte, s.partSize)
+	var buf []byte // grown as bytes arrive, see fill
 	var (
 		total    int64
 		uploadID *string
@@ -627,7 +664,9 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader) (Info, error) {
 	}
 
 	for number := int32(1); ; number++ {
-		n, err := fill(br, buf)
+		var err error
+		buf, err = fill(br, buf, int(s.partSize))
+		n := len(buf)
 		more := false
 		switch {
 		case err == nil:
@@ -740,6 +779,27 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Info, error) {
 	if err := validPrefix(prefix); err != nil {
 		return nil, err
 	}
+	return s.list(ctx, prefix, false)
+}
+
+// ListBelow lists the objects strictly below dir, sorted by key: what List(dir)
+// gives without an object named dir itself, and, on a bucket, without asking for
+// more. A bucket's prefix is plain text, so List("users") asks for everything that
+// begins with "users", and fetches the names and sizes of "usersish/..." to throw
+// them away. ListBelow asks for "users/", which matches only what is under it. A
+// Fence uses it.
+func (s *S3) ListBelow(ctx context.Context, dir string) ([]Info, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := ValidKey(dir); err != nil {
+		return nil, err
+	}
+	return s.list(ctx, dir, true)
+}
+
+// list is List and ListBelow. below asks for the objects under prefix+"/" only.
+func (s *S3) list(ctx context.Context, prefix string, below bool) ([]Info, error) {
 	// Ask for URL-encoded keys: a bucket shared with other tools can hold a key with
 	// a character XML 1.0 cannot carry, which a server sends raw and which then
 	// breaks the whole page. The SDK does not decode them, so it is done here, and
@@ -747,7 +807,10 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Info, error) {
 	// request sends keys as they are, and decoding those would turn "a+b" or
 	// "50%25" into something else.
 	in := &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), EncodingType: types.EncodingTypeUrl}
-	if prefix != "" {
+	switch {
+	case below:
+		in.Prefix = aws.String(prefix + "/")
+	case prefix != "":
 		// Plain prefix, then filtered to whole segments below: "corpora/a" must
 		// match "corpora/a" and "corpora/a/x" and not "corpora/ab/x".
 		in.Prefix = aws.String(prefix)

@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/speech-coder/xkl-workshop/api/internal/s3fake"
+)
 
 // The local folder is the reference: the suite must pass on it.
 func TestConformanceLocal(t *testing.T) {
@@ -23,9 +27,9 @@ func TestConformanceS3(t *testing.T) {
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			runConformance(t, func(t *testing.T) Store {
-				f := newFakeS3(t)
-				f.minPart = int(v.part) // S3 refuses a short part other than the last
-				return f.store(v.part)
+				f := s3fake.New(t)
+				f.MinPart = int(v.part) // S3 refuses a short part other than the last
+				return storeFor(t, f, v.part)
 			}, v.big)
 		})
 	}

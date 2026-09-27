@@ -127,7 +127,7 @@ func TestExactlyAsManyFitAsTheLimitAllows(t *testing.T) {
 	var ok, refused atomic.Int32
 	var wg sync.WaitGroup
 	held := make(chan change.Reservation, 200)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

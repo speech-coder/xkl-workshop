@@ -140,7 +140,7 @@ func (l *Local) parentDir(key string) (dir, name string, err error) {
 	// before EvalSymlinks looks at it. That is a folder that no longer exists,
 	// not one that leads outside the store, so it is resolved again; only an
 	// ancestor that exists and resolves elsewhere is an escape.
-	for attempt := 0; attempt < 5; attempt++ {
+	for range 5 {
 		existing := filepath.Dir(full)
 		var missing []string
 		for {

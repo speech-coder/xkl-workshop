@@ -59,11 +59,11 @@ log:
   # C13's inline limit, the same number xkl-ws uses. One size means "big".
   large_bytes: 1048576
 
-# The JSON object store behind /api/store (design 04). Off unless root is set.
-# dev_user is required with it: every request is served as that one user, with
-# no authentication, until the identity middleware exists. Desktop and
-# development only, so `listen` must then be a loopback address (127.0.0.1:8080).
-# A leading ~/ in root is the home folder.
+# The JSON object store behind /api/store (design 04). Off unless root or s3 is set.
+# With a folder (root), dev_user is required: the folder is one person's tree, and
+# every request is served as that one user, with no authentication. That is the
+# desktop, so `listen` must be a loopback address (127.0.0.1:8080). A leading ~/ in
+# root is the home folder.
 #
 # objects:
 #   root: "../data"          # relative to this file
@@ -72,6 +72,40 @@ log:
 #   max_blob_bytes: 536870912   # one recording
 #   quota_bytes: 0              # per user, history included; 0 = no limit (right on the desktop)
 #   catalog: "../data.catalog.db"   # derived; default is <root>.catalog.db; never inside root
+#
+# Cloud mode (design 04, G12 and G13): the same routes over a bucket of an
+# S3-compatible server (Garage) instead of a folder. Use s3 INSTEAD of root. Each
+# user's tree is users/<id>/ in the bucket, and the server touches nothing outside
+# users/ (the operator's own objects there are none of its business).
+#
+# Who is calling comes with each request (G13): every route but /api/health needs
+# the signed identity token tiny-auth-ws made and the proxy passed on in a header,
+# verified against the public keys in auth.keys_file (a JWK Set). There is no fixed
+# user here and dev_user is refused: the development bypass lives in tiny-auth-ws,
+# which issues a signed dev token, so this code runs the same in development as in
+# production. A verifying server may listen on any interface; it sits behind the proxy.
+#
+# The credentials are NOT written here (W18): set XKL_S3_ACCESS_KEY and
+# XKL_S3_SECRET_KEY in the environment, or name files that hold them. A key in
+# this file is refused at start-up. The server checks the bucket before it
+# listens, and stops with the reason if it cannot be used.
+#
+# auth:
+#   issuer: tiny-auth-ws                      # the issuer a token must name
+#   keys_file: /etc/xkl/auth-keys.json        # public keys, {"keys":[{"kty":"OKP","crv":"Ed25519","kid":"k1","x":"..."}]}
+#   # header: X-Tiny-Auth-Token               # where the proxy puts the token (this is the default)
+#   # reload: 30s                             # how often the keys file is looked at, so keys rotate with no restart
+#
+# objects:
+#   catalog: "/var/lib/xkl/catalog.db"   # required: a local file on this server, derived and rebuildable
+#   quota_bytes: 0
+#   s3:
+#     endpoint: "https://garage.example.org"   # scheme://host[:port]
+#     region: garage
+#     bucket: xkl
+#     # access_key_file: "/run/secrets/xkl_s3_access"   # instead of the environment
+#     # secret_key_file: "/run/secrets/xkl_s3_secret"
+#     # part_size: 8388608     # bytes per part of an upload, 5 MiB to 256 MiB: the most one upload holds in memory
 
 # The guard of a loopback server (design 02, Q66): any web page the user visits
 # can send requests to localhost, so the desktop server requires a per-launch

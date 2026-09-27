@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/speech-coder/xkl-workshop/api/internal/s3fake"
 )
 
 func TestOpenS3RefusesOptionsItCannotWorkWith(t *testing.T) {
@@ -39,20 +41,20 @@ func TestOpenS3RefusesOptionsItCannotWorkWith(t *testing.T) {
 }
 
 func TestS3SignsWithTheGivenKeyAndAddressesThePathStyle(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	mustPut(t, s, "dir/x.json", "x")
 	mustRead(t, s, "dir/x.json")
-	if len(f.signedAs) != 1 || !f.signedAs[f.accessKey] {
-		t.Errorf("signed as %v", f.signedAs)
+	if len(f.SignedAs()) != 1 || !f.SignedAs()[f.AccessKey] {
+		t.Errorf("signed as %v", f.SignedAs())
 	}
-	for _, line := range f.log {
-		if _, path, _ := strings.Cut(line, " "); !strings.HasPrefix(path, "/"+f.bucket) {
+	for _, line := range f.Log() {
+		if _, path, _ := strings.Cut(line, " "); !strings.HasPrefix(path, "/"+f.Bucket) {
 			t.Errorf("not path-style: %q", line)
 		}
 	}
 	// A wrong key is refused by the server, and the store says so without saying which key.
-	bad, err := OpenS3(S3Options{Endpoint: f.srv.URL, AccessKey: "AKWRONG", SecretKey: "s", Bucket: f.bucket, Attempts: 1})
+	bad, err := OpenS3(S3Options{Endpoint: f.URL(), AccessKey: "AKWRONG", SecretKey: "s", Bucket: f.Bucket, Attempts: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,17 +65,22 @@ func TestS3SignsWithTheGivenKeyAndAddressesThePathStyle(t *testing.T) {
 }
 
 func TestS3CheckSaysWhetherTheBucketIsReachable(t *testing.T) {
-	f := newFakeS3(t)
-	if err := f.store(0).Check(context.Background()); err != nil {
+	f := s3fake.New(t)
+	if err := storeFor(t, f, 0).Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	other, _ := OpenS3(S3Options{Endpoint: f.srv.URL, AccessKey: f.accessKey, SecretKey: "s", Bucket: "no-such-bucket", Attempts: 1})
+	other, _ := OpenS3(S3Options{Endpoint: f.URL(), AccessKey: f.AccessKey, SecretKey: "s", Bucket: "no-such-bucket", Attempts: 1})
 	err := other.Check(context.Background())
-	if err == nil || strings.Contains(err.Error(), "no-such-bucket") {
-		t.Errorf("%v", err)
+	if err == nil || strings.Contains(err.Error(), "no-such-bucket") || !strings.Contains(err.Error(), "no such bucket") {
+		t.Errorf("a missing bucket must be said in words, without its name: %v", err)
 	}
-	f.srv.Close()
-	if err := f.store(0).Check(context.Background()); err == nil {
+	wrongKey, _ := OpenS3(S3Options{Endpoint: f.URL(), AccessKey: "AKWRONG", SecretKey: "s", Bucket: f.Bucket, Attempts: 1})
+	err = wrongKey.Check(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "AKWRONG") {
+		t.Errorf("a refused key must be said in words, without the key: %v", err)
+	}
+	f.Close()
+	if err := storeFor(t, f, 0).Check(context.Background()); err == nil {
 		t.Error("a server that is down passed the check")
 	}
 }
@@ -81,18 +88,16 @@ func TestS3CheckSaysWhetherTheBucketIsReachable(t *testing.T) {
 // A failure must name the key and nothing else: not where the store is, which
 // bucket, who we are, or what the SDK adds (request ids, URLs).
 func TestS3ErrorsDoNotRevealTheEndpointTheBucketOrTheCredentials(t *testing.T) {
-	u, _ := url.Parse(newFakeS3(t).srv.URL) // only for its shape
-	_ = u
-	for name, mode := range map[string]func(f *fakeS3){
-		"server error":   func(f *fakeS3) { f.inject = func(*http.Request) int { return 500 } },
-		"access denied":  func(f *fakeS3) { f.inject = func(*http.Request) int { return 403 } },
-		"server is down": func(f *fakeS3) { f.srv.Close() },
+	for name, mode := range map[string]func(f *s3fake.Server){
+		"server error":   func(f *s3fake.Server) { f.Inject = func(*http.Request) int { return 500 } },
+		"access denied":  func(f *s3fake.Server) { f.Inject = func(*http.Request) int { return 403 } },
+		"server is down": func(f *s3fake.Server) { f.Close() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeS3(t)
-			s := f.store(0)
+			f := s3fake.New(t)
+			s := storeFor(t, f, 0)
 			mustPut(t, s, "k/x", "body")
-			host := strings.TrimPrefix(f.srv.URL, "http://")
+			host := strings.TrimPrefix(f.URL(), "http://")
 			mode(f)
 			ctx := context.Background()
 			var errs []error
@@ -109,7 +114,7 @@ func TestS3ErrorsDoNotRevealTheEndpointTheBucketOrTheCredentials(t *testing.T) {
 					t.Errorf("call %d did not fail", i+1)
 					continue
 				}
-				for _, secret := range []string{host, "127.0.0.1", f.bucket, "secret-never-shown", f.accessKey, "RequestID", "http://", "dial tcp"} {
+				for _, secret := range []string{host, "127.0.0.1", f.Bucket, "secret-never-shown", f.AccessKey, "RequestID", "http://", "dial tcp"} {
 					if strings.Contains(err.Error(), secret) {
 						t.Errorf("call %d: %q reveals %q", i+1, err, secret)
 					}
@@ -123,11 +128,11 @@ func TestS3ErrorsDoNotRevealTheEndpointTheBucketOrTheCredentials(t *testing.T) {
 }
 
 // partsOf runs a Put of n bytes with 16-byte parts and says what reached the server.
-func putOf(t *testing.T, n int) (*fakeS3, Info, []byte) {
+func putOf(t *testing.T, n int) (*s3fake.Server, Info, []byte) {
 	t.Helper()
-	f := newFakeS3(t)
-	f.minPart = 16
-	s := f.store(16)
+	f := s3fake.New(t)
+	f.MinPart = 16
+	s := storeFor(t, f, 16)
 	body := patternAt(0, n)
 	info, err := s.Put(context.Background(), "obj", strings.NewReader(string(body)))
 	if err != nil {
@@ -144,21 +149,21 @@ func TestS3PutSplitsAtPartBoundariesAndNeverSendsAnEmptyPart(t *testing.T) {
 			if n > 16 {
 				wantParts = (n + 15) / 16
 			}
-			if len(f.partSizes) != wantParts {
-				t.Errorf("%d parts %v, want %d", len(f.partSizes), f.partSizes, wantParts)
+			if len(f.PartSizes()) != wantParts {
+				t.Errorf("%d parts %v, want %d", len(f.PartSizes()), f.PartSizes(), wantParts)
 			}
-			for i, size := range f.partSizes {
-				last := i == len(f.partSizes)-1
+			for i, size := range f.PartSizes() {
+				last := i == len(f.PartSizes())-1
 				if size == 0 || (!last && size != 16) || (last && size > 16) {
 					t.Errorf("part %d is %d bytes", i+1, size)
 				}
 			}
-			if (wantParts > 0) != (f.completed == 1) || f.openUploads() != 0 {
-				t.Errorf("completed %d, open %d", f.completed, f.openUploads())
+			if (wantParts > 0) != (f.Completed() == 1) || f.OpenUploads() != 0 {
+				t.Errorf("completed %d, open %d", f.Completed(), f.OpenUploads())
 			}
 			// The bytes, the size and the digest, whichever path they took (the digest
 			// must see each byte once, including the one looked at to find the end).
-			got := f.objs["obj"].data
+			got, _ := f.Get("obj")
 			if string(got) != string(body) || info.Size != int64(n) || info.SHA256 != sha(body) {
 				t.Errorf("stored %d bytes, reported %+v", len(got), info)
 			}
@@ -167,24 +172,24 @@ func TestS3PutSplitsAtPartBoundariesAndNeverSendsAnEmptyPart(t *testing.T) {
 }
 
 func TestS3ASmallObjectIsOneRequestAndALargeOneNeverHoldsMoreThanAPart(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	mustPut(t, s, "x", "small")
-	for _, line := range f.log {
+	for _, line := range f.Log() {
 		if strings.Contains(line, "uploads") || strings.Contains(line, "uploadId") {
 			t.Errorf("a small object went by multipart: %q", line)
 		}
 	}
-	f2 := newFakeS3(t)
-	s2 := f2.store(1024)
+	f2 := s3fake.New(t)
+	s2 := storeFor(t, f2, 1024)
 	if _, err := s2.Put(context.Background(), "big", &pattern{n: 50 * 1024}); err != nil {
 		t.Fatal(err)
 	}
-	if f2.maxBody > 1024 {
-		t.Errorf("a request carried %d bytes with 1 KiB parts", f2.maxBody)
+	if f2.MaxBody() > 1024 {
+		t.Errorf("a request carried %d bytes with 1 KiB parts", f2.MaxBody())
 	}
-	if len(f2.partSizes) != 50 {
-		t.Errorf("%d parts", len(f2.partSizes))
+	if len(f2.PartSizes()) != 50 {
+		t.Errorf("%d parts", len(f2.PartSizes()))
 	}
 }
 
@@ -207,13 +212,13 @@ func TestS3AFailedMultipartPutIsAbortedAndTheOldObjectIsKept(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeS3(t)
-			f.minPart = 16
-			s := f.store(16)
+			f := s3fake.New(t)
+			f.MinPart = 16
+			s := storeFor(t, f, 16)
 			mustPut(t, s, "old", "the old content")
 			mustPut(t, s, "keep", "k")
 			parts := 0
-			f.inject = func(r *http.Request) int {
+			f.Inject = func(r *http.Request) int {
 				if failOn(r, &parts) {
 					return 500
 				}
@@ -226,14 +231,14 @@ func TestS3AFailedMultipartPutIsAbortedAndTheOldObjectIsKept(t *testing.T) {
 			if _, err := s.Put(context.Background(), "new", strings.NewReader(body)); err == nil {
 				t.Fatal("the Put of a new key did not fail")
 			}
-			f.inject = nil
-			if f.openUploads() != 0 || f.aborted != 2 {
-				t.Errorf("%d uploads left open, %d aborted", f.openUploads(), f.aborted)
+			f.Inject = nil
+			if f.OpenUploads() != 0 || f.Aborted() != 2 {
+				t.Errorf("%d uploads left open, %d aborted", f.OpenUploads(), f.Aborted())
 			}
 			if got := mustRead(t, s, "old"); got != "the old content" {
 				t.Errorf("the old object is now %q", got)
 			}
-			if keys := strings.Join(f.keys(), " "); keys != "keep old" {
+			if keys := strings.Join(f.Keys(), " "); keys != "keep old" {
 				t.Errorf("objects: %s", keys)
 			}
 		})
@@ -241,9 +246,9 @@ func TestS3AFailedMultipartPutIsAbortedAndTheOldObjectIsKept(t *testing.T) {
 }
 
 func TestS3AFailedBeginningLeavesNothingToAbort(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(16)
-	f.inject = func(r *http.Request) int {
+	f := s3fake.New(t)
+	s := storeFor(t, f, 16)
+	f.Inject = func(r *http.Request) int {
 		if r.Method == http.MethodPost && r.URL.Query().Has("uploads") {
 			return 500
 		}
@@ -252,56 +257,56 @@ func TestS3AFailedBeginningLeavesNothingToAbort(t *testing.T) {
 	if _, err := s.Put(context.Background(), "x", strings.NewReader(strings.Repeat("n", 100))); err == nil {
 		t.Fatal("did not fail")
 	}
-	if f.openUploads() != 0 || f.aborted != 0 || len(f.keys()) != 0 {
-		t.Errorf("%d open, %d aborted, %v", f.openUploads(), f.aborted, f.keys())
+	if f.OpenUploads() != 0 || f.Aborted() != 0 || len(f.Keys()) != 0 {
+		t.Errorf("%d open, %d aborted, %v", f.OpenUploads(), f.Aborted(), f.Keys())
 	}
 }
 
 // The caller's context may be what ended the Put; the abort that cleans up must
 // not be stopped by it.
 func TestS3AbortsEvenWhenTheContextIsWhatEndedThePut(t *testing.T) {
-	f := newFakeS3(t)
-	f.minPart = 16
-	s := f.store(16)
+	f := s3fake.New(t)
+	f.MinPart = 16
+	s := storeFor(t, f, 16)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	_, err := s.Put(ctx, "x", &endAfter{n: 8, cancel: cancel}) // several parts in, then cancelled
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
-	if f.openUploads() != 0 || f.aborted != 1 {
-		t.Errorf("%d uploads left open, %d aborted", f.openUploads(), f.aborted)
+	if f.OpenUploads() != 0 || f.Aborted() != 1 {
+		t.Errorf("%d uploads left open, %d aborted", f.OpenUploads(), f.Aborted())
 	}
 }
 
 func TestS3AReaderFailureMidUploadIsAbortedToo(t *testing.T) {
-	f := newFakeS3(t)
-	f.minPart = 16
-	s := f.store(16)
+	f := s3fake.New(t)
+	f.MinPart = 16
+	s := storeFor(t, f, 16)
 	boom := errors.New("boom")
 	if _, err := s.Put(context.Background(), "x", &failAfter{100, boom}); !errors.Is(err, boom) {
 		t.Fatalf("%v", err)
 	}
-	if f.openUploads() != 0 || f.aborted != 1 {
-		t.Errorf("%d uploads left open, %d aborted", f.openUploads(), f.aborted)
+	if f.OpenUploads() != 0 || f.Aborted() != 1 {
+		t.Errorf("%d uploads left open, %d aborted", f.OpenUploads(), f.Aborted())
 	}
 }
 
 // What Put reports is what it stored. If the bucket's copy is another writer's by
 // the time we ask, its time is not ours to report.
 func TestS3PutReportsItsOwnModificationTime(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	ours := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
-	f.clock = func() time.Time { return ours }
+	f.Clock = func() time.Time { return ours }
 	info := mustPut(t, s, "x", "ours")
 	if !info.ModTime.Equal(ours) {
 		t.Errorf("the bucket's time for our object was %v, got %v", ours, info.ModTime)
 	}
 	theirs := time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
-	f.afterPut = func(key string) {
-		f.clock = func() time.Time { return theirs }
-		f.put(key, "somebody else's")
+	f.AfterPut = func(key string) {
+		f.Clock = func() time.Time { return theirs }
+		f.Put(key, "somebody else's")
 	}
 	info = mustPut(t, s, "x", "ours again")
 	if info.ModTime.Equal(theirs) || time.Since(info.ModTime) > time.Minute {
@@ -315,9 +320,9 @@ func TestS3PutReportsItsOwnModificationTime(t *testing.T) {
 // Some S3-compatible servers answer a Range request with the whole object and a
 // 200. The bytes handed back must still be the range.
 func TestS3GetRangeWhenTheServerIgnoresRange(t *testing.T) {
-	f := newFakeS3(t)
-	f.ignoreRange = true
-	s := f.store(0)
+	f := s3fake.New(t)
+	f.IgnoreRange = true
+	s := storeFor(t, f, 0)
 	mustPut(t, s, "digits", "0123456789")
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -341,9 +346,9 @@ func TestS3GetRangeWhenTheServerIgnoresRange(t *testing.T) {
 }
 
 func TestS3ListPagesThroughEveryObjectAndSkipsKeysTheTreeCannotHold(t *testing.T) {
-	f := newFakeS3(t)
-	f.pageSize = 2
-	s := f.store(0)
+	f := s3fake.New(t)
+	f.PageSize = 2
+	s := storeFor(t, f, 0)
 	var want []string
 	for i := range 7 {
 		k := fmt.Sprintf("p/%02d.json", i)
@@ -352,7 +357,7 @@ func TestS3ListPagesThroughEveryObjectAndSkipsKeysTheTreeCannotHold(t *testing.T
 	}
 	// Put in the bucket by some other tool: none is a key this tree can hold.
 	for _, k := range []string{"p/a//b", "p/x/../y", "p/.tmp-1", "p/CON", "p/trailing.", "p/ctl\x01"} {
-		f.put(k, "alien")
+		f.Put(k, "alien")
 	}
 	l, err := s.List(context.Background(), "p")
 	if err != nil {
@@ -366,7 +371,7 @@ func TestS3ListPagesThroughEveryObjectAndSkipsKeysTheTreeCannotHold(t *testing.T
 		t.Errorf("%v, want %v", got, want)
 	}
 	pages := 0
-	for _, line := range f.log {
+	for _, line := range f.Log() {
 		if strings.Contains(line, "list-type=2") {
 			pages++
 		}
@@ -385,9 +390,9 @@ func TestS3KeysWithSpacesAndNonASCIIRoundTrip(t *testing.T) {
 }
 
 func testSpecialKeys(t *testing.T, noEncoding bool) {
-	f := newFakeS3(t)
-	f.noEncoding = noEncoding
-	s := f.store(0)
+	f := s3fake.New(t)
+	f.NoEncoding = noEncoding
+	s := storeFor(t, f, 0)
 	ctx := context.Background()
 	for _, k := range []string{"corpora/é à/ü ö.json", "a b/c+d/e%20f.json", "100%/a&b'c.json", "日本語/ファイル.wav"} {
 		info := mustPut(t, s, k, "body")
@@ -413,10 +418,10 @@ func testSpecialKeys(t *testing.T, noEncoding bool) {
 // A refused Put must not have written anything, and a Delete of what is not there
 // must not ask the bucket to delete (S3 would say yes).
 func TestS3DoesNotWriteWhenItRefusesAndDoesNotDeleteWhatIsNotThere(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	mustPut(t, s, "a/b", "one")
-	f.log = nil
+	f.ResetLog()
 	if _, err := s.Put(context.Background(), "a", strings.NewReader("x")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("%v", err)
 	}
@@ -426,7 +431,7 @@ func TestS3DoesNotWriteWhenItRefusesAndDoesNotDeleteWhatIsNotThere(t *testing.T)
 	if err := s.Delete(context.Background(), "a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("%v", err)
 	}
-	for _, line := range f.log {
+	for _, line := range f.Log() {
 		if strings.HasPrefix(line, "PUT") || strings.HasPrefix(line, "DELETE") || strings.Contains(line, "uploads") {
 			t.Errorf("wrote after refusing: %q", line)
 		}
@@ -457,12 +462,12 @@ func (g *gate) wait() { <-g.c }
 // The gateway locks one key at a time, so a parent and a child of it can be written
 // at once, and each would see the other's name free. The store must not let both in.
 func TestS3ConcurrentParentAndChildWritesCannotBothSucceed(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	held := newGate(t)
 	reached := make(chan struct{}, 4)
-	f.hook = func(r *http.Request) {
-		if r.Method == http.MethodPut && r.URL.Path == "/"+f.bucket+"/a" {
+	f.Hook = func(r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/"+f.Bucket+"/a" {
 			reached <- struct{}{} // "a" has passed its checks and is about to be published...
 			held.wait()           // ...and is held there
 		}
@@ -479,7 +484,7 @@ func TestS3ConcurrentParentAndChildWritesCannotBothSucceed(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // long enough for an unguarded child to finish
 	held.open()
 	ea, eb := <-errA, <-errB
-	keys := strings.Join(f.keys(), " ")
+	keys := strings.Join(f.Keys(), " ")
 	if keys == "a a/b" || (ea == nil && eb == nil) {
 		t.Fatalf("both the parent and the child were stored (%q; errors %v, %v)", keys, ea, eb)
 	}
@@ -491,13 +496,13 @@ func TestS3ConcurrentParentAndChildWritesCannotBothSucceed(t *testing.T) {
 // Writes of keys that are not parent and child must not wait for each other, and
 // writes of one key must not either (Local lets them race to rename).
 func TestS3UnrelatedWritesDoNotWaitForEachOther(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	hold := newGate(t)
 	arrived := make(chan string, 8)
-	f.hook = func(r *http.Request) {
+	f.Hook = func(r *http.Request) {
 		if r.Method == http.MethodPut && !r.URL.Query().Has("partNumber") {
-			arrived <- strings.TrimPrefix(r.URL.Path, "/"+f.bucket+"/")
+			arrived <- strings.TrimPrefix(r.URL.Path, "/"+f.Bucket+"/")
 			hold.wait() // every write is held at the server, so what got there is what was not waiting
 		}
 	}
@@ -528,11 +533,11 @@ func TestS3UnrelatedWritesDoNotWaitForEachOther(t *testing.T) {
 }
 
 func TestS3AWaitingWriteEndsWithItsContext(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	hold := newGate(t)
-	f.hook = func(r *http.Request) {
-		if r.Method == http.MethodPut && r.URL.Path == "/"+f.bucket+"/a" {
+	f.Hook = func(r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/"+f.Bucket+"/a" {
 			hold.wait()
 		}
 	}
@@ -557,9 +562,9 @@ func TestS3AWaitingWriteEndsWithItsContext(t *testing.T) {
 // body cut short) is a failed upload, not a short one that is complete.
 func TestS3ATruncatedSourceIsNotACompleteObject(t *testing.T) {
 	for _, part := range []int64{16, 0} { // the multipart path and the single-request path
-		f := newFakeS3(t)
-		f.minPart = int(part)
-		s := f.store(part)
+		f := s3fake.New(t)
+		f.MinPart = int(part)
+		s := storeFor(t, f, part)
 		mustPut(t, s, "old", "the old content")
 		if _, err := s.Put(context.Background(), "old", &failAfter{100, io.ErrUnexpectedEOF}); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Errorf("part %d: replacing: %v", part, err)
@@ -567,8 +572,8 @@ func TestS3ATruncatedSourceIsNotACompleteObject(t *testing.T) {
 		if _, err := s.Put(context.Background(), "new", &failAfter{100, io.ErrUnexpectedEOF}); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Errorf("part %d: new key: %v", part, err)
 		}
-		if got := mustRead(t, s, "old"); got != "the old content" || strings.Join(f.keys(), " ") != "old" || f.openUploads() != 0 {
-			t.Errorf("part %d: %q, objects %v, %d uploads open", part, got, f.keys(), f.openUploads())
+		if got := mustRead(t, s, "old"); got != "the old content" || strings.Join(f.Keys(), " ") != "old" || f.OpenUploads() != 0 {
+			t.Errorf("part %d: %q, objects %v, %d uploads open", part, got, f.Keys(), f.OpenUploads())
 		}
 	}
 }
@@ -576,14 +581,14 @@ func TestS3ATruncatedSourceIsNotACompleteObject(t *testing.T) {
 // S3 can carry out the final request and lose the answer. The store looks to see
 // what became of it.
 func TestS3ALostAnswerIsSettledByLookingAtTheObject(t *testing.T) {
-	lostOnce := func(f *fakeS3, match func(r *http.Request) bool, mode dropMode) {
+	lostOnce := func(f *s3fake.Server, match func(r *http.Request) bool, mode s3fake.DropMode) {
 		var done atomic.Bool
-		f.set(func() {
-			f.drop = func(r *http.Request) dropMode {
+		f.Set(func() {
+			f.Drop = func(r *http.Request) s3fake.DropMode {
 				if match(r) && done.CompareAndSwap(false, true) {
 					return mode
 				}
-				return dropNone
+				return s3fake.DropNone
 			}
 		})
 	}
@@ -601,11 +606,11 @@ func TestS3ALostAnswerIsSettledByLookingAtTheObject(t *testing.T) {
 		"completing a upload": {16, isComplete},
 	} {
 		t.Run(name+", it took effect", func(t *testing.T) {
-			f := newFakeS3(t)
-			f.minPart = int(c.part)
-			s := f.store(c.part)
+			f := s3fake.New(t)
+			f.MinPart = int(c.part)
+			s := storeFor(t, f, c.part)
 			mustPut(t, s, "k", "old")
-			lostOnce(f, c.match, dropAfter)
+			lostOnce(f, c.match, s3fake.DropAfter)
 			info, err := s.Put(context.Background(), "k", strings.NewReader(body))
 			if err != nil {
 				t.Fatalf("the object was stored, and Put said: %v", err)
@@ -615,41 +620,41 @@ func TestS3ALostAnswerIsSettledByLookingAtTheObject(t *testing.T) {
 			}
 		})
 		t.Run(name+", it did not take effect", func(t *testing.T) {
-			f := newFakeS3(t)
-			f.minPart = int(c.part)
-			s := f.store(c.part)
+			f := s3fake.New(t)
+			f.MinPart = int(c.part)
+			s := storeFor(t, f, c.part)
 			mustPut(t, s, "k", "old")
-			lostOnce(f, c.match, dropBefore)
+			lostOnce(f, c.match, s3fake.DropBefore)
 			_, err := s.Put(context.Background(), "k", strings.NewReader(body))
 			if err == nil || errors.Is(err, ErrUncertain) {
 				t.Fatalf("it never happened, so it is a plain failure: %v", err)
 			}
-			if mustRead(t, s, "k") != "old" || f.openUploads() != 0 {
+			if mustRead(t, s, "k") != "old" || f.OpenUploads() != 0 {
 				t.Error("the old object changed, or an upload is left open")
 			}
 		})
 		t.Run(name+", and the object cannot be looked at either", func(t *testing.T) {
-			f := newFakeS3(t)
-			f.minPart = int(c.part)
-			s := f.store(c.part)
+			f := s3fake.New(t)
+			f.MinPart = int(c.part)
+			s := storeFor(t, f, c.part)
 			mustPut(t, s, "k", "old")
 			var lost atomic.Bool
-			f.set(func() {
-				f.drop = func(r *http.Request) dropMode {
+			f.Set(func() {
+				f.Drop = func(r *http.Request) s3fake.DropMode {
 					switch {
 					case c.match(r) && lost.CompareAndSwap(false, true):
-						return dropAfter
+						return s3fake.DropAfter
 					case lost.Load() && r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/k"):
-						return dropBefore // the look fails too
+						return s3fake.DropBefore // the look fails too
 					}
-					return dropNone
+					return s3fake.DropNone
 				}
 			})
 			_, err := s.Put(context.Background(), "k", strings.NewReader(body))
 			if !errors.Is(err, ErrUncertain) {
 				t.Fatalf("it could not be settled, and the error must say so: %v", err)
 			}
-			f.set(func() { f.drop = nil })
+			f.Set(func() { f.Drop = nil })
 			if mustRead(t, s, "k") != body {
 				t.Error("this case is meant to be one where the write did happen")
 			}
@@ -660,16 +665,16 @@ func TestS3ALostAnswerIsSettledByLookingAtTheObject(t *testing.T) {
 // A context that ends just as the write commits does not undo the write. What the
 // caller is told is what happened.
 func TestS3AContextEndingAsTheWriteCommitsReportsTheWrite(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	f.afterPut = func(string) { cancel() } // after it is stored, before the answer
+	f.AfterPut = func(string) { cancel() } // after it is stored, before the answer
 	info, err := s.Put(ctx, "k", strings.NewReader("stored"))
 	if err != nil || info.Size != 6 {
 		t.Fatalf("%+v %v", info, err)
 	}
-	f.set(func() { f.afterPut = nil })
+	f.Set(func() { f.AfterPut = nil })
 	if mustRead(t, s, "k") != "stored" {
 		t.Error("not stored")
 	}
@@ -678,24 +683,24 @@ func TestS3AContextEndingAsTheWriteCommitsReportsTheWrite(t *testing.T) {
 // With a client-level timeout the context can still be live while the transport
 // gives up, and its error wraps the whole URL.
 func TestS3ATransportTimeoutRevealsNothingButStillIsADeadline(t *testing.T) {
-	f := newFakeS3(t)
-	f.hook = func(r *http.Request) {
+	f := s3fake.New(t)
+	f.Hook = func(r *http.Request) {
 		if r.Method == http.MethodGet {
 			time.Sleep(400 * time.Millisecond)
 		}
 	}
-	s, err := OpenS3(S3Options{Endpoint: f.srv.URL, AccessKey: f.accessKey, SecretKey: "secret-never-shown", Bucket: f.bucket,
+	s, err := OpenS3(S3Options{Endpoint: f.URL(), AccessKey: f.AccessKey, SecretKey: "secret-never-shown", Bucket: f.Bucket,
 		Attempts: 1, HTTPClient: &http.Client{Timeout: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.put("k", "x")
+	f.Put("k", "x")
 	_, _, err = s.Get(context.Background(), "k")
 	if err == nil {
 		t.Fatal("did not time out")
 	}
-	host := strings.TrimPrefix(f.srv.URL, "http://")
-	for _, leak := range []string{host, "127.0.0.1", f.bucket, "http://", "Client.Timeout"} {
+	host := strings.TrimPrefix(f.URL(), "http://")
+	for _, leak := range []string{host, "127.0.0.1", f.Bucket, "http://", "Client.Timeout"} {
 		if strings.Contains(err.Error(), leak) {
 			t.Errorf("%q reveals %q", err, leak)
 		}
@@ -708,9 +713,9 @@ func TestS3ATransportTimeoutRevealsNothingButStillIsADeadline(t *testing.T) {
 // A key by which another tool left something XML cannot carry below ours must not
 // stop the check that finds it.
 func TestS3ConflictCheckSurvivesAnAlienKeyBelowIt(t *testing.T) {
-	f := newFakeS3(t)
-	s := f.store(0)
-	f.put("a/b/ctl\x01", "alien")
+	f := s3fake.New(t)
+	s := storeFor(t, f, 0)
+	f.Put("a/b/ctl\x01", "alien")
 	if _, err := s.Put(context.Background(), "a/b", strings.NewReader("x")); !errors.Is(err, ErrConflict) {
 		t.Errorf("%v", err)
 	}
@@ -725,25 +730,24 @@ func TestS3ConflictCheckSurvivesAnAlienKeyBelowIt(t *testing.T) {
 func TestS3ARefusalIsNotFollowedByALookAtTheObject(t *testing.T) {
 	for name, status := range map[string]int{"refused": 403, "server failed": 500} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeS3(t)
-			s := f.store(0)
+			f := s3fake.New(t)
+			s := storeFor(t, f, 0)
 			mustPut(t, s, "k", "old")
-			f.set(func() {
-				f.inject = func(r *http.Request) int {
+			f.Set(func() {
+				f.Inject = func(r *http.Request) int {
 					if r.Method == http.MethodPut && r.URL.Path == "/test-bucket/k" {
 						return status
 					}
 					return 0
 				}
-				f.log = nil
 			})
+			f.ResetLog()
 			_, err := s.Put(context.Background(), "k", strings.NewReader("new"))
 			if err == nil || errors.Is(err, ErrUncertain) {
 				t.Fatalf("%v", err)
 			}
-			f.mu.Lock()
-			last := f.log[len(f.log)-1]
-			f.mu.Unlock()
+			log := f.Log()
+			last := log[len(log)-1]
 			looked := strings.HasPrefix(last, "HEAD") // the look after the failed PUT
 			if status == 403 && looked {
 				t.Errorf("a refusal was followed by a look at the object: %q", last)
@@ -752,5 +756,108 @@ func TestS3ARefusalIsNotFollowedByALookAtTheObject(t *testing.T) {
 				t.Errorf("a server failure was not followed by a look at the object: %q", last)
 			}
 		})
+	}
+}
+
+// --- Copilot review of PR #17: a part is held in memory ------------------------------------------------
+
+func TestOpenS3RefusesAPartTooLargeToHoldInMemory(t *testing.T) {
+	ok := S3Options{Endpoint: "http://x", AccessKey: "a", SecretKey: "s", Bucket: "b"}
+	for _, n := range []int64{MaxS3PartSize + 1, 1 << 30, 5 << 30, 1 << 62} {
+		o := ok
+		o.PartSize = n
+		if _, err := OpenS3(o); !errors.Is(err, ErrS3PartSize) {
+			t.Errorf("part size %d: %v", n, err)
+		}
+	}
+	o := ok
+	o.PartSize = MaxS3PartSize
+	if _, err := OpenS3(o); err != nil {
+		t.Errorf("the ceiling itself: %v", err)
+	}
+}
+
+// bytesAllocated is what running fn allocates, in total, whether or not it is kept.
+func bytesAllocated(fn func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	fn()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+// A Put holds what it has read, not what a part could hold: a small object costs a
+// small amount of memory however large the part size is set.
+func TestS3ASmallPutDoesNotAllocateAWholePart(t *testing.T) {
+	f := s3fake.New(t)
+	s := storeFor(t, f, MaxS3PartSize) // the largest part size there is
+	got := bytesAllocated(func() {
+		for i := 0; i < 5; i++ {
+			if _, err := s.Put(context.Background(), fmt.Sprintf("k/%d", i), strings.NewReader(strings.Repeat("x", 200))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if got > 8<<20 {
+		t.Errorf("five 200-byte Puts allocated %d MiB with a %d MiB part size", got>>20, MaxS3PartSize>>20)
+	}
+}
+
+// The buffer a Put reads each part into is reused from part to part, and never grows
+// past the part size. (Measured on fill itself: counting what a whole Put allocates
+// would count the fake server's own copies of every part.)
+func TestFillReusesItsBufferAndNeverGrowsPastTheLimit(t *testing.T) {
+	const limit = 1 << 20
+	src := &pattern{n: 24*limit + 123}
+	var buf []byte
+	var first *byte
+	var parts, total int
+	for {
+		var err error
+		buf, err = fill(src, buf, limit)
+		total += len(buf)
+		if cap(buf) > limit {
+			t.Fatalf("the buffer grew to %d, past the limit %d", cap(buf), limit)
+		}
+		if len(buf) > 0 {
+			if first == nil && cap(buf) == limit {
+				first = &buf[0] // the backing array once it has reached the limit
+			}
+			if first != nil && &buf[0] != first {
+				t.Fatalf("part %d was read into a new buffer", parts+1)
+			}
+			parts++
+		}
+		if err != nil {
+			if err != io.EOF {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if total != 24*limit+123 || parts != 25 {
+		t.Errorf("%d bytes in %d parts", total, parts)
+	}
+}
+
+func TestFillGrowsWithTheDataAndNotWithTheLimit(t *testing.T) {
+	buf, err := fill(strings.NewReader(strings.Repeat("x", 200)), nil, MaxS3PartSize)
+	if err != io.EOF || len(buf) != 200 {
+		t.Fatalf("%d bytes, %v", len(buf), err)
+	}
+	if cap(buf) > 1<<20 {
+		t.Errorf("200 bytes were read into a buffer of %d bytes with a %d byte limit", cap(buf), MaxS3PartSize)
+	}
+	// And it is exactly a full part when the data is exactly one part: nil, not io.EOF.
+	buf, err = fill(strings.NewReader(strings.Repeat("y", 5000)), nil, 5000)
+	if err != nil || len(buf) != 5000 {
+		t.Errorf("%d bytes, %v", len(buf), err)
+	}
+	// An error from the source after some bytes is that error, with what arrived.
+	boom := errors.New("boom")
+	buf, err = fill(&failAfter{300, boom}, nil, 5000)
+	if err != boom || len(buf) != 300 {
+		t.Errorf("%d bytes, %v", len(buf), err)
 	}
 }

@@ -1,6 +1,8 @@
 
 ## Xkl Workshop — Project Specification & Scaffold
 
+> **Historical proposal.** Where it names Tauri as the desktop shell, W51 in [`decisions.md`](decisions.md) replaced that with Wails v3 on 2026-11-11.
+
 
 #### Table of Contents
 

@@ -197,7 +197,7 @@ func (g gen) write(sb *strings.Builder, depth int, shape *[]string) {
 	case depth < 5 && k < 2:
 		sb.WriteString("[")
 		n := g.r.Intn(4)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if i > 0 {
 				sb.WriteString(",")
 			}
@@ -211,7 +211,7 @@ func (g gen) write(sb *strings.Builder, depth int, shape *[]string) {
 		n := g.r.Intn(4)
 		used := map[string]bool{}
 		first := true
-		for i := 0; i < n; i++ {
+		for range n {
 			key := g.str()
 			if used[key] {
 				continue
@@ -337,7 +337,7 @@ func TestCostFollowsTheDocument(t *testing.T) {
 	// 60 000 keys, a 300 000-element array, and a document of long strings.
 	var keys strings.Builder
 	keys.WriteString("{")
-	for i := 0; i < 60000; i++ {
+	for i := range 60000 {
 		if i > 0 {
 			keys.WriteString(",")
 		}
@@ -362,7 +362,7 @@ func TestDeepNestingIsNotQuadratic(t *testing.T) {
 	doc := strings.Repeat("[", MaxDepth) + strings.Repeat("]", MaxDepth)
 	var m1, m2 testingMem
 	m1.read()
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		if _, err := Canonicalize([]byte(doc), Options{MaxExpansion: 1000}); err != nil {
 			t.Fatal(err)
 		}
@@ -380,11 +380,11 @@ func TestSafeForConcurrentUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
+	for range 16 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 50; j++ {
+			for range 50 {
 				got, err := Canonicalize(raw, Options{})
 				if err != nil || !bytes.Equal(got, want) {
 					t.Error("concurrent result differs")

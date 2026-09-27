@@ -9,6 +9,9 @@ behind the same contract rather than linking in.
 
 ```sh
 go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
+
+# a desktop build: no cloud identity, and none of the library that verifies it (W51)
+go build -tags desktop -o xkl-workshop-desktop .
 ```
 
 The config path is a flag, not a constant — the working directory is not part

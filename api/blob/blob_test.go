@@ -757,7 +757,7 @@ func TestUploadsThatEachFitButNotTogetherDoNotAllPass(t *testing.T) {
 	s, _ := newService(t, Options{Quota: q, Recorder: q})
 	var wg sync.WaitGroup
 	var ok, refused atomic.Int32
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -851,7 +851,7 @@ func TestUploadsOfUnknownLengthNeverOvershootEvenIfTheyCrowdEachOtherOut(t *test
 	s, _ := newService(t, Options{Quota: q, Recorder: q})
 	var wg sync.WaitGroup
 	var other atomic.Int32
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

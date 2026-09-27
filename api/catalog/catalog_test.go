@@ -84,7 +84,7 @@ func TestListIsSortedWholeSegmentLiveOnlyAndPaged(t *testing.T) {
 	for _, size := range []int{1, 2, 3, 5, 100} {
 		var seen []string
 		after := ""
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			page, next, err := c.List("", after, size)
 			if err != nil {
 				t.Fatal(err)
@@ -147,12 +147,12 @@ func TestTheFeedHoldsTheLatestChangeOfEachName(t *testing.T) {
 
 func TestTheFeedPages(t *testing.T) {
 	c := open(t)
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		c.Record(ctx, obj(fmt.Sprintf("users/a/k%02d.json", i), 1, 1))
 	}
 	var seen []string
 	var since uint64
-	for pages := 0; pages < 20; pages++ {
+	for range 20 {
 		es, cur, more, err := c.Changes("users/a/", "", since, 10)
 		if err != nil {
 			t.Fatal(err)
@@ -312,11 +312,11 @@ func TestRecordNeverFailsTheCallerAndNotesThatItIsBehind(t *testing.T) {
 func TestRecordsFromManyGoroutinesGetDistinctSequenceNumbers(t *testing.T) {
 	c := open(t)
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 50; i++ {
+			for i := range 50 {
 				c.Record(ctx, obj(fmt.Sprintf("users/a/g%d-%02d.json", g, i), 1, 1))
 			}
 		}()

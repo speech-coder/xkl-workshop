@@ -365,7 +365,7 @@ func TestAWriteDuringAScanWinsOverTheScan(t *testing.T) {
 
 func TestAnEndedContextStopsAScanAndLeavesACoherentCatalog(t *testing.T) {
 	w := newWorld(t, nil, nil)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		w.write(t, fmt.Sprintf("users/alice/k%02d.json", i), "x", 0)
 	}
 	c := open(t)

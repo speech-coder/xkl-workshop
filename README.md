@@ -58,6 +58,42 @@ The corpus lives in `corpus/` and is **not tracked** — corpora are data, not
 source. A relative `corpus:` in `api/config.yaml` resolves against that file's
 directory, so the binary can be started from anywhere.
 
+## The cloud shape on this machine
+
+`./dev.sh` above is the desktop shape: one fixed user, no sign-in. `AUTH=1 ./dev.sh` runs what the
+cloud will run, with nothing at any provider: sign-in by e-mail (`tiny-auth-ws`, mail caught by
+Mailpit), Caddy in front (`tiny-proxy-ws`), and the orchestrator checking the signed identity over a
+bucket in a local Garage.
+
+Needs, once: Garage and Mailpit running from `~/garage` and `~/mailpit` (`docker compose up -d`, and
+`~/garage/setup.sh` the first time), `caddy` on the PATH, and `tiny-auth-ws` built in
+`~/tiny-auth-ws` (`go build -o tiny-auth-ws ./cmd/tiny-auth-ws`). The folders can be moved with
+`TINY_AUTH_DIR`, `PROXY_DIR` and `GARAGE_DIR`; `dev.sh` says what is missing before it starts anything.
+
+```sh
+AUTH=1 ./dev.sh                  # then open http://localhost:8088, NOT vite's port
+scripts/auth-smoke.sh            # a real sign-in through the proxy, and what follows
+```
+
+The address `dev.sh` allows to sign in is `dev@example.org` (`DEV_EMAIL` changes it); its code arrives in
+the Mailpit inbox at http://127.0.0.1:8025. The sign-in database is started over whenever `DEV_EMAIL` is not
+the address it was made for, so an old address cannot go on signing in (one added by hand with
+`allow add` stays until then). The SPA has **no login screen yet**, so a browser at :8088
+gets 401 from the data routes; the smoke script is how the sign-in is exercised until the login card
+exists. Keys, the sign-in database and the generated orchestrator config are in `.dev-auth/`
+(git-ignored); delete it to start from nothing.
+
+`auth-smoke.sh` checks, in order: health is public; a data route without a session, and with a forged
+identity header, is 401; a code is requested and read from Mailpit; a wrong code is refused and the
+right one signs in; an object is written to Garage, read back and deleted; sign-out ends the session.
+It was run against deliberately broken stacks (a wrong S3 region, a wrong token issuer, a missing keys
+file, the sign-in service killed) and failed each time. **One sign-in address may ask for 5 codes an
+hour**, so after five runs a sixth fails with a message saying so: stop `dev.sh`, delete
+`.dev-auth/auth.db`, start again.
+
+Not covered: two users at once (isolation), the consent step, the login page, anything in a browser,
+and Caddy's own rules (those are tested in `tiny-proxy-ws`).
+
 ## What it talks to
 
 `xkl-ws` (C++/Drogon) does the DSP and stays a separate repository and process

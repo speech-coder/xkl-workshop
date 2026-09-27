@@ -387,7 +387,7 @@ func TestTwoWritersOnTheSameBaseYieldExactlyOneSuccess(t *testing.T) {
 	write(t, s, key, annotation("base"), 0)
 	var wins, conflicts atomic.Int32
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -416,7 +416,7 @@ func TestRevisionsNeverSkipOrRepeatUnderLoad(t *testing.T) {
 	const writers, each = 8, 10
 	var done atomic.Int64
 	var wg sync.WaitGroup
-	for w := 0; w < writers; w++ {
+	for w := range writers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -1166,7 +1166,7 @@ func TestChangesToOneObjectAreReportedInTheOrderTheyWereMade(t *testing.T) {
 	rec := &events{}
 	s, _ := newService(t, Options{Recorder: rec})
 	var wg sync.WaitGroup
-	for w := 0; w < 6; w++ {
+	for w := range 6 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -1344,7 +1344,7 @@ func TestSavesThatEachFitButNotTogetherDoNotAllPass(t *testing.T) {
 	s, _ := newService(t, Options{Quota: q, Recorder: q})
 	var wg sync.WaitGroup
 	var ok atomic.Int32
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

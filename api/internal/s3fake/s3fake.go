@@ -1,4 +1,9 @@
-package store
+// Package s3fake is an in-memory S3 server for tests: the store's own, and the
+// end-to-end tests that run the real binary against it.
+//
+// It is not for production and is not a complete S3. It speaks what this
+// project's store uses, path-style, and is strict where a real server is.
+package s3fake
 
 import (
 	"crypto/md5"
@@ -18,7 +23,7 @@ import (
 	"time"
 )
 
-// fakeS3 is an in-memory S3 server for the tests, path-style, speaking just what
+// Server is an in-memory S3 server, path-style, speaking just what
 // S3 does for the calls the store makes: PutObject, GetObject (with Range),
 // HeadObject, DeleteObject, ListObjectsV2 with paging, HeadBucket and the four
 // multipart calls. It is deliberately strict where a real server is, so that a
@@ -32,11 +37,11 @@ import (
 //   - a range that starts at or past the end is 416.
 //
 // Its knobs let a test make it misbehave.
-type fakeS3 struct {
-	t         *testing.T
+type Server struct {
+	t         testing.TB
 	srv       *httptest.Server
-	bucket    string
-	accessKey string
+	Bucket    string
+	AccessKey string
 
 	mu      sync.Mutex
 	objs    map[string]*fakeObject
@@ -45,15 +50,15 @@ type fakeS3 struct {
 	log     []string // "METHOD /path?query" of every request, in order
 
 	// Knobs.
-	pageSize    int                            // keys per list page; 0 means 1000
-	ignoreRange bool                           // answer a Range request with the whole object, 200
-	noEncoding  bool                           // ignore encoding-type=url and send keys as they are
-	hook        func(r *http.Request)          // called for every request, before it is handled; may block or sleep
-	drop        func(r *http.Request) dropMode // lose the connection instead of (or after) answering
-	inject      func(r *http.Request) int      // a status to answer with instead; 0 means behave
-	afterPut    func(key string)               // called after an object is stored, before the reply
-	clock       func() time.Time               // LastModified; default time.Now
-	minPart     int                            // parts under this fail Complete (but the last)
+	PageSize    int                            // keys per list page; 0 means 1000
+	IgnoreRange bool                           // answer a Range request with the whole object, 200
+	NoEncoding  bool                           // ignore encoding-type=url and send keys as they are
+	Hook        func(r *http.Request)          // called for every request, before it is handled; may block or sleep
+	Drop        func(r *http.Request) DropMode // lose the connection instead of (or after) answering
+	Inject      func(r *http.Request) int      // a status to answer with instead; 0 means behave
+	AfterPut    func(key string)               // called after an object is stored, before the reply
+	Clock       func() time.Time               // LastModified; default time.Now
+	MinPart     int                            // parts under this fail Complete (but the last)
 	maxBody     int                            // largest request body seen, in bytes
 	partSizes   []int                          // size of every part received
 	completed   int                            // multipart uploads completed
@@ -73,14 +78,14 @@ type fakeUpload struct {
 	etags map[int]string
 }
 
-// dropMode is what a lost connection did: nothing happened, or the request was
+// DropMode is what a lost connection did: nothing happened, or the request was
 // carried out and only the answer was lost, which a client cannot tell apart.
-type dropMode int
+type DropMode int
 
 const (
-	dropNone   dropMode = iota
-	dropBefore          // the request never took effect
-	dropAfter           // it took effect; the answer never came
+	DropNone   DropMode = iota
+	DropBefore          // the request never took effect
+	DropAfter           // it took effect; the answer never came
 )
 
 func closeConn(w http.ResponseWriter) {
@@ -91,22 +96,24 @@ func closeConn(w http.ResponseWriter) {
 	}
 }
 
-func newFakeS3(t *testing.T) *fakeS3 {
+// New starts a server and stops it when the test ends. Its bucket is Bucket and
+// it accepts requests signed with AccessKey.
+func New(t testing.TB) *Server {
 	t.Helper()
-	f := &fakeS3{t: t, bucket: "test-bucket", accessKey: "AKTESTKEY", objs: map[string]*fakeObject{},
+	f := &Server{t: t, Bucket: "test-bucket", AccessKey: "AKTESTKEY", objs: map[string]*fakeObject{},
 		uploads: map[string]*fakeUpload{}, signedAs: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		drop := f.drop
+		drop := f.Drop
 		f.mu.Unlock()
-		mode := dropNone
+		mode := DropNone
 		if drop != nil {
 			mode = drop(r)
 		}
 		switch mode {
-		case dropBefore:
+		case DropBefore:
 			closeConn(w)
-		case dropAfter:
+		case DropAfter:
 			f.serve(httptest.NewRecorder(), r) // carried out, and nobody hears of it
 			closeConn(w)
 		default:
@@ -117,34 +124,21 @@ func newFakeS3(t *testing.T) *fakeS3 {
 	return f
 }
 
-// set changes the fake's knobs while requests may be running.
-func (f *fakeS3) set(fn func()) {
+// Set runs fn with the server's lock held, to change its knobs while requests may be running. Changes the fake's knobs while requests may be running.
+func (f *Server) Set(fn func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fn()
 }
 
-func (f *fakeS3) now() time.Time {
-	if f.clock != nil {
-		return f.clock()
+func (f *Server) now() time.Time {
+	if f.Clock != nil {
+		return f.Clock()
 	}
 	return time.Now()
 }
 
-// store returns an S3 store pointed at the fake.
-func (f *fakeS3) store(part int64) *S3 {
-	f.t.Helper()
-	s, err := OpenS3(S3Options{
-		Endpoint: f.srv.URL, AccessKey: f.accessKey, SecretKey: "secret-never-shown", Bucket: f.bucket,
-		PartSize: part, Attempts: 1, allowSmallParts: true,
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return s
-}
-
-func (f *fakeS3) keys() []string {
+func (f *Server) Keys() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var ks []string
@@ -155,13 +149,13 @@ func (f *fakeS3) keys() []string {
 	return ks
 }
 
-func (f *fakeS3) put(key, body string) {
+func (f *Server) Put(key, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.objs[key] = &fakeObject{data: []byte(body), etag: etagOf([]byte(body)), mod: f.now()}
 }
 
-func (f *fakeS3) openUploads() int {
+func (f *Server) OpenUploads() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.uploads)
@@ -187,14 +181,14 @@ func fail(w http.ResponseWriter, r *http.Request, status int, code, msg string) 
 	_ = xml.NewEncoder(w).Encode(s3Error{Code: code, Message: msg})
 }
 
-func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
+func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	f.log = append(f.log, r.Method+" "+r.URL.RequestURI())
 	if r.Method == http.MethodPut && len(body) > f.maxBody {
 		f.maxBody = len(body) // an upload; the XML of a Complete is not a part
 	}
-	inject, hook := f.inject, f.hook
+	inject, hook := f.Inject, f.Hook
 	f.mu.Unlock()
 	if hook != nil {
 		hook(r)
@@ -207,7 +201,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.signedAs[key] = true
 		f.mu.Unlock()
-		if key != f.accessKey {
+		if key != f.AccessKey {
 			fail(w, r, 403, "InvalidAccessKeyId", "unknown key "+key)
 			return
 		}
@@ -232,7 +226,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	// Path-style: /bucket or /bucket/key.
 	p := strings.TrimPrefix(r.URL.EscapedPath(), "/")
 	bucket, rawKey, _ := strings.Cut(p, "/")
-	if bucket != f.bucket {
+	if bucket != f.Bucket {
 		fail(w, r, 404, "NoSuchBucket", "no such bucket")
 		return
 	}
@@ -262,7 +256,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 			Bucket   string
 			Key      string
 			UploadId string
-		}{Bucket: f.bucket, Key: key, UploadId: id})
+		}{Bucket: f.Bucket, Key: key, UploadId: id})
 
 	case r.Method == http.MethodPut && q.Has("uploadId"):
 		n, _ := strconv.Atoi(q.Get("partNumber"))
@@ -300,7 +294,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut:
 		f.mu.Lock()
 		f.objs[key] = &fakeObject{data: body, etag: etagOf(body), mod: f.now()}
-		after := f.afterPut
+		after := f.AfterPut
 		f.mu.Unlock()
 		if after != nil {
 			after(key)
@@ -329,10 +323,10 @@ func xmlOut(w http.ResponseWriter, v any) {
 	_ = xml.NewEncoder(w).Encode(v)
 }
 
-func (f *fakeS3) read(w http.ResponseWriter, r *http.Request, key string) {
+func (f *Server) read(w http.ResponseWriter, r *http.Request, key string) {
 	f.mu.Lock()
 	o := f.objs[key]
-	ignore := f.ignoreRange
+	ignore := f.IgnoreRange
 	f.mu.Unlock()
 	if o == nil {
 		fail(w, r, 404, "NoSuchKey", "no such key")
@@ -377,7 +371,7 @@ func (f *fakeS3) read(w http.ResponseWriter, r *http.Request, key string) {
 	}
 }
 
-func (f *fakeS3) complete(w http.ResponseWriter, r *http.Request, key, id string, body []byte) {
+func (f *Server) complete(w http.ResponseWriter, r *http.Request, key, id string, body []byte) {
 	var req struct {
 		Parts []struct {
 			PartNumber int
@@ -404,7 +398,7 @@ func (f *fakeS3) complete(w http.ResponseWriter, r *http.Request, key, id string
 			fail(w, r, 400, "InvalidPart", "a part is missing, out of order, or its ETag differs")
 			return
 		}
-		if i < len(req.Parts)-1 && len(part) < f.minPart {
+		if i < len(req.Parts)-1 && len(part) < f.MinPart {
 			f.mu.Unlock()
 			fail(w, r, 400, "EntityTooSmall", "a part other than the last is too small")
 			return
@@ -424,7 +418,7 @@ func (f *fakeS3) complete(w http.ResponseWriter, r *http.Request, key, id string
 		Bucket  string
 		Key     string
 		ETag    string
-	}{Bucket: f.bucket, Key: key, ETag: etag})
+	}{Bucket: f.Bucket, Key: key, ETag: etag})
 }
 
 type listContent struct {
@@ -440,13 +434,13 @@ func rawXML(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-func (f *fakeS3) list(w http.ResponseWriter, r *http.Request, q url.Values) {
+func (f *Server) list(w http.ResponseWriter, r *http.Request, q url.Values) {
 	prefix := q.Get("prefix")
 	after := q.Get("continuation-token")
-	enc := q.Get("encoding-type") == "url" && !f.noEncoding
+	enc := q.Get("encoding-type") == "url" && !f.NoEncoding
 	max := 1000
-	if f.pageSize > 0 {
-		max = f.pageSize
+	if f.PageSize > 0 {
+		max = f.PageSize
 	}
 	if m, err := strconv.Atoi(q.Get("max-keys")); err == nil && m > 0 && m < max {
 		max = m
@@ -486,7 +480,7 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request, q url.Values) {
 		NextContinuationToken string `xml:",omitempty"`
 		EncodingType          string `xml:",omitempty"`
 		Contents              []listContent
-	}{Name: f.bucket, Prefix: prefix, KeyCount: len(contents), MaxKeys: max, IsTruncated: truncated, Contents: contents}
+	}{Name: f.Bucket, Prefix: prefix, KeyCount: len(contents), MaxKeys: max, IsTruncated: truncated, Contents: contents}
 	if enc {
 		out.Prefix = url.QueryEscape(prefix)
 		out.EncodingType = "url"
@@ -495,4 +489,65 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request, q url.Values) {
 		out.NextContinuationToken = keys[len(keys)-1] // the marker is "the last key given"
 	}
 	xmlOut(w, out)
+}
+
+// URL is the server's base URL: the endpoint for a store or a configuration.
+func (f *Server) URL() string { return f.srv.URL }
+
+// Close stops the server now (it is stopped at the end of the test in any case).
+func (f *Server) Close() { f.srv.Close() }
+
+// Credentials are what a request must be signed with. The secret is not checked
+// (the signature is not verified), only the access key is.
+func (f *Server) Credentials() (access, secret string) { return f.AccessKey, "secret-never-shown" }
+
+// Get returns the bytes stored under key.
+func (f *Server) Get(key string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.objs[key]
+	if !ok {
+		return nil, false
+	}
+	return append([]byte(nil), o.data...), true
+}
+
+// Log is every request so far, "METHOD /path?query", in order.
+func (f *Server) Log() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.log...)
+}
+
+// ResetLog forgets the requests so far.
+func (f *Server) ResetLog() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = nil
+}
+
+// MaxBody is the largest upload body seen, in bytes.
+func (f *Server) MaxBody() int { f.mu.Lock(); defer f.mu.Unlock(); return f.maxBody }
+
+// PartSizes is the size of every part of a multipart upload received.
+func (f *Server) PartSizes() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.partSizes...)
+}
+
+// Completed is how many multipart uploads were completed, and Aborted how many
+// were abandoned.
+func (f *Server) Completed() int { f.mu.Lock(); defer f.mu.Unlock(); return f.completed }
+func (f *Server) Aborted() int   { f.mu.Lock(); defer f.mu.Unlock(); return f.aborted }
+
+// SignedAs is the set of access keys requests were signed with.
+func (f *Server) SignedAs() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]bool{}
+	for k := range f.signedAs {
+		out[k] = true
+	}
+	return out
 }

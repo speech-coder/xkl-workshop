@@ -287,7 +287,7 @@ func hex4(s string, at int) (rune, bool) {
 		return 0, false
 	}
 	var r rune
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		c := s[at+i]
 		switch {
 		case c >= '0' && c <= '9':

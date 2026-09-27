@@ -25,6 +25,14 @@
 #                                  origin accepted. The way to see what the desktop
 #                                  application will see.
 #
+#   AUTH=1 ./dev.sh               the whole CLOUD shape on this machine: sign-in by e-mail
+#                                  (tiny-auth-ws, mail caught by Mailpit), Caddy in front
+#                                  (tiny-proxy-ws), the orchestrator verifying the signed
+#                                  identity over a bucket in a local Garage. Open
+#                                  http://localhost:$PROXY_PORT, not vite's port. Needs
+#                                  Garage and Mailpit running (see docs/design/00-plan.md,
+#                                  L1) and the three sibling folders below. Not with GUARD=1.
+#
 # xkl-ws defaults to warn here and the other two to info. It is the only one
 # being polled: the orchestrator asks it for /capabilities every five seconds
 # (capabilities_refresh in api/config.yaml), which at info is twelve lines a
@@ -47,6 +55,18 @@ WS_LOG_LEVEL=${WS_LOG_LEVEL:-${LOG_LEVEL:-warn}}
 API_LOG_LEVEL=${API_LOG_LEVEL:-${LOG_LEVEL:-info}}
 UI_LOG_LEVEL=${UI_LOG_LEVEL:-${LOG_LEVEL:-info}}
 
+# AUTH=1: where the pieces are. Every one can be moved by its variable.
+AUTH_DIR=${TINY_AUTH_DIR:-$HOME/tiny-auth-ws}       # a built tiny-auth-ws, or Go to build one
+PROXY_DIR=${PROXY_DIR:-$HOME/tiny-proxy-ws}         # Caddyfile.local and its snippets
+GARAGE_DIR=${GARAGE_DIR:-$HOME/garage}              # xkl-local.env, written by its setup.sh
+AUTH_STATE=${AUTH_STATE:-$WORKSHOP/.dev-auth}       # keys, database, catalog: throw-away, git-ignored
+AUTH_PORT=${AUTH_PORT:-8081}
+PROXY_PORT=${PROXY_PORT:-8088}
+S3_ENDPOINT=${S3_ENDPOINT:-http://127.0.0.1:3900}
+SMTP_ADDR=${SMTP_ADDR:-127.0.0.1:1025}
+MAILPIT_URL=${MAILPIT_URL:-http://127.0.0.1:8025}
+DEV_EMAIL=${DEV_EMAIL:-dev@example.org}             # the one address allowed to sign in
+
 # The desktop guard, if asked for. The token is made here, for this run, and
 # handed to the two processes that need it by environment, so it is written
 # nowhere and shown nowhere.
@@ -61,7 +81,7 @@ names=()
 want_ui=1
 [[ ${1:-} == --no-ui ]] && want_ui=0
 
-c_ws=$'\033[36m'; c_api=$'\033[35m'; c_ui=$'\033[32m'
+c_ws=$'\033[36m'; c_api=$'\033[35m'; c_ui=$'\033[32m'; c_auth=$'\033[34m'; c_proxy=$'\033[37m'
 c_warn=$'\033[33m'; c_err=$'\033[31m'; c_off=$'\033[0m'
 
 die() { printf '%sdev: %s%s\n' "$c_err" "$*" "$c_off" >&2; exit 1; }
@@ -83,6 +103,30 @@ check_port() {
 	fi
 }
 
+if [[ ${AUTH:-} == 1 ]]; then
+	[[ ${GUARD:-} == 1 ]] && die "AUTH=1 and GUARD=1 are two different modes: the guard is the desktop's, this is the cloud's"
+	command -v caddy >/dev/null || die "caddy is not on the PATH (see tiny-proxy-ws)"
+	[[ -f $PROXY_DIR/Caddyfile.local ]] || die "$PROXY_DIR/Caddyfile.local is missing: clone tiny-proxy-ws there, or set PROXY_DIR"
+	[[ -r $GARAGE_DIR/xkl-local.env ]] || die "$GARAGE_DIR/xkl-local.env is missing: run $GARAGE_DIR/setup.sh"
+	# tcp URL-OR-HOST:PORT: is something listening? A scheme, a path, user info and a
+	# bracketed IPv6 host are all taken apart first; without a port, http is 80 and https 443.
+	tcp() {
+		local u=$1 port=80 host
+		[[ $u == https://* ]] && port=443
+		u=${u#*://}; u=${u%%/*}; u=${u##*@}
+		if [[ $u == \[*\]* ]]; then host=${u%%]*}; host=${host#[}; [[ $u == *\]:* ]] && port=${u##*]:}
+		elif [[ $u == *:* ]]; then host=${u%:*}; port=${u##*:}
+		else host=$u; fi
+		(exec 3<>"/dev/tcp/$host/$port") 2>/dev/null
+	}
+	tcp "$S3_ENDPOINT" || die "nothing is listening at $S3_ENDPOINT: start Garage (docker compose up -d in $GARAGE_DIR)"
+	tcp "$SMTP_ADDR" || die "nothing is listening at $SMTP_ADDR: start Mailpit (docker compose up -d in ~/mailpit)"
+	if [[ -x $AUTH_DIR/tiny-auth-ws ]]; then AUTH_BIN=$AUTH_DIR/tiny-auth-ws
+	else die "$AUTH_DIR/tiny-auth-ws is not built - run go build -o tiny-auth-ws ./cmd/tiny-auth-ws in $AUTH_DIR"; fi
+	check_port "$AUTH_PORT" tiny-auth-ws AUTH
+	check_port "$PROXY_PORT" caddy PROXY
+fi
+
 [[ -x $WS_DIR/build/xkl-ws ]] \
 	|| die "$WS_DIR/build/xkl-ws is not built - run cmake --build build in $WS_DIR"
 [[ -x $WORKSHOP/api/xkl-workshop ]] \
@@ -91,6 +135,56 @@ check_port() {
 check_port "$WS_PORT" xkl-ws WS
 check_port "$API_PORT" orchestrator API
 (( want_ui )) && check_port "$UI_PORT" vite UI
+
+# AUTH=1: state for this run's services. Keys and databases are made once and kept in
+# AUTH_STATE, so a restart keeps the same people signed in. Nothing here is a secret that
+# matters: the keys are for this machine's test users and never leave it.
+if [[ ${AUTH:-} == 1 ]]; then
+	umask 077
+	mkdir -p "$AUTH_STATE"
+	export TINY_AUTH_DB=$AUTH_STATE/auth.db TINY_AUTH_KEYS_DIR=$AUTH_STATE/keys
+	[[ -f $TINY_AUTH_KEYS_DIR/jwks.json ]] || "$AUTH_BIN" keys new -dir "$TINY_AUTH_KEYS_DIR" >/dev/null \
+		|| die "could not make signing keys in $TINY_AUTH_KEYS_DIR"
+	# The allow-list lives in the database, which outlives a run. When DEV_EMAIL is not the
+	# address the database was made for (or nothing says which), start the sign-in database
+	# over: keys stay, test users and their sessions go. Otherwise an old address could still
+	# sign in. An address added by hand with `allow add` stays until then.
+	if [[ -e $TINY_AUTH_DB && $(cat "$AUTH_STATE/dev-email" 2>/dev/null) != "$DEV_EMAIL" ]]; then
+		printf '%sdev: new sign-in database for %s (the old one was made for another address, or an unknown one)%s\n' "$c_warn" "$DEV_EMAIL" "$c_off"
+		rm -f "$TINY_AUTH_DB"
+	fi
+	printf '%s\n' "$DEV_EMAIL" > "$AUTH_STATE/dev-email"
+	"$AUTH_BIN" allow add "$DEV_EMAIL" >/dev/null || die "could not allow $DEV_EMAIL (is another tiny-auth-ws using $TINY_AUTH_DB?)"
+
+	API_CONFIG=$AUTH_STATE/orchestrator.yaml
+	cat > "$API_CONFIG" <<EOF
+# Made by dev.sh AUTH=1 on every start. Edit dev.sh, not this.
+listen: "127.0.0.1:$API_PORT"
+corpus: "$WORKSHOP/corpus"
+services:
+  - name: xkl-ws
+    base_url: "http://localhost:$WS_PORT"
+    health: "/health"
+capabilities_refresh: 5s
+service_timeout: 30s
+log:
+  level: info
+  slow: 500ms
+  large_bytes: 1048576
+objects:
+  catalog: "$AUTH_STATE/catalog.db"
+  s3:
+    endpoint: "$S3_ENDPOINT"
+    region: eu-west
+    bucket: xkl
+auth:
+  issuer: tiny-auth-ws
+  keys_file: "$TINY_AUTH_KEYS_DIR/jwks.json"
+  reload: 5s
+EOF
+	set -a; . "$GARAGE_DIR/xkl-local.env"; set +a   # XKL_S3_ACCESS_KEY, XKL_S3_SECRET_KEY
+fi
+API_CONFIG=${API_CONFIG:-config.yaml}
 
 # Every log is truncated at the start of a session, so a file never carries two
 # runs and never grows without bound across them. The whole directory rather
@@ -172,8 +266,19 @@ printf '%sdev: logs -> %s (ws=%s api=%s ui=%s)%s\n' \
 start ws "$c_ws" "$WS_DIR" "$WS_LOG_LEVEL" ./build/xkl-ws
 wait_for "http://localhost:$WS_PORT/health" xkl-ws
 
-start api "$c_api" "$WORKSHOP/api" "$API_LOG_LEVEL" ./xkl-workshop -config config.yaml
+start api "$c_api" "$WORKSHOP/api" "$API_LOG_LEVEL" ./xkl-workshop -config "$API_CONFIG"
 wait_for "http://localhost:$API_PORT/api/health" orchestrator
+
+if [[ ${AUTH:-} == 1 ]]; then
+	# The sign-in service behind the proxy: it believes X-Forwarded-For only from this
+	# machine's proxy, mails by Mailpit, and is reached at the proxy's address.
+	TINY_AUTH_LISTEN=127.0.0.1:$AUTH_PORT \
+	TINY_AUTH_PUBLIC_URL=http://localhost:$PROXY_PORT \
+	TINY_AUTH_SMTP_ADDR=$SMTP_ADDR TINY_AUTH_SMTP_INSECURE=1 TINY_AUTH_SMTP_FROM=login@xkl.localhost \
+	TINY_AUTH_TRUSTED_PROXIES=127.0.0.1/32,::1/128 \
+		start auth "$c_auth" "$AUTH_DIR" "$API_LOG_LEVEL" "$AUTH_BIN" serve
+	wait_for "http://127.0.0.1:$AUTH_PORT/healthz" tiny-auth-ws
+fi
 
 if (( want_ui )); then
 	# Vite's own flag, and it does NOT share the rule above: at warn it also
@@ -184,6 +289,15 @@ if (( want_ui )); then
 		bun run dev --logLevel "$UI_LOG_LEVEL"
 	wait_for "http://localhost:$UI_PORT/" vite \
 		&& printf '%sdev: open http://localhost:%s/%s\n' "$c_ui" "$UI_PORT" "$c_off"
+fi
+
+if [[ ${AUTH:-} == 1 ]]; then
+	XKL_PROXY_PORT=$PROXY_PORT XKL_AUTH_UPSTREAM=127.0.0.1:$AUTH_PORT XKL_API_UPSTREAM=127.0.0.1:$API_PORT \
+	XKL_UI_UPSTREAM=127.0.0.1:$UI_PORT \
+		start proxy "$c_proxy" "$PROXY_DIR" "$API_LOG_LEVEL" caddy run --config Caddyfile.local --adapter caddyfile
+	wait_for "http://127.0.0.1:$PROXY_PORT/api/health" caddy \
+		&& printf '%sdev: CLOUD SHAPE. open http://localhost:%s/  (not vite'"'"'s port)\n     sign in as %s; the code arrives in %s%s\n' \
+			"$c_ui" "$PROXY_PORT" "$DEV_EMAIL" "$MAILPIT_URL" "$c_off"
 fi
 
 # If any one of them exits, take the others down rather than leaving a

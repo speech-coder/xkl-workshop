@@ -37,7 +37,7 @@ func TestTryLockTakesAFreeKeyAndRefusesAHeldOne(t *testing.T) {
 func TestARefusedTryLockLeavesNothingBehind(t *testing.T) {
 	l := New()
 	rel, _ := l.TryLock("a")
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		l.TryLock("a")
 	}
 	rel()
@@ -75,7 +75,7 @@ func TestOnlyOneTryLockWinsAtATime(t *testing.T) {
 	l := New()
 	var inside, max, wins atomic.Int32
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
+	for range 64 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

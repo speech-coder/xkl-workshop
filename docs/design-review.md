@@ -1,5 +1,7 @@
 # xkl-workshop — design review, 2026-08-22
 
+> **Historical.** This is a dated snapshot. Where it names Tauri as the desktop shell, W51 in [`decisions.md`](decisions.md) replaced that with Wails v3 on 2026-11-11.
+
 A snapshot of where the project stands at the moment `xkl-workshop` becomes a
 repository rather than a proposal. Written against
 [`xkl-workshop-proposed-implementation.md`](xkl-workshop-proposed-implementation.md)

@@ -452,7 +452,7 @@ func TestConcurrentPutsNeverInterleaveAndReadersNeverSeeAPartialObject(t *testin
 
 	payload := func(w int) []byte { return bytes.Repeat([]byte{byte('a' + w)}, size) }
 	valid := make(map[string]bool)
-	for w := 0; w < writers; w++ {
+	for w := range writers {
 		valid[sha(payload(w))] = true
 	}
 	mustPut(t, s, "k", string(payload(0)))
@@ -488,11 +488,11 @@ func TestConcurrentPutsNeverInterleaveAndReadersNeverSeeAPartialObject(t *testin
 		}
 	}()
 
-	for w := 0; w < writers; w++ {
+	for w := range writers {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			for i := 0; i < writes; i++ {
+			for range writes {
 				if _, err := s.Put(context.Background(), "k", bytes.NewReader(payload(w))); err != nil {
 					t.Errorf("writer %d: %v", w, err)
 					return

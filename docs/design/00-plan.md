@@ -61,6 +61,27 @@ Because desktop is local-first and needs no accounts, the application can be bui
 5. **B1 and B2** proceed in parallel in their own repositories (Q69) and are tested against stubs. The `xkl-ws` http(s) reader (Q57) is a third, small, independent task that must land before cloud analysis.
 6. **C1 Cloud mode** wires everything behind Caddy with the S3 store. **C2** adds the index hook. **C3** adds sync.
 
+## Local end to end first (added 2026-11-11)
+
+Before any cloud deployment, the whole cloud shape runs on one machine, with real components and no account at any provider:
+
+```
+ browser ─► Caddy (tiny-proxy-ws, local Caddyfile) ─┬─► tiny-auth-ws  ─► Mailpit (SMTP, inbox on :8025)
+                                                    ├─► orchestrator (verify mode) ─► xkl-ws
+                                                    └─► SPA
+```
+
+| Step | Work | Needs |
+|---|---|---|
+| L1 | `AUTH=1` mode of `dev.sh`; local `Caddyfile` in `tiny-proxy-ws` and its test that a forged identity header never reaches an upstream (done: tiny-proxy-ws PR #1). The orchestrator's verify mode needs a bucket, not a folder, so the stack also runs a local Garage | Caddy, Mailpit and Garage (Docker) |
+| L2 | `tiny-auth-ui` login card, wired into the SPA: 401 guard, consent step, bypass banner | L1 |
+| L3 | Playwright: the real flow reads the code from Mailpit's API; `dev-user` for ordinary flows; `dev-users` for two-user isolation | L2 |
+| L4 | `api/app` extracted from `package main` (W51); can proceed in parallel | none |
+| L5 | Wails spike on Linux (W51): in-process handler, IPC, `<audio>` Range requests, sidecar | L4 |
+| Later | CI matrix and signing; Resend in production (an account and a verified `officinavoce.it` are the operator's task, not a blocker here); keychain login relay; sync | |
+
+No continuous-integration pipeline is needed for any of L1–L5 (Q42 stands).
+
 ## Repositories and names (Q69)
 
 Naming rule: `-ws` web service, `-cli` command line, `-ui` user interface, `-lib` library, `-test` test suite.
@@ -69,11 +90,12 @@ Naming rule: `-ws` web service, `-cli` command line, `-ui` user interface, `-lib
 |---|---|
 | `xkl-ws` (exists) | DSP service. **New work: an http(s) audio reader**, required because cloud analysis reads audio from a presigned URL (Q57) and today it accepts only `file://` |
 | `xkl-workshop` (exists) | Orchestrator (storage gateway, sync, analysis forward), the SPA, and the TypeScript annotation packages |
-| `tiny-auth-ws` | Login service |
-| `tiny-auth-lib` | Go library that verifies the signed identity token, used by every service behind the proxy |
-| `tiny-auth-ui` | The embeddable login card (Svelte) |
+| `tiny-auth-ws` | Login service. AGPL-3.0 (W49) |
+| `tiny-auth-lib` | Go library that verifies the signed identity token, used by every service behind the proxy. MIT (W49, decided 2026-11-12) |
+| `tiny-auth-ui` | The embeddable login card (Svelte). MIT (W49, decided 2026-11-12) |
 | `tiny-auth-cli` | Admin tool: allow-list, devices, audit, erasure |
-| `tiny-finder-ws` | Search service |
+| `tiny-finder-ws` | Search service. AGPL-3.0 (W49) |
+| `tiny-proxy-ws` | Caddy configuration, production and local, with its tests (W50) |
 | `tiny-finder-cli` | Crawl and index legacy objects, query from the terminal (replaces the sketch's `finderctl`) |
 
 Each service ships as its own Docker image beside the Garage stack, with its own tests and release cadence.
@@ -104,4 +126,4 @@ Each service ships as its own Docker image beside the Garage stack, with its own
 
 ## Deliberately later
 
-DuckDB/Arrow export of annotations (W19), sharing and merge between users (O5), roles beyond owner, Tauri packaging itself (W3), passkeys/WebAuthn as a second factor.
+DuckDB/Arrow export of annotations (W19), sharing and merge between users (O5), roles beyond owner, desktop packaging itself (W3, W51), passkeys/WebAuthn as a second factor.

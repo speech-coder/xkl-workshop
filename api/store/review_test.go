@@ -51,7 +51,7 @@ func TestPutReportsWhatItStoredEvenWhenOthersAreChangingTheKey(t *testing.T) {
 
 	stop := make(chan struct{})
 	var deleters sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		deleters.Add(1)
 		go func() {
 			defer deleters.Done()
@@ -67,12 +67,12 @@ func TestPutReportsWhatItStoredEvenWhenOthersAreChangingTheKey(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for w := 0; w < writers; w++ {
+	for w := range writers {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
 			p := payload(w)
-			for i := 0; i < 200; i++ {
+			for range 200 {
 				info, err := s.Put(context.Background(), "k", strings.NewReader(string(p)))
 				if err != nil {
 					t.Errorf("writer %d: Put failed after the data was stored: %v", w, err)
@@ -128,7 +128,7 @@ func TestListSurvivesObjectsComingAndGoing(t *testing.T) {
 	s := newLocal(t)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for g := 0; g < 3; g++ {
+	for g := range 3 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
@@ -269,7 +269,7 @@ func TestPutAndDeleteInOneFolderRaceCleanly(t *testing.T) {
 	s := newLocal(t)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for g := 0; g < 3; g++ {
+	for range 3 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -284,11 +284,11 @@ func TestPutAndDeleteInOneFolderRaceCleanly(t *testing.T) {
 		}()
 	}
 	var puts sync.WaitGroup
-	for g := 0; g < 3; g++ {
+	for g := range 3 {
 		puts.Add(1)
 		go func(g int) {
 			defer puts.Done()
-			for i := 0; i < 300; i++ {
+			for i := range 300 {
 				if _, err := s.Put(context.Background(), "deep/er/folder/k", strings.NewReader(fmt.Sprint(g, i))); err != nil {
 					t.Errorf("Put failed while a Delete was pruning its folder: %v", err)
 					return

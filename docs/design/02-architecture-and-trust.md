@@ -17,7 +17,7 @@ The **orchestrator** is the same Go program in both. What differs is its store a
 ## Cloud topology
 
 ```
- Browser · Marimo widget · Tauri webview (cloud mode)
+ Browser · Marimo widget · desktop webview (cloud mode)
         │  HTTPS
  ┌──────▼────────────────────────────── Caddy ───────────────────────────────────────┐
  │  public     /  /assets/*  (SPA shell)    /auth/*    /api/health                    │
@@ -37,7 +37,7 @@ The **orchestrator** is the same Go program in both. What differs is its store a
                      orchestrator ──► xkl-ws (DSP, internal network only)
 ```
 
-The browser talks only to Caddy. Garage, `xkl-ws` and the service ports are on an internal network. Garage's public hostname remains for operators and the existing `corpus_uploader`, with its own keys; the application never gives those keys to a browser.
+The browser talks only to Caddy, configured in `tiny-proxy-ws` (W50). Garage, `xkl-ws` and the service ports are on an internal network. Garage's public hostname remains for operators and the existing `corpus_uploader`, with its own keys; the application never gives those keys to a browser.
 
 ## The identity header
 
@@ -94,6 +94,8 @@ Shared, operator-published objects: `schemas/…` (public read).
 **Keys outside `users/` belong to the operator** (Q52). The existing `lamit/SPEAKER_*/…` objects are of this kind: they are owned by the operator's account and searchable by the operator. Giving a user a corpus means **copying** the objects to a key under that user's root; the user then owns the copy, and erasing the user removes it (11).
 
 ## Desktop security
+
+*Under the Wails shell (W51) the orchestrator's handler is mounted in-process and has no listening socket, so the threats below do not apply to it; the guard remains for the headless server, for development, and for any mode that does listen. What the in-process route needs instead (IPC surface, which origins the webview presents) is part of the spike.*
 
 A server on loopback is not private: any web page the user visits can send requests to `localhost`, a page on another site can reach it by pointing its own name at 127.0.0.1 (DNS rebinding), and any program on the machine can talk to it. The desktop orchestrator therefore refuses every request that does not pass all three of these (Q66), implemented in `api/server/guard.go`:
 

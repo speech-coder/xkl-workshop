@@ -25,7 +25,6 @@ import (
 	"github.com/speech-coder/xkl-workshop/api/object"
 	"github.com/speech-coder/xkl-workshop/api/registry"
 	"github.com/speech-coder/xkl-workshop/api/server"
-	"github.com/speech-coder/xkl-workshop/api/store"
 )
 
 func main() {
@@ -75,15 +74,28 @@ func run() error {
 	go reg.Poll(ctx, cfg.CapabilitiesRefresh)
 
 	api := server.New(cfg, c, reg, log, policy)
-	if cfg.Objects.Root != "" {
-		st, err := store.OpenLocal(cfg.Objects.Root)
+	if err := checkBuild(cfg); err != nil {
+		return err
+	}
+	if cfg.Objects.Enabled() {
+		objs, err := openObjectStore(ctx, cfg, os.Getenv, log)
 		if err != nil {
 			return err
+		}
+		st := objs.store
+		log.Info("object store", objs.describe...)
+		idn, err := openIdentity(ctx, cfg, log)
+		if err != nil {
+			return err
+		}
+		log.Info("identity", idn.describe...)
+		if idn.protect != nil {
+			api.WithIdentity(idn.protect)
 		}
 		// The catalog is derived from the store (W35): open it, bring it into line
 		// with what is on disk, and let the services keep it so from then on.
 		cat, err := catalog.Open(cfg.Objects.Catalog, catalog.Options{
-			Owner: catalog.SingleOwner, Log: log,
+			Owner: objs.owner, Log: log,
 			Limit: func(string) int64 { return cfg.Objects.QuotaBytes },
 		})
 		if err != nil {
@@ -103,13 +115,15 @@ func run() error {
 		api.WithObjects(server.NewObjectAPI(svc, server.ObjectOptions{
 			Blobs:   blob.New(st, blob.Options{MaxBytes: cfg.Objects.MaxBlobBytes, Recorder: cat, Quota: cat}),
 			Catalog: cat,
-			Auth:    server.StaticUser(object.Identity{UserID: cfg.Objects.DevUser, DeviceID: "dev"}),
-			Root:    server.LocalRoot,
+			Auth:    idn.auth,
+			Root:    objs.root,
 			Log:     log,
 		}))
 		// At every level, like the other facts a reader needs to interpret the log.
-		log.Warn("object routes serve every request as one fixed user, with no authentication",
-			"user", cfg.Objects.DevUser, "root", st.Root())
+		if cfg.AuthMode() == "dev" {
+			log.Warn("object routes serve every request as one fixed user, with no authentication",
+				"user", cfg.Objects.DevUser, "store", objs.describe[1])
+		}
 	}
 
 	guarded, err := server.GuardFromConfig(cfg, os.Getenv, log)
@@ -118,7 +132,7 @@ func run() error {
 	}
 	if guarded != nil {
 		api.WithGuard(guarded)
-	} else if cfg.Objects.Root != "" {
+	} else if cfg.AuthMode() == "dev" {
 		log.Warn("the object routes are not guarded: any web page the user visits, and any program on this machine, can read and write the user's files through localhost; set desktop.guard to on")
 	}
 

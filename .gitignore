@@ -42,3 +42,6 @@
 
 # Runtime logs from dev.sh.
 /logs/
+
+# Keys, databases and the generated config of `AUTH=1 ./dev.sh`: throw-away.
+/.dev-auth/

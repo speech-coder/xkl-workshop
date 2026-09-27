@@ -120,7 +120,7 @@ func TestResolveHandlesALargeDocumentWithoutTrouble(t *testing.T) {
 	// A long annotation: thousands of items, the type declared last.
 	var b strings.Builder
 	b.WriteString(`{"tiers":[`)
-	for i := 0; i < 20000; i++ {
+	for i := range 20000 {
 		if i > 0 {
 			b.WriteByte(',')
 		}

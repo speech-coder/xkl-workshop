@@ -355,7 +355,7 @@ func TestTwoRequestsOnTheSameBaseOneWins(t *testing.T) {
 	g.create(objKey, "base")
 	var wins, conflicts atomic.Int32
 	var wg sync.WaitGroup
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

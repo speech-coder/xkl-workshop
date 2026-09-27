@@ -77,6 +77,7 @@ The underlying commands, if you want one of them on its own:
 cd api && go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
 cd api && go test ./... && go vet ./... && gofmt -l .
 cd api && go generate ./schemas   # copy the generated JSON Schemas into the Go embed (after bun run generate)
+cd api && go test ./e2e           # end to end: builds the binary, runs it as a process, talks HTTP (-short skips the slow one)
 
 # SPA (bun, not npm — see Environment below)
 cd ui && bun run dev      # Vite on :5173, /api proxied to the Go binary
@@ -283,6 +284,14 @@ need: an unfiltered pull request response is several screens long.
   `cd /mnt/c && powershell.exe -NoProfile -Command "Set-Location '\\wsl.localhost\Ubuntu\home\giovanni\xkl-workshop'; git ..."`.
   Pass long commit messages with `git commit -F <file>` so two layers of shell
   quoting cannot mangle them.
+- **`tiny-auth-lib` is a private module** (`github.com/speech-coder/tiny-auth-lib`, a sibling
+  repository, see `docs/design/00-plan.md`). Go can fetch it only with
+  `GOPRIVATE=github.com/speech-coder/*` and git credentials for GitHub; neither WSL git nor
+  Go has them by default. Once fetched it is in the module cache and builds are offline, so
+  this matters on a fresh machine or in CI. One way that changes no git configuration: run
+  the first `go build` or `go mod download` with a one-command credential helper that asks
+  the Windows `gh` for its token (`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper
+  GIT_CONFIG_VALUE_0=<script that prints username= and password=>`).
 - **This repository is private** while incubating, and is released as MIT
   alongside `xkl` and `xkl-ws` when the upstream relicense lands (W20).
 - Node and bun are WSL-native; `npm` was installed separately because Ubuntu's

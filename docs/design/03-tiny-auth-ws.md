@@ -84,6 +84,14 @@ For interactive coding and automated tests, authentication can be switched off o
 
 **In tests.** Go unit tests do not need the bypass at all: they inject a fake identity verifier. Playwright tests use `dev-user` for ordinary flows and `dev-users` for isolation, and a small, separate set runs the real flow against Mailpit so the login path stays covered.
 
+## Local end-to-end test
+
+The service sends to Mailpit with `TINY_AUTH_SMTP_ADDR=127.0.0.1:1025` and `TINY_AUTH_SMTP_INSECURE=1` (accepted for a relay on this machine only), and the code is read from Mailpit's inbox. Caddy (`tiny-proxy-ws`) calls `/validate`. No external account is needed; Resend is production delivery only. See the plan, L1–L3. Running the service against a real Mailpit is not yet done: its tests use in-process sinks.
+
+## Licence
+
+AGPL-3.0 (W49; the text is in the repository, PR #24). The login card, `tiny-auth-ui`, is MIT (decided 2026-11-12). The library that verifies its tokens, `tiny-auth-lib`, is MIT (decided 2026-11-12), so that the xkl repositories stay MIT. The AGPL is version 3 **only** (decided 2026-11-12).
+
 ## Frontend: the login card
 
 A pure-props Svelte component (W17), kept in its own repository `tiny-auth-ui` per the naming rule, usable in the SPA, Marimo (anywidget), Streamlit and other hosts: takes the service base URL, brand name, and callbacks; fetches nothing itself. States: email, code, done, error, resend. Accessibility: one-time-code autofill, numeric keyboard, paste of six digits, focus management, live-region errors, help text on where the mail will arrive and what to do if it does not. Styled by the existing theme tokens so a host can restyle it.

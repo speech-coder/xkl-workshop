@@ -85,7 +85,7 @@ func validPointer(p string) bool {
 	if p[0] != '/' {
 		return false
 	}
-	for i := 0; i < len(p); i++ {
+	for i := range len(p) {
 		if p[i] == '~' && (i+1 >= len(p) || (p[i+1] != '0' && p[i+1] != '1')) {
 			return false
 		}
@@ -295,7 +295,7 @@ func TestAHostileNumberDocumentIsRefusedQuicklyAndBounded(t *testing.T) {
 	b.WriteString(`{"schema":"xkl.annotation/1","id":"0190a1c2-5b3e-7000-8000-000000000001",`)
 	b.WriteString(`"recording":{"name":"c","sample_rate":16000,"total_samples":100},`)
 	b.WriteString(`"tiers":[{"id":"0190a1c2-5b3e-7000-8000-000000000010","name":"t","kind":"point","items":[`)
-	for i := 0; i < 20000; i++ {
+	for i := range 20000 {
 		if i > 0 {
 			b.WriteByte(',')
 		}
@@ -434,7 +434,7 @@ func TestTheProblemListIsBoundedSortedAndStable(t *testing.T) {
 	b.WriteString(`{"schema":"xkl.annotation/1","id":"0190a1c2-5b3e-7000-8000-000000000001",`)
 	b.WriteString(`"recording":{"name":"c","sample_rate":16000,"total_samples":100},`)
 	b.WriteString(`"tiers":[{"id":"0190a1c2-5b3e-7000-8000-000000000010","name":"t","kind":"point","items":[`)
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		if i > 0 {
 			b.WriteByte(',')
 		}
@@ -471,11 +471,11 @@ func TestValidateIsSafeForConcurrentUse(t *testing.T) {
 		_, serial[i] = Builtin().Validate(docs[i])
 	}
 	var wg sync.WaitGroup
-	for g := 0; g < 32; g++ {
+	for g := range 32 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 60; i++ {
+			for i := range 60 {
 				k := (g + i) % len(docs)
 				if _, ps := Builtin().Validate(docs[k]); !reflect.DeepEqual(ps, serial[k]) {
 					t.Errorf("%s: a concurrent result differs from the serial one", files[k])
@@ -492,7 +492,7 @@ func TestAnAnnotationOfThousandsOfItemsValidatesInReasonableTime(t *testing.T) {
 	b.WriteString(`{"schema":"xkl.annotation/1","id":"0190a1c2-5b3e-7000-8000-000000000001",`)
 	b.WriteString(`"recording":{"name":"c","sample_rate":16000,"total_samples":9000000},`)
 	b.WriteString(`"tiers":[{"id":"0190a1c2-5b3e-7000-8000-000000000010","name":"t","kind":"interval","items":[`)
-	for i := 0; i < 20000; i++ {
+	for i := range 20000 {
 		if i > 0 {
 			b.WriteByte(',')
 		}
