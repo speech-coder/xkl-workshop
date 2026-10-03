@@ -47,3 +47,34 @@ Code always fetches a relative `/api/...`. In development Vite proxies that to
 the Go binary; in production the Go binary serves both and there is no proxy.
 An absolute base would bypass the proxy and produce CORS failures that look
 like server errors.
+
+## Browser tests: installing the browser
+
+The component tests run in happy-dom, which simulates a page. Anything that needs a real one
+(focus, paste, layout, the sign-in through the proxy) runs in Playwright, driving Chromium's
+headless shell: the browser without a window, which is all a test needs and is the smallest
+download (about 100 MB, kept in `~/.cache/ms-playwright`).
+
+```sh
+cd ui
+bun install                # brings @playwright/test (a dev dependency)
+bun run e2e:install        # = npx playwright install chromium-headless-shell
+```
+
+Check it works:
+
+```sh
+node -e "import('@playwright/test').then(async ({chromium}) => { const b = await chromium.launch(); console.log(await b.version()); await b.close(); })"
+```
+
+Notes:
+
+- No `sudo` and no `--with-deps` were needed on Ubuntu 26.04 under WSL2 (Playwright 1.65,
+  Chromium 158). On a bare server or container image that lacks the shared libraries, the
+  launch fails naming one; `sudo npx playwright install-deps chromium-headless-shell` installs
+  them (apt, so it asks for sudo).
+- Install `chromium-headless-shell`, not `chromium`: the full build is larger and only needed
+  to see the window (`headless: false`).
+- The browser is a download, not part of the repository; CI must run the same install step.
+- Playwright is pinned by `bun.lock`; each Playwright release expects its own browser build, so
+  rerun `bun run e2e:install` after updating it.

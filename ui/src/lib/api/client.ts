@@ -8,6 +8,8 @@
  * could then never use.
  */
 
+import { apiFetch } from './http';
+
 export interface CorpusItem {
 	id: string;
 	size_bytes: number;
@@ -112,7 +114,7 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export async function listCorpus(): Promise<CorpusItem[]> {
-	const res = await fetch('/api/corpus');
+	const res = await apiFetch('/api/corpus');
 	const body = await json<{ items: CorpusItem[] }>(res);
 	return body.items ?? [];
 }
@@ -126,7 +128,7 @@ export async function analyze(
 	analyses: { type: string; params?: Record<string, unknown> }[],
 	range?: { t0_ms: number; t1_ms?: number }
 ): Promise<AnalyzeResult> {
-	const res = await fetch('/api/analyze', {
+	const res = await apiFetch('/api/analyze', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ item, analyses, ...(range ? { range } : {}) })
@@ -156,7 +158,7 @@ export async function spectralSlice(
 	t0_ms: number,
 	opts: { window_ms?: number; representation?: string; lpc_coefficients?: number } = {}
 ): Promise<SliceResult> {
-	const res = await fetch('/api/spectral-slice', {
+	const res = await apiFetch('/api/spectral-slice', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ item, t0_ms, ...opts })
@@ -192,7 +194,7 @@ export async function spectrogram(
 	params: { window_ms: number; hop_ms: number; sizfft: number },
 	signal?: AbortSignal
 ): Promise<GramResult> {
-	const res = await fetch('/api/analyze', {
+	const res = await apiFetch('/api/analyze', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
@@ -252,7 +254,7 @@ export interface TierSet {
  * here mints one.
  */
 export async function tiersFor(item: string): Promise<TierSet[]> {
-	const res = await fetch(`/api/tiers/${item}`);
+	const res = await apiFetch(`/api/tiers/${item}`);
 	const body = await json<{ sets: TierSet[] }>(res);
 	return body.sets ?? [];
 }

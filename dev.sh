@@ -65,7 +65,8 @@ PROXY_PORT=${PROXY_PORT:-8088}
 S3_ENDPOINT=${S3_ENDPOINT:-http://127.0.0.1:3900}
 SMTP_ADDR=${SMTP_ADDR:-127.0.0.1:1025}
 MAILPIT_URL=${MAILPIT_URL:-http://127.0.0.1:8025}
-DEV_EMAIL=${DEV_EMAIL:-dev@example.org}             # the one address allowed to sign in
+DEV_EMAIL=${DEV_EMAIL:-dev@example.org}             # the address allowed to sign in
+DEV_EMAIL_EXTRA=${DEV_EMAIL_EXTRA:-}                # more of them, comma separated (a second person to test with)
 
 # The desktop guard, if asked for. The token is made here, for this run, and
 # handed to the two processes that need it by environment, so it is written
@@ -155,6 +156,10 @@ if [[ ${AUTH:-} == 1 ]]; then
 	fi
 	printf '%s\n' "$DEV_EMAIL" > "$AUTH_STATE/dev-email"
 	"$AUTH_BIN" allow add "$DEV_EMAIL" >/dev/null || die "could not allow $DEV_EMAIL (is another tiny-auth-ws using $TINY_AUTH_DB?)"
+	IFS=, read -ra extra_emails <<< "$DEV_EMAIL_EXTRA"
+	for e in "${extra_emails[@]}"; do
+		[[ -n $e ]] && { "$AUTH_BIN" allow add "$e" >/dev/null || die "could not allow $e"; }
+	done
 
 	API_CONFIG=$AUTH_STATE/orchestrator.yaml
 	cat > "$API_CONFIG" <<EOF

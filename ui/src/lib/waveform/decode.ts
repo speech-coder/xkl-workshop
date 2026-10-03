@@ -11,6 +11,9 @@
  * decodeAudioData resample to that rate, so index i of the returned array IS
  * sample i of the analysis. No conversion, so no conversion to get wrong.
  */
+
+import { apiFetch } from '$lib/api/http';
+
 export interface DecodedAudio {
 	samples: Float32Array;
 	sampleRate: number;
@@ -19,7 +22,7 @@ export interface DecodedAudio {
 }
 
 export async function decodeAtRate(url: string, sampleRate: number, signal?: AbortSignal): Promise<DecodedAudio> {
-	const res = await fetch(url, { signal });
+	const res = await apiFetch(url, { signal });
 	if (!res.ok) throw new Error(`${res.status} fetching audio`);
 	const bytes = await res.arrayBuffer();
 

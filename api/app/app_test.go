@@ -1,0 +1,166 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/speech-coder/xkl-workshop/api/config"
+)
+
+// The desktop's shape: a folder, one fixed user, no bucket.
+func desktopConfig(t *testing.T) config.Config {
+	t.Helper()
+	dir := t.TempDir()
+	c := config.Default()
+	c.Corpus = dir
+	c.Objects.Root = filepath.Join(dir, "objects")
+	c.Objects.Catalog = filepath.Join(dir, "catalog.db")
+	c.Objects.DevUser = "me"
+	c.Desktop.Guard = "off"
+	return c
+}
+
+func get(h http.Handler, path string) int {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	return rec.Code
+}
+
+func TestNewReturnsTheHandlerOverEverythingTheConfigurationNames(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a, err := New(ctx, desktopConfig(t), Options{Log: quiet(), Getenv: env(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if got := get(a.Handler, "/api/health"); got != http.StatusOK {
+		t.Errorf("health: %d", got)
+	}
+	if got := get(a.Handler, "/api/store/list"); got != http.StatusOK {
+		t.Errorf("the object routes are not mounted: %d", got)
+	}
+	if got := get(a.Handler, "/api/no-such-route"); got != http.StatusNotFound {
+		t.Errorf("an unknown route: %d", got)
+	}
+}
+
+func TestNewWithoutObjectsServesNoObjectRoutes(t *testing.T) {
+	c := config.Default()
+	c.Corpus = t.TempDir()
+	c.Desktop.Guard = "off"
+	a, err := New(context.Background(), c, Options{Log: quiet(), Getenv: env(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if got := get(a.Handler, "/api/store/list"); got != http.StatusNotFound {
+		t.Errorf("no store is configured, and the route answers %d", got)
+	}
+}
+
+func TestCloseReleasesTheCatalogAndMayBeCalledTwice(t *testing.T) {
+	cfg := desktopConfig(t)
+	a, err := New(context.Background(), cfg, Options{Log: quiet(), Getenv: env(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("a second Close: %v", err)
+	}
+	reopenable(t, cfg)
+}
+
+// A New that fails after it opened the catalog must not leave it open: the caller has no
+// App to Close, and the next start would find the file locked.
+func TestAFailedNewLeavesNothingOpen(t *testing.T) {
+	cfg := desktopConfig(t)
+	bad := cfg
+	bad.Desktop.Guard = "on"
+	bad.Desktop.TokenFile = filepath.Join(t.TempDir(), "no-such-dir", "token") // the guard cannot be set up
+	if _, err := New(context.Background(), bad, Options{Log: quiet(), Getenv: env(nil)}); err == nil {
+		t.Fatal("New succeeded with a guard it could not set up")
+	}
+	reopenable(t, cfg)
+}
+
+func reopenable(t *testing.T, cfg config.Config) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		a, err := New(context.Background(), cfg, Options{Log: quiet(), Getenv: env(nil)})
+		if err == nil {
+			err = a.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the catalog could not be opened again: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the catalog is still locked")
+	}
+}
+
+func TestEachThingOpenedIsClosedOnceAndInReverse(t *testing.T) {
+	var order []int
+	a := &App{}
+	for i := 1; i <= 3; i++ {
+		a.closers = append(a.closers, func() error { order = append(order, i); return nil })
+	}
+	_ = a.Close()
+	_ = a.Close()
+	if len(order) != 3 || order[0] != 3 || order[2] != 1 {
+		t.Errorf("closed %v, want 3 2 1 once", order)
+	}
+}
+
+// goroutines waits for the count to come back to what it was: background work ends when its
+// context is cancelled, which is soon but not at once.
+func goroutinesBackTo(t *testing.T, want int) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if runtime.NumGoroutine() <= want {
+			return
+		}
+	}
+	t.Fatalf("%d goroutines, want %d or fewer: background work was left running", runtime.NumGoroutine(), want)
+}
+
+// A caller that retries start-up with a context that never ends must not collect a poller per
+// failed attempt.
+func TestAFailedNewLeavesNoBackgroundWorkRunning(t *testing.T) {
+	cfg := desktopConfig(t)
+	cfg.Desktop.Guard = "on"
+	cfg.Desktop.TokenFile = filepath.Join(t.TempDir(), "no-such-dir", "token") // fails late, after the poller has started
+	before := runtime.NumGoroutine()
+	for i := 0; i < 5; i++ {
+		if _, err := New(context.Background(), cfg, Options{Log: quiet(), Getenv: env(nil)}); err == nil {
+			t.Fatal("New succeeded with a guard it could not set up")
+		}
+	}
+	goroutinesBackTo(t, before)
+}
+
+func TestCloseEndsTheBackgroundWorkWhateverContextWasGiven(t *testing.T) {
+	before := runtime.NumGoroutine()
+	a, err := New(context.Background(), desktopConfig(t), Options{Log: quiet(), Getenv: env(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.NumGoroutine() <= before {
+		t.Fatal("no background work started: the test would prove nothing")
+	}
+	_ = a.Close()
+	goroutinesBackTo(t, before)
+}

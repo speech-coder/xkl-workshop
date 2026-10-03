@@ -1,0 +1,195 @@
+// Package app is the orchestrator's wiring: configuration in, an http.Handler and its
+// lifecycle out (W51). The cloud server is a thin main over it; the desktop shell is
+// another. Nothing here listens on a port: that is the caller's choice, and the desktop
+// has none.
+//
+// It contains no DSP: xkl-ws stays a separate process (W2), and additional analyzers
+// register as further services behind the same contract rather than linking in.
+package app
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/speech-coder/xkl-workshop/api/blob"
+	"github.com/speech-coder/xkl-workshop/api/catalog"
+	"github.com/speech-coder/xkl-workshop/api/config"
+	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/logging"
+	"github.com/speech-coder/xkl-workshop/api/object"
+	"github.com/speech-coder/xkl-workshop/api/registry"
+	"github.com/speech-coder/xkl-workshop/api/server"
+)
+
+// Options are what the caller decides, as opposed to what the configuration says.
+type Options struct {
+	// Log is where start-up and requests are logged. Its level should stay at Info
+	// whatever the request level is: raising it would take the startup lines with it,
+	// and those are the context every later line is read against.
+	Log *slog.Logger
+
+	// Getenv reads the environment (credentials, the log level, the launch token).
+	// nil is os.Getenv.
+	Getenv func(string) string
+}
+
+// App is a running orchestrator: serve Handler, and Close it when done. The background
+// work it started (polling services, repairing the catalog, watching keys) stops at Close,
+// or earlier with the context given to New.
+type App struct {
+	// Handler is every route, with the identity and the guard in front as configured.
+	Handler http.Handler
+
+	log         *slog.Logger
+	cfg         config.Config
+	corpusRoot  string
+	policy      logging.Policy
+	levelSource string
+	closers     []func() error
+	stop        context.CancelFunc // ends the background work
+}
+
+// New opens everything the configuration names (corpus, stores, identity, catalog) and
+// returns the handler over them. On error nothing it opened is left open.
+func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err error) {
+	log := opts.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	// The background work (polling services, repairing the catalog, watching keys) runs under
+	// a context of its own, so a New that fails, or a Close, ends it whatever context the
+	// caller gave: a caller that retries start-up must not leave a poller behind each time.
+	ctx, cancel := context.WithCancel(ctx)
+	a := &App{log: log, cfg: cfg, stop: cancel}
+	defer func() {
+		if err != nil {
+			_ = a.Close()
+		}
+	}()
+
+	// First, before anything is opened or any network touched: a build that cannot serve
+	// this configuration says so and does nothing else.
+	if err := checkBuild(cfg); err != nil {
+		return nil, err
+	}
+
+	policy := logging.Default()
+	if cfg.Log.Slow > 0 {
+		policy.Slow = cfg.Log.Slow
+	}
+	if cfg.Log.LargeBytes > 0 {
+		policy.LargeBytes = cfg.Log.LargeBytes
+	}
+	a.policy, a.levelSource = logging.Resolve(policy, cfg.Log.Level, getenv("XKL_LOG_LEVEL"))
+
+	c, err := corpus.Open(cfg.Corpus)
+	if err != nil {
+		return nil, err
+	}
+	a.corpusRoot = c.Root()
+	reg := registry.New(cfg.Services, cfg.ServiceTimeout)
+
+	// Discover what each service can do, then keep asking. A service that
+	// gains an analyzer becomes usable without restarting this one (W22).
+	go reg.Poll(ctx, cfg.CapabilitiesRefresh)
+
+	api := server.New(cfg, c, reg, log, a.policy)
+	if cfg.Objects.Enabled() {
+		objs, err := openObjectStore(ctx, cfg, getenv, log)
+		if err != nil {
+			return nil, err
+		}
+		st := objs.store
+		log.Info("object store", objs.describe...)
+		idn, err := openIdentity(ctx, cfg, log)
+		if err != nil {
+			return nil, err
+		}
+		log.Info("identity", idn.describe...)
+		if idn.protect != nil {
+			api.WithIdentity(idn.protect)
+		}
+		// The catalog is derived from the store (W35): open it, bring it into line
+		// with what is on disk, and let the services keep it so from then on.
+		cat, err := catalog.Open(cfg.Objects.Catalog, catalog.Options{
+			Owner: objs.owner, Log: log,
+			Limit: func(string) int64 { return cfg.Objects.QuotaBytes },
+		})
+		if err != nil {
+			return nil, err
+		}
+		a.closers = append(a.closers, cat.Close)
+		rep, err := cat.Reconcile(ctx, st, catalog.ReconcileOptions{})
+		if err != nil {
+			return nil, err
+		}
+		log.Info("catalog reconciled", "file", cfg.Objects.Catalog, "epoch", cat.Epoch(), "names", rep.Seen,
+			"added", rep.Added, "updated", rep.Updated, "removed", rep.Removed, "tombstones", rep.Tombstones,
+			"damaged", rep.Damaged, "bytes", rep.Bytes, "ms", rep.Elapsed.Milliseconds())
+		// A change the catalog could not write is found again here, without a restart.
+		go cat.Repair(ctx, st, time.Minute)
+		svc := object.New(st, object.Options{MaxDocumentBytes: cfg.Objects.MaxDocumentBytes, Recorder: cat, Quota: cat})
+		api.WithObjects(server.NewObjectAPI(svc, server.ObjectOptions{
+			Blobs:   blob.New(st, blob.Options{MaxBytes: cfg.Objects.MaxBlobBytes, Recorder: cat, Quota: cat}),
+			Catalog: cat,
+			Auth:    idn.auth,
+			Root:    objs.root,
+			Log:     log,
+		}))
+		// At every level, like the other facts a reader needs to interpret the log.
+		if cfg.AuthMode() == "dev" {
+			log.Warn("object routes serve every request as one fixed user, with no authentication",
+				"user", cfg.Objects.DevUser, "store", objs.describe[1])
+		}
+	}
+
+	guarded, err := server.GuardFromConfig(cfg, getenv, log)
+	if err != nil {
+		return nil, err
+	}
+	if guarded != nil {
+		api.WithGuard(guarded)
+	} else if cfg.AuthMode() == "dev" {
+		log.Warn("the object routes are not guarded: any web page the user visits, and any program on this machine, can read and write the user's files through localhost; set desktop.guard to on")
+	}
+
+	a.Handler = api.Routes()
+	return a, nil
+}
+
+// Listening logs the two lines every start says last: where it listens, and which
+// requests the log will hold.
+func (a *App) Listening() {
+	a.log.Info("xkl-workshop listening",
+		"addr", a.cfg.Listen, "corpus", a.corpusRoot, "services", len(a.cfg.Services))
+	// Always, at every level. Which requests get logged is the first thing a
+	// reader needs to know about a log, and the last thing they can work out
+	// from its contents - an empty log and a quiet level look identical.
+	// "requests", not "level": slog already puts a level= on every line, and
+	// two different level= keys on one line is worse than not saying it.
+	a.log.Info("request log",
+		"requests", a.policy.Level.String(), "from", a.levelSource,
+		"slow", a.policy.Slow, "large_bytes", a.policy.LargeBytes)
+}
+
+// Close ends the background work and releases what New opened. It is safe to call twice, and on a half-built App.
+func (a *App) Close() error {
+	if a.stop != nil {
+		a.stop() // the background work first: some of it uses what is closed below
+	}
+	var first error
+	for i := len(a.closers) - 1; i >= 0; i-- {
+		if err := a.closers[i](); err != nil && first == nil {
+			first = err
+		}
+	}
+	a.closers = nil
+	return first
+}

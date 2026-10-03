@@ -45,3 +45,5 @@
 
 # Keys, databases and the generated config of `AUTH=1 ./dev.sh`: throw-away.
 /.dev-auth/
+/ui/e2e/.results/
+/ui/playwright-report/

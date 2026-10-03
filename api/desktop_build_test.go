@@ -51,14 +51,15 @@ func TestADesktopBuildDoesNotContainTheVerifierAndRefusesTheCloudsConfiguration(
 		t.Fatalf("a desktop build contains %s", verifierLib)
 	}
 
-	// A bucket that cannot be reached, with no credentials: the refusal has to come before
-	// the store is touched, so that is what it says whatever the bucket's state.
+	// A bucket that cannot be reached, no credentials, and a corpus folder that does not exist:
+	// the refusal has to come before anything is opened, so that is what it says whatever the
+	// state of any of them.
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "xkl-workshop-desktop")
 	goTool(t, "build", "-tags", "desktop", "-o", bin, ".")
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, []byte(`listen: "127.0.0.1:0"
-corpus: "`+dir+`"
+corpus: "`+filepath.Join(dir, "no-such-corpus")+`"
 objects:
   catalog: "`+filepath.Join(dir, "catalog.db")+`"
   s3:

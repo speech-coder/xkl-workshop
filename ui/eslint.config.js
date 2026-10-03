@@ -33,7 +33,7 @@ export default ts.config(
 		// svelte-eslint-parser needs the TypeScript parser handed to it for
 		// <script lang="ts"> blocks; without this it stops at the first type
 		// annotation.
-		files: ['**/*.svelte'],
+		files: ['**/*.svelte', '**/*.svelte.ts'],
 		languageOptions: {
 			parserOptions: { parser: ts.parser }
 		}

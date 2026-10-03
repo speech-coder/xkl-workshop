@@ -75,9 +75,9 @@ Before any cloud deployment, the whole cloud shape runs on one machine, with rea
 |---|---|---|
 | L1 | `AUTH=1` mode of `dev.sh`; local `Caddyfile` in `tiny-proxy-ws` and its test that a forged identity header never reaches an upstream (done: tiny-proxy-ws PR #1). The orchestrator's verify mode needs a bucket, not a folder, so the stack also runs a local Garage | Caddy, Mailpit and Garage (Docker) |
 | L2 | `tiny-auth-ui` login card, wired into the SPA: 401 guard, consent step, bypass banner | L1 |
-| L3 | Playwright: the real flow reads the code from Mailpit's API; `dev-user` for ordinary flows; `dev-users` for two-user isolation | L2 |
-| L4 | `api/app` extracted from `package main` (W51); can proceed in parallel | none |
-| L5 | Wails spike on Linux (W51): in-process handler, IPC, `<audio>` Range requests, sidecar | L4 |
+| L3 | Playwright: the real flow reads the code from Mailpit's API; two fresh allowed addresses (`DEV_EMAIL`, `DEV_EMAIL_EXTRA`) for two-user isolation (done: `scripts/e2e.sh`; the consent step is not covered yet) | L2 |
+| L4 | `api/app` extracted from `package main` (W51) (done: `app.New`, `main` is a thin wrapper) | none |
+| L5 | Wails spike on Linux (W51): in-process handler, IPC, `<audio>` Range requests, sidecar (done: `desktop/`; `<audio>` fails through the handler, blob URL works; see its README) | L4 |
 | Later | CI matrix and signing; Resend in production (an account and a verified `officinavoce.it` are the operator's task, not a blocker here); keychain login relay; sync | |
 
 No continuous-integration pipeline is needed for any of L1–L5 (Q42 stands).
