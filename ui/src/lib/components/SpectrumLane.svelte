@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canvasFont } from '../theme/fonts';
 	import type { Peak } from '../api/client';
 	import {
 		binHz,
@@ -136,7 +137,7 @@
 		if (curves.length === 0) return;
 		const { minDb, maxDb } = dbRange(curves);
 
-		g.font = '10px system-ui, sans-serif';
+		g.font = canvasFont(style, '10px', 'ui');
 
 		// --- grid -----------------------------------------------------------
 		g.strokeStyle = read('--tick');

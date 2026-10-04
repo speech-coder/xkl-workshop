@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import { spectrogram, type GramResult } from '../api/client';
 	import {
@@ -210,7 +211,7 @@
 		const nyquist = data.sampleRate / 2;
 		g.strokeStyle = style.getPropertyValue('--tick').trim() || 'rgb(128 128 128 / 0.3)';
 		g.fillStyle = style.getPropertyValue('--muted').trim() || 'rgb(128 128 128)';
-		g.font = '10px system-ui, sans-serif';
+		g.font = canvasFont(style, '10px', 'ui');
 		g.textBaseline = 'bottom';
 		const stepHz = nyquist > 12000 ? 5000 : nyquist > 6000 ? 2000 : 1000;
 		for (let hz = stepHz; hz < nyquist; hz += stepHz) {

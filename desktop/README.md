@@ -1,20 +1,87 @@
-# desktop — the Wails shell (spike)
+# desktop: the Wails shell (W51)
 
-**This is the L5 spike (W51), not the desktop application.** It exists to answer what W51 left
-unverified, on Linux, before the shell is built on. A nested Go module, so Wails never enters
-the server's dependency graph (`../api` is a `replace`).
+The SPA in a native window with the orchestrator inside the same process. The window's asset
+handler is the SPA's files and, under `/api/`, `api/app`'s handler called directly, so **no
+port is opened for the app**. A nested Go module, so Wails never enters the server's
+dependency graph (`../api` is a `replace`). Linux only so far, and not yet an application:
+no packaging, signing, keychain or cloud sign-in.
 
 ```sh
-cd desktop
-go build -tags desktop,purego -o /tmp/spike .          # no cgo, no GTK headers needed
-SPIKE_OUT=/tmp/spike.json /tmp/spike                   # opens a window, runs, writes the report, exits
+desktop/build.sh                        # SPA into desktop/web, then the binary (no cgo, no GTK headers)
+desktop/xkl-workshop-desktop            # data in $XDG_DATA_HOME/xkl-workshop (corpus/, objects/, catalog.db)
+desktop/xkl-workshop-desktop -data D -ui ../ui/build     # another folder; the SPA from a folder, not the embedded copy
+desktop/check.sh                        # the real SPA in the real window, checked (below)
 ```
 
-It mounts `api/app`'s handler in-process as the Wails asset handler (no port), opens one
-window whose page asks each question and reports what it saw, starts `xkl-ws` from
-`$WS_DIR` (default `~/xkl-ws`) if it is built, and stops it when
-the window closes. `-tags desktop` leaves the cloud identity out (W51); `-tags purego` is
-Wails' own switch for its library-loading Linux backend. A window needs a display (WSLg works).
+- `main.go` is the shell. `ui.go` serves the built SPA (a file as itself, any other path as `index.html`).
+  `sidecar/` starts and stops `xkl-ws` (from `$WS_DIR`, default `~/xkl-ws`, if built) and ends it with the shell,
+  even on `kill -9` (Linux). `spike/` is the earlier experiment (below); `-tags desktop` leaves the cloud
+  identity out; `-tags purego` is Wails' library-loading Linux backend. A window needs a display (WSLg works).
+- **Audio.** WebKitGTK will not play `<audio>` from the shell's own scheme (below), so the SPA fetches the bytes
+  into a `blob:` URL on the first play wherever the page is not served over http(s)
+  (`ui/src/lib/audio/source.ts`, used by `WaveformLane`). In a browser nothing changes.
+
+## The one port: `xkl-ws`
+
+The app itself opens no port, but the DSP sidecar does. It has no authentication and reads the `file://` URI a
+caller gives it, so it must not be reachable from the network, and it must not depend on a port some other local
+service may already hold. So the shell:
+
+- picks a **free loopback port** itself (`sidecar.FreePort`) and starts `xkl-ws` with **`--listen 127.0.0.1:N --config
+  <checkout>/config/config.yaml`** (`sidecar.StartLoopback`). `--listen` listens on `127.0.0.1:N` whatever the
+  config file says, so nothing is written anywhere and the checkout's own listener address (and a service already on
+  3000) does not matter. This needs an `xkl-ws` built with `--listen` (xkl-ws branch `listen-argument`); an older one
+  ignores the argument, and the shell's error says so and what the sidecar printed;
+- tries again with another port, up to three times, if the sidecar dies while starting (the gap between choosing a
+  port and binding it);
+- then **checks** that nothing answers on this machine's other addresses (`sidecar.RequireLoopbackOnly`) and refuses
+  to run if something does, in case a build ignored the argument in a way that exposed it.
+
+`check.sh` starts a stand-in web service on port 3000 first, as a developer's machine often has one. (`spike/` still
+uses 3000.) On a server the same flag takes the address from its unit file (`--listen 127.0.0.1:<port>`, or `0.0.0.0:<port>` when that is meant): see
+`docs/deployment-vps.md`.
+
+Loopback is not the same as private: other programs on this machine can still call the sidecar (and, in principle, so
+can a web page in the user's browser; not tried). Closing that needs a Unix socket or stdio instead of TCP, or a launch
+token like the orchestrator's guard (design 02). Not done.
+
+## What it looks like
+
+![The SPA in the desktop shell on Linux](../docs/screenshot-desktop.png)
+
+The real SPA in the shell (Ubuntu 26.04, WSLg, WebKitGTK 2.52.6, 1280x860, Sand theme, 2026-11-14), on a synthetic
+2.5 s vowel-like sound whose pitch glides from 130 to 210 Hz, so the jagged start of the F0 line is the sound's,
+not the app's. Taken with `GDK_BACKEND=x11` and `xwd -id <window>`, because the default Wayland window cannot be
+captured with the tools installed here. The design matches `docs/screenshot-2.png` (an older build, still named
+"xklab", on another recording and zoom: compared by eye, not pixel by pixel).
+
+One difference to know about: the header reads `16000 Hz`, where that screenshot reads `44,100 Hz`. The page formats
+numbers with the system locale, and this machine has only `C.UTF-8`, which has no digit grouping. A normal locale
+should group them; that was not tried. Not captured: the Light and Dark themes, other window sizes, a click on a lane.
+
+## `check.sh`: the real SPA in the real window
+
+Builds `ui/build`, writes a 4 s tone into a throwaway data folder, runs the shell with `-check`, which injects a
+script into the page. The script looks at the page as a person would, presses **P** (play all) as a key, and posts
+what it saw. Checked: served from `wails://`; no login card and no sign-out button (the desktop has no sign-in);
+the recording is listed; analysed through `xkl-ws` (the header shows `4.00 s`, the page's default is 1 s); no error
+on the page; the audio element has no source until the first play, then a `blob:` one, is playing, no media
+error. Broken on purpose, it fails: the audio adapter off (the element gets the `wails://` URL), the page deciding
+it is signed out, and no `xkl-ws`. It refuses to run if port 3000 is taken, because a stray `xkl-ws` there would
+be mistaken for the sidecar (that happened while this was written: see the PR).
+
+**Not checked:** a person pressing keys (the key is dispatched by script); **sound**: playback advanced, nothing
+was heard; the in-app look (no screenshot was taken); long recordings; first-press latency through the blob
+fetch; what a second window does; packaging, an installer, a data folder chosen by the user.
+
+# The spike (`spike/`)
+
+The experiment that settled what W51 left open, kept because `spike/check.sh` still shows whether the findings hold
+(including the recorded `<audio>` failure: if it starts to work, the blob adapter may no longer be needed).
+
+```sh
+go build -tags desktop,purego -o /tmp/spike ./spike && SPIKE_OUT=/tmp/spike.json /tmp/spike    # or: spike/check.sh
+```
 
 ## What was found (2026-11-13, Ubuntu 26.04 under WSL2/WSLg, Go 1.27.3, Wails v3.1.0, WebKitGTK 2.52.6)
 

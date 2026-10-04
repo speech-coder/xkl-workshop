@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import {
 		traceRange,
@@ -124,7 +125,7 @@
 		// column added beside it would push this track out of line with all
 		// the others.
 		if (tickColour) {
-			g.font = '10px system-ui, sans-serif';
+			g.font = canvasFont(style, '10px', 'ui');
 			g.textBaseline = 'middle';
 			g.lineWidth = 1;
 			for (const v of traceTicks(min, max, tickCountFor(height))) {

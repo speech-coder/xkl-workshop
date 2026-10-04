@@ -1,105 +1,37 @@
-// A spike, not the desktop application (W51, L5): it shows whether the orchestrator's
-// handler can be mounted in-process as a Wails asset handler, whether the page can call Go
-// over Wails' IPC, and whether an <audio> element can play and seek through that handler
-// with Range requests. It runs one page that checks each and reports as JSON, then exits.
+// The desktop shell (W51): the SPA in a native window, and the orchestrator inside the same
+// process. No port is opened for the app: the window's asset handler is the SPA's files and,
+// under /api/, the orchestrator's handler (package app) called directly.
 //
-//	go build -tags desktop,purego -o spike . && SPIKE_OUT=/tmp/spike.json ./spike
+//	desktop/build.sh                  build the SPA into the binary, then the binary
+//	./xkl-workshop-desktop            run it on the default data folder
+//	./xkl-workshop-desktop -data D -ui ../ui/build -check out.json    (see selfcheck.go)
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"encoding/json"
+	"embed"
+	"flag"
+	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
-	"math"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
-	"sync"
+	"runtime"
 	"time"
 
 	"github.com/speech-coder/xkl-workshop/api/app"
 	"github.com/speech-coder/xkl-workshop/api/config"
+	"github.com/speech-coder/xkl-workshop/desktop/sidecar"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Spike is the Go side the page calls over IPC.
-type Spike struct {
-	app *application.App
-	out string
-
-	mu       sync.Mutex
-	requests []seen
-}
-
-type seen struct {
-	Method, Path, Range string
-	Status              int
-}
-
-// Ping proves a call from the page reaches Go and comes back with a value.
-func (s *Spike) Ping(name string) string { return "pong:" + name }
-
-// Report receives the page's results, adds what the handler saw, writes them and quits.
-func (s *Spike) Report(page string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var res map[string]any
-	if err := json.Unmarshal([]byte(page), &res); err != nil {
-		res = map[string]any{"unparsable": page}
-	}
-	res["handler_saw"] = s.requests
-	b, _ := json.MarshalIndent(res, "", "  ")
-	if err := os.WriteFile(s.out, b, 0o600); err != nil {
-		log.Println("write report:", err)
-	}
-	go s.app.Quit()
-}
-
-// recorder notes every request the in-process handler answers, with its status.
-type recorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *recorder) WriteHeader(c int) { r.status = c; r.ResponseWriter.WriteHeader(c) }
-func (r *recorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (s *Spike) note(r *http.Request, what string) {
-	s.mu.Lock()
-	s.requests = append(s.requests, seen{r.Method, r.URL.Path + " (" + what + ")", r.Header.Get("Range"), 0})
-	s.mu.Unlock()
-}
-
-// toneWAV is secs seconds of a 440 Hz sine, 16-bit mono.
-func toneWAV(secs, rate int) []byte {
-	n := secs * rate
-	b := make([]byte, 44+n*2)
-	copy(b[0:], "RIFF")
-	binary.LittleEndian.PutUint32(b[4:], uint32(36+n*2))
-	copy(b[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(b[16:], 16)
-	binary.LittleEndian.PutUint16(b[20:], 1)
-	binary.LittleEndian.PutUint16(b[22:], 1)
-	binary.LittleEndian.PutUint32(b[24:], uint32(rate))
-	binary.LittleEndian.PutUint32(b[28:], uint32(rate*2))
-	binary.LittleEndian.PutUint16(b[32:], 2)
-	binary.LittleEndian.PutUint16(b[34:], 16)
-	copy(b[36:], "data")
-	binary.LittleEndian.PutUint32(b[40:], uint32(n*2))
-	for i := 0; i < n; i++ {
-		binary.LittleEndian.PutUint16(b[44+i*2:], uint16(int16(math.Sin(2*math.Pi*440*float64(i)/float64(rate))*12000)))
-	}
-	return b
-}
+// web is the built SPA, copied here by build.sh. A binary built without it says so on its
+// first page rather than failing to compile.
+//
+//go:embed all:web
+var web embed.FS
 
 func main() {
 	if err := run(); err != nil {
@@ -108,121 +40,112 @@ func main() {
 }
 
 func run() error {
-	out := os.Getenv("SPIKE_OUT")
-	if out == "" {
-		out = filepath.Join(os.TempDir(), "spike.json")
-	}
-	dir, err := os.MkdirTemp("", "xkl-spike-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
+	data := flag.String("data", defaultData(), "folder for this user's corpus, objects and catalog")
+	uiDir := flag.String("ui", "", "serve the SPA from this folder (ui/build) instead of the embedded copy")
+	check := flag.String("check", "", "run the self-check inside the window, write its report here, and exit")
+	flag.Parse()
 
-	// The desktop's shape: a folder, one fixed user, no port, no guard (nothing listens).
+	var site fs.FS
+	if *uiDir != "" {
+		site = os.DirFS(*uiDir)
+	} else {
+		sub, err := fs.Sub(web, "web")
+		if err != nil {
+			return err
+		}
+		site = sub
+	}
+
 	cfg := config.Default()
-	cfg.Corpus = dir
-	cfg.Objects.Root = filepath.Join(dir, "objects")
-	cfg.Objects.Catalog = filepath.Join(dir, "catalog.db")
-	cfg.Objects.DevUser = "me"
-	cfg.Desktop.Guard = "off"
+	cfg.Corpus = filepath.Join(*data, "corpus")
+	cfg.Objects.Root = filepath.Join(*data, "objects")
+	cfg.Objects.Catalog = filepath.Join(*data, "catalog.db")
+	cfg.Objects.DevUser = "me" // the desktop has one user (design 02)
+	cfg.Desktop.Guard = "off"  // nothing listens, so there is nothing to guard
+	for _, d := range []string{cfg.Corpus, cfg.Objects.Root} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// xkl-ws, if it is built where the other tools expect it: started here, registered with
-	// the orchestrator as dev.sh does, and stopped when the window closes.
-	var side *sidecar
+
+	// xkl-ws, the DSP service, as a sidecar of this process (W2, W51): started here, stopped
+	// with the window, and ended by the operating system if this process is killed (Linux).
+	var side *sidecar.Sidecar
 	wsDir := os.Getenv("WS_DIR")
 	if wsDir == "" {
 		wsDir = filepath.Join(os.Getenv("HOME"), "xkl-ws")
 	}
-	if bin := filepath.Join(wsDir, "build", "xkl-ws"); exists(bin) {
-		side, err = startSidecar(ctx, wsDir, bin, "http://127.0.0.1:3000/health")
-		if err != nil {
+	var sidePort int
+	if bin := filepath.Join(wsDir, "build", "xkl-ws"); sidecar.Exists(bin) {
+		var err error
+		// On a free loopback port of our own choosing, so another service holding 3000 (or any
+		// fixed port) cannot collide with it or be mistaken for it: the sidecar runs from a
+		// private copy of its config that names the port.
+		if side, sidePort, err = sidecar.StartLoopback(ctx, wsDir, bin); err != nil {
 			return err
 		}
-		defer side.stop() // from here every way out of run ends the sidecar
-		cfg.Services = []config.Service{{Name: "xkl-ws", BaseURL: "http://127.0.0.1:3000", Health: "/health"}}
-		cfg.CapabilitiesRefresh = time.Second
+		cfg.Services = []config.Service{{Name: "xkl-ws", BaseURL: fmt.Sprintf("http://127.0.0.1:%d", sidePort), Health: "/health"}}
+		cfg.CapabilitiesRefresh = 2 * time.Second
+	} else {
+		log.Printf("xkl-ws is not built at %s: the app opens, but analysis is unavailable", bin)
 	}
-	orch, err := app.New(ctx, cfg, app.Options{Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))})
+	if side != nil {
+		defer side.Stop() // from here every way out of run ends the sidecar
+		// The sidecar has no authentication and reads the file:// URI it is given: confirm that
+		// nothing on this machine's other addresses answers on its port, however it came to be.
+		if err := sidecar.RequireLoopbackOnly(sidePort); err != nil {
+			return err
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	orch, err := app.New(ctx, cfg, app.Options{Log: logger})
 	if err != nil {
 		return err
 	}
 	defer orch.Close()
 
-	spike := &Spike{out: out}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	})
-	// The same tone served by plain handlers, to tell what in the path matters: one that
-	// answers Range requests (206) and one that ignores them (always 200, whole body).
-	tone := toneWAV(5, 16000)
-	mux.HandleFunc("GET /spike/ranged.wav", func(w http.ResponseWriter, r *http.Request) {
-		spike.note(r, "ranged")
-		http.ServeContent(w, r, "tone.wav", time.Time{}, bytes.NewReader(tone))
-	})
-	mux.HandleFunc("GET /spike/whole.wav", func(w http.ResponseWriter, r *http.Request) {
-		spike.note(r, "whole")
-		w.Header().Set("Content-Type", "audio/wav")
-		w.Header().Set("Content-Length", strconv.Itoa(len(tone)))
-		_, _ = w.Write(tone)
-	})
-	// The alternative to test: a loopback server for audio only, on a random port, answering
-	// nothing without this run's token. (It is a port; the point of the spike's first half is
-	// that the application needs none, so this is only worth it if nothing else plays.)
-	token := "spike-token"
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	go func() {
-		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("t") != token {
-				http.Error(w, "no", http.StatusForbidden)
-				return
-			}
-			spike.note(r, "loopback")
-			http.ServeContent(w, r, "tone.wav", time.Time{}, bytes.NewReader(tone))
-		}))
-	}()
-	mux.HandleFunc("GET /spike/loopback", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("http://" + ln.Addr().String() + "/tone.wav?t=" + token))
-	})
-	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &recorder{ResponseWriter: w, status: 200}
-		orch.Handler.ServeHTTP(rec, r)
-		spike.mu.Lock()
-		spike.requests = append(spike.requests, seen{r.Method, r.URL.Path, r.Header.Get("Range"), rec.status})
-		spike.mu.Unlock()
-	}))
+	mux.Handle("/api/", orch.Handler)
+	mux.Handle("/", spa(site))
 
+	opts := application.WebviewWindowOptions{Title: "XKL Workshop", Width: 1280, Height: 860, URL: "/"}
+	var quit func()
+	if *check != "" {
+		opts.JS = selfCheckScript
+		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }))
+	}
 	wails := application.New(application.Options{
-		Name:     "xkl-workshop spike",
-		Services: []application.Service{application.NewService(spike)},
-		Assets:   application.AssetOptions{Handler: mux},
+		Name:   "XKL Workshop",
+		Assets: application.AssetOptions{Handler: mux},
 	})
-	spike.app = wails
-	wails.Window.NewWithOptions(application.WebviewWindowOptions{Title: "spike", Width: 640, Height: 480, URL: "/"})
+	quit = wails.Quit
+	wails.Window.NewWithOptions(opts)
 
-	// A spike that hangs is no answer: say so and stop.
-	go func() {
-		time.Sleep(90 * time.Second)
-		_ = os.WriteFile(out, []byte(`{"error":"the page never reported within 90 s"}`), 0o600)
-		wails.Quit()
-	}()
-	runErr := wails.Run()
-	if side != nil {
-		gone := side.stop()
-		_, portErr := http.Get("http://127.0.0.1:3000/health")
-		if b, err := os.ReadFile(out); err == nil {
-			var res map[string]any
-			if json.Unmarshal(b, &res) == nil {
-				res["sidecar_stopped_with_the_window"] = map[string]any{"process_gone": gone, "port_closed": portErr != nil}
-				b, _ = json.MarshalIndent(res, "", "  ")
-				_ = os.WriteFile(out, b, 0o600)
-			}
-		}
+	if *check != "" { // a check that hangs is no answer
+		go func() {
+			time.Sleep(60 * time.Second)
+			writeReport(*check, `{"error":"the page never reported within 60 s"}`)
+			wails.Quit()
+		}()
 	}
-	return runErr
+	return wails.Run()
+}
+
+// defaultData is where this user's files go: XDG's data home on Linux, the platform's
+// per-user config folder elsewhere.
+func defaultData() string {
+	if runtime.GOOS == "linux" {
+		if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+			return filepath.Join(x, "xkl-workshop")
+		}
+		return filepath.Join(os.Getenv("HOME"), ".local", "share", "xkl-workshop")
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = "."
+	}
+	return filepath.Join(d, "xkl-workshop")
 }

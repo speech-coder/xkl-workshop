@@ -168,7 +168,7 @@ listen: "127.0.0.1:$API_PORT"
 corpus: "$WORKSHOP/corpus"
 services:
   - name: xkl-ws
-    base_url: "http://localhost:$WS_PORT"
+    base_url: "http://127.0.0.1:$WS_PORT"
     health: "/health"
 capabilities_refresh: 5s
 service_timeout: 30s
@@ -269,7 +269,7 @@ printf '%sdev: logs -> %s (ws=%s api=%s ui=%s)%s\n' \
 # at startup and then on a timer; starting it before xkl-ws answers means
 # "no DSP service is reachable" until the next refresh.
 start ws "$c_ws" "$WS_DIR" "$WS_LOG_LEVEL" ./build/xkl-ws
-wait_for "http://localhost:$WS_PORT/health" xkl-ws
+wait_for "http://127.0.0.1:$WS_PORT/health" xkl-ws
 
 start api "$c_api" "$WORKSHOP/api" "$API_LOG_LEVEL" ./xkl-workshop -config "$API_CONFIG"
 wait_for "http://localhost:$API_PORT/api/health" orchestrator

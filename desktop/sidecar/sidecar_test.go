@@ -1,9 +1,9 @@
 //go:build linux
 
 // These tests rely on /proc, pgrep and the Linux parent-death signal; the other platforms'
-// behaviour is not implemented yet (see README.md), so there is nothing here for them to run.
+// behaviour is not implemented yet (see ../README.md), so there is nothing here for them to run.
 
-package main
+package sidecar
 
 import (
 	"bufio"
@@ -119,7 +119,7 @@ func TestStopEndsTheSidecarAndItsProcessGroup(t *testing.T) {
 	}
 	time.Sleep(200 * time.Millisecond)
 	pid := s.cmd.Process.Pid
-	if !s.stop() {
+	if !s.Stop() {
 		t.Fatal("stop reported the process still there")
 	}
 	if !waitGone(pid, 2*time.Second) {
@@ -134,7 +134,7 @@ func TestStopEndsTheSidecarAndItsProcessGroup(t *testing.T) {
 // its thread and then finished takes the thread with it; the sidecar must not go with it.
 func TestTheSidecarOutlivesTheThreadThatAskedForIt(t *testing.T) {
 	type res struct {
-		s   *sidecar
+		s   *Sidecar
 		err error
 	}
 	got := make(chan res)
@@ -147,7 +147,7 @@ func TestTheSidecarOutlivesTheThreadThatAskedForIt(t *testing.T) {
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	defer r.s.stop()
+	defer r.s.Stop()
 	time.Sleep(700 * time.Millisecond) // time for the thread to be gone and a wrongly-armed signal to land
 	if !alive(r.s.cmd.Process.Pid) {
 		t.Fatal("the sidecar ended when the thread that started it did")

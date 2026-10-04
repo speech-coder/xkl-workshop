@@ -154,6 +154,7 @@ Items marked **(decide first)** block other work.
 
 - **Q39. Entering IPA.** A symbol palette, search by name, X-SAMPA conversion, or a mix? Which font for full IPA coverage?
   Answer: We should support choosing the symbol from the alphabet, choosing either X-Sampa or IPA. A corpus must use one or the other, not both. 
+  Follow-up 2026-11-14 (W52): the font is **Charis SIL**, bundled; X-SAMPA first, IPA or X-SAMPA as a user setting when settings exist.
 
 
 - **Q40. After someone edits a file in Praat,** annotation ids are re-matched by tier, start and end, then label; unmatched ones become new or are kept as removed, and a report is shown. Agree?

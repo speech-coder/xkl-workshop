@@ -95,7 +95,7 @@ cd ~/xkl-ws && cmake -S . -B build && cmake --build build -j
 cd ~/xkl-ws && ./tests/run-all.sh
 ```
 
-The whole stack needs three processes: `xkl-ws` on `:3000`, this orchestrator
+The whole stack needs three processes: `xkl-ws` on `127.0.0.1:3000` (loopback only), this orchestrator
 on `:8080`, and Vite on `:5173` in development. In production the Go binary
 serves the built SPA and there is no Vite.
 

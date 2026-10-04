@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import type { DecodedAudio } from '../waveform/decode';
 	import {
@@ -85,7 +86,7 @@
 		const peak = Math.max(decoded?.peak ?? 1, 0.02);
 		const toY = (v: number) => mid - (v / peak) * (mid - 10);
 
-		g.font = '10px system-ui, sans-serif';
+		g.font = canvasFont(style, '10px', 'ui');
 		g.textBaseline = 'middle';
 		for (const value of amplitudeTicks(xklAmplitude(peak))) {
 			const y = toY(value / xklAmplitude(1));

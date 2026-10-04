@@ -35,7 +35,7 @@ startup, so `xkl-ws` being up first means analyzers appear immediately rather
 than after the next refresh.
 
 ```sh
-cd ~/xkl-ws           && ./build/xkl-ws                      # DSP,          :3000
+cd ~/xkl-ws           && ./build/xkl-ws                      # DSP,          127.0.0.1:3000 (loopback only)
 cd ~/xkl-workshop/api && ./xkl-workshop -config config.yaml  # orchestrator, :8080
 cd ~/xkl-workshop/ui  && bun run dev                         # SPA (Vite),   :5173
 ```

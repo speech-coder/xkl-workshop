@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import { marks, at, type TierPoint } from '../tiers/points';
 	import StepButtons from './StepButtons.svelte';
@@ -86,7 +87,7 @@
 		const muted = style.getPropertyValue('--muted').trim();
 		const cursorColour = style.getPropertyValue('--wave-cursor').trim();
 
-		g.font = '10px system-ui, sans-serif';
+		g.font = canvasFont(style, '10px', 'annotation');
 		g.textBaseline = 'alphabetic';
 		g.textAlign = 'left';
 

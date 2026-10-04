@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The palette, loaded once for the whole app. Nothing below this point
 	// hardcodes a colour.
+	import '$lib/theme/fonts.css';
 	import '$lib/theme/theme.css';
 	import AuthGate from '$lib/auth/AuthGate.svelte';
 

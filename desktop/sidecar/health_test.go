@@ -1,4 +1,4 @@
-package main
+package sidecar
 
 import (
 	"context"
@@ -29,9 +29,9 @@ func TestStartingASidecarWhoseHealthRouteNeverAnswersEndsWithTheContext(t *testi
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		s, err := startSidecar(ctx, "", "yes", "http://"+ln.Addr().String()+"/health")
+		s, err := Start(ctx, "", "yes", "http://"+ln.Addr().String()+"/health")
 		if err == nil {
-			s.stop()
+			s.Stop()
 		}
 		done <- err
 	}()

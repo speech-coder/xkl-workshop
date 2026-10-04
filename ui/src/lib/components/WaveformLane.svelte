@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { canvasFont } from '../theme/fonts';
+	import { onDestroy, onMount } from 'svelte';
+	import { createBlobSource, needsBlobSource } from '../audio/source';
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
 	import type { DecodedAudio } from '../waveform/decode';
 	import {
@@ -134,7 +136,7 @@
 		const toY = (v: number) => mid - (v / peak) * (mid - 10);
 
 		// --- amplitude grid, in xkl units (help.h:37) -----------------------
-		g.font = '10px system-ui, sans-serif';
+		g.font = canvasFont(getComputedStyle(el), '10px', 'ui');
 		g.textBaseline = 'middle';
 		for (const value of amplitudeTicks(xklAmplitude(peak))) {
 			const y = toY(value / xklAmplitude(1));
@@ -235,23 +237,53 @@
 		return () => window.removeEventListener('resize', onResize);
 	});
 
-	/** Playback. A plain audio element: the canvas draws, this makes sound. */
+	/**
+	 * Playback. A plain audio element: the canvas draws, this makes sound.
+	 *
+	 * In a browser the element streams `audioUrl` itself. Where the page is not served over
+	 * http (the desktop shell) the element cannot play from the page's own scheme, so the
+	 * bytes are fetched into a blob URL on the first play and the element is pointed at that
+	 * (see audio/source.ts). The first press then waits for the fetch; later ones do not.
+	 */
+	const blobMode = needsBlobSource();
+	const blobs = createBlobSource();
+	onDestroy(() => blobs.release());
+	$effect(() => {
+		void audioUrl; // another recording: drop the bytes of the last one
+		blobs.release();
+	});
+
+	function withSource(go: (a: HTMLAudioElement) => void) {
+		const el = audio;
+		if (!el) return;
+		if (!blobMode) return go(el);
+		const wanted = audioUrl;
+		blobs.load(wanted).then(
+			(objectUrl) => {
+				if (wanted !== audioUrl) return; // the person moved on while it loaded
+				if (el.src !== objectUrl) el.src = objectUrl;
+				go(el);
+			},
+			(e) => console.error(e)
+		);
+	}
+
 	export function playPause() {
-		if (!audio) return;
-		if (audio.paused) audio.play();
-		else audio.pause();
+		withSource((a) => (a.paused ? a.play() : a.pause()));
 	}
 	export function playAll() {
-		if (!audio) return;
-		stopAt = null;
-		audio.currentTime = 0;
-		audio.play();
+		withSource((a) => {
+			stopAt = null;
+			a.currentTime = 0;
+			a.play();
+		});
 	}
 	export function playRegion(startSample: number, endSample: number) {
-		if (!audio) return;
-		stopAt = endSample / timeline.sampleRate;
-		audio.currentTime = startSample / timeline.sampleRate;
-		audio.play();
+		withSource((a) => {
+			stopAt = endSample / timeline.sampleRate;
+			a.currentTime = startSample / timeline.sampleRate;
+			a.play();
+		});
 	}
 	export function stop() {
 		if (!audio) return;
@@ -273,7 +305,7 @@
      it, and an eager audio element fetched it twice more - a range probe and
      the whole thing - for a playback that may never happen. It loads on the
      first p, P or space instead. -->
-<audio bind:this={audio} src={audioUrl} preload="none" ontimeupdate={onTimeUpdate}></audio>
+<audio bind:this={audio} src={blobMode ? undefined : audioUrl} preload="none" ontimeupdate={onTimeUpdate}></audio>
 
 <div class="lane" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>

@@ -47,3 +47,8 @@
 /.dev-auth/
 /ui/e2e/.results/
 /ui/playwright-report/
+
+# The desktop shell: the SPA is copied in by desktop/build.sh, and the binary is built there.
+/desktop/web/*
+!/desktop/web/.gitkeep
+/desktop/xkl-workshop-desktop

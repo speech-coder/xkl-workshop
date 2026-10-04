@@ -136,6 +136,7 @@
 		background: var(--surface-sunken);
 		color: var(--muted);
 		font: inherit;
+		font-family: var(--font-code);
 		font-size: 0.72rem;
 		font-variant-numeric: tabular-nums;
 		text-align: center;

@@ -78,3 +78,14 @@ Notes:
 - The browser is a download, not part of the repository; CI must run the same install step.
 - Playwright is pinned by `bun.lock`; each Playwright release expects its own browser build, so
   rerun `bun run e2e:install` after updating it.
+
+## Fonts
+
+Three bundled families, as CSS tokens (`src/lib/theme/fonts.css`): `--font-ui` IBM Plex Sans, `--font-annotation` Charis SIL
+(tier labels), `--font-code` Lilex (key names). Charis SIL is also the fallback in every stack, because it is the one
+that has the IPA symbols (W52). The files in `static/fonts` are unmodified upstream builds (OFL 1.1); `NOTICE.md` there
+has the sources and checksums, and `src/lib/theme/fonts.test.ts` fails if a file changes, if a stack can no longer show
+every IPA symbol, or if a canvas lane sets a font by hand instead of reading the token. A canvas takes its font as a
+string, so lanes use `canvasFont(style, size, role)`, and the route redraws them when a face finishes loading.
+
+![Tiers in IPA and X-SAMPA, in the desktop shell](../docs/screenshot-desktop-fonts.png)

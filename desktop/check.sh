@@ -1,38 +1,77 @@
 #!/usr/bin/env bash
 #
-# Runs the spike and checks its report against what README.md records. Needs a display.
-# Exit 0 only if every recorded finding still holds, including the recorded FAILURE of
-# <audio> through the asset handler: if that starts working (a newer WebKitGTK or Wails),
-# this says so, and the blob-URL workaround may no longer be needed.
+# Runs the real SPA in the real shell window and checks what the page saw: it opens signed-in
+# with no login card, lists the recording, analyses it through xkl-ws, and plays it from a blob
+# URL (the audio adapter, ui/src/lib/audio). Needs a display and xkl-ws built (WS_DIR, default
+# ~/xkl-ws) from a version that takes --listen (the shell passes it). Builds ui/build first unless NO_UI_BUILD=1. Exit 0 only if every check held.
 set -uo pipefail
 cd "$(dirname "$0")"
-out=$(mktemp); trap 'rm -f "$out"' EXIT
-go build -tags desktop,purego -o "$out.bin" . || exit 1
-SPIKE_OUT=$out timeout 120 "$out.bin" >/dev/null 2>&1; rm -f "$out.bin"
-python3 -I - "$out" <<'E2'
-import json, sys
+# Another local web service on port 3000, as a developer's machine often has. The sidecar no
+# longer uses a fixed port, so this must make no difference; with the old fixed 3000 it would
+# have collided, or been mistaken for the sidecar. If 3000 is already taken, that is the decoy.
+decoy=""
+if ! (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
+	python3 -I -m http.server 3000 --bind 127.0.0.1 >/dev/null 2>&1 &
+	decoy=$!
+	for _ in $(seq 1 30); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && break; sleep 0.1; done
+fi
+trap '[[ -n ${decoy:-} ]] && kill "$decoy" 2>/dev/null; rm -rf "${tmp:-/nonexistent-no-tmp}"' EXIT
+[[ ${NO_UI_BUILD:-} == 1 ]] || (cd ../ui && bun run build >/dev/null 2>&1) || { echo "the SPA did not build" >&2; exit 1; }
+tmp=$(mktemp -d)
+go build -tags desktop,purego -o "$tmp/shell" . || exit 1
+mkdir -p "$tmp/data/corpus"
+python3 -I - "$tmp/data/corpus/tone.wav" <<'E2'
+import sys, wave, struct, math
+w = wave.open(sys.argv[1], 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b''.join(struct.pack('<h', int(12000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(16000 * 4))); w.close()
+E2
+# The annotations: an IPA tier (with combining marks) and its X-SAMPA twin, as Praat would write them.
+python3 -I - "$tmp/data/corpus/tone.TextGrid" <<'E2'
+import sys
+tiers = [("ipa", ["ʃ", "ɛ", "tʰɪŋ", "b̥ɐ̃ʲ", "ɑ", "a", "ˈfɔːnətɪk", "kʷa˥˩"]),
+         ("xsampa", ["S", "E", "t_hIN", "b_06~_j", "A", "a", "\"fO:n@tIk", "k_wa_T"])]
+out = ['File type = "ooTextFile"', 'Object class = "TextGrid"', '', 'xmin = 0 ', 'xmax = 4 ', 'tiers? <exists> ', 'size = %d ' % len(tiers), 'item []: ']
+for i, (name, labels) in enumerate(tiers, 1):
+    out += ['    item [%d]:' % i, '        class = "IntervalTier" ', '        name = "%s" ' % name, '        xmin = 0 ', '        xmax = 4 ', '        intervals: size = %d ' % len(labels)]
+    for j, lab in enumerate(labels, 1):
+        out += ['        intervals [%d]:' % j, '            xmin = %s ' % ((j - 1) * 0.5), '            xmax = %s ' % (j * 0.5), '            text = "%s" ' % lab.replace('"', '""')]
+open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+E2
+timeout 90 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
+[[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
+# Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
+if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
+export DECOY
+python3 -I - "$tmp/report.json" <<'E2'
+import json, os, sys
 d = json.load(open(sys.argv[1]))
-a = lambda k: d.get(k) or {}
+a = d.get("audio") or {}
+timed = [k for k in d if k.endswith("_timed_out")]
+pw = d.get("probe_widths") or {}
 checks = [
-  ("IPC reaches Go",                         d.get("ipc_ping") == "pong:hello"),
-  ("handler answers a GET in-process",       a("fetch_health").get("status") == 200),
-  ("handler takes a 160 KB PUT",             a("put_blob").get("status") == 201),
-  ("handler answers a Range with 206",       a("fetch_range").get("status") == 206),
-  ("audio via blob URL plays and seeks",     abs(a("audio_fetch_into_blob_url").get("afterSeek", 0) - 3.5) < 0.1),
-  ("audio via loopback http plays",          a("audio_loopback_http").get("duration") == 5),
-  # The recorded limitation is WebKit's "source not supported" (media error code 4), not any failure:
-  # a 404 or a timeout from a broken route must not be taken for it.
-  # And the handler really answered the element's own request (a Range other than the page's
-  # own 0-99 fetch, with 200 or 206): a 404 also ends in code 4, and is not this limitation.
-  ("RECORDED FAILURE: audio via handler (code 4)", "audio error code 4" in str(a("audio_through_handler").get("error", ""))),
-  ("  ...after the handler answered the element's request fine", any(
-      r["Path"] == "/api/store/blobs/spike/tone.wav" and r["Range"] not in ("", "bytes=0-99") and r["Status"] in (200, 206)
-      for r in d.get("handler_saw", []))),
-  ("sidecar listed by the orchestrator",     bool(a("sidecar_via_orchestrator").get("services"))) if "sidecar_via_orchestrator" in d else ("sidecar skipped (xkl-ws not built)", True),
-  ("sidecar stopped with the window",        a("sidecar_stopped_with_the_window").get("process_gone") is True) if "sidecar_stopped_with_the_window" in d else ("sidecar skipped", True),
+  ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
+  ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
+  ("no sign-out button",                             d.get("sign_out_shown") is False),
+  ("the recording is listed",                        d.get("recordings") == ["tone"]),
+  ("analysed through xkl-ws (4.00 s shown)",         "4.00 s" in (d.get("meta") or "")),
+  ("no error on the page",                           d.get("page_error") is None and "exception" not in d),
+  ("the element has no source before first play",    d.get("audio_src_before") == ""),
+  ("then plays from a blob URL",                     (d.get("audio_src_after") or "").startswith("blob:")),
+  ("and is playing, with no media error",            a.get("paused") is False and (a.get("currentTime") or 0) > 0.2 and a.get("error") is None),
+  ("another service on port 3000 made no difference", os.environ.get("DECOY") in ("alive", "external")),
+  ("the interface text is in IBM Plex Sans",        (d.get("ui_font") or "").startswith("\"IBM Plex Sans\"")),
+  ("the annotation labels are in Charis SIL",        (d.get("annotation_font") or "").startswith("\"Charis SIL\"")),
+  ("both faces really loaded (not just asked for)",  any(f.startswith("IBM Plex Sans") for f in d.get("loaded_faces", [])) and any(f.startswith("Charis SIL") for f in d.get("loaded_faces", []))),
+  ("the IPA labels are all on the page",             all(x in (d.get("interval_labels") or []) for x in ["ʃ", "ɛ", "tʰɪŋ", "b̥ɐ̃ʲ", "ɑ", "kʷa˥˩", "t_hIN", "S"])),
+  # The fallback itself: Plex has none of these symbols, so text in the UI stack must be measured
+  # exactly as Charis alone; if the system's font had taken over it would not be (a few px apart).
+  ("IPA in the UI stack falls back to Charis SIL",   abs(pw.get("ui_stack", -1) - pw.get("charis_alone", -2)) < 0.5),
+  ("...and not to the system's generic font",        abs(pw.get("ui_stack", 0) - pw.get("generic", 0)) > 2),
+  ("nothing timed out",                              not timed),
 ]
 bad = 0
 for name, ok in checks:
     print(("ok    " if ok else "FAIL  ") + name); bad += not ok
+if bad: print(json.dumps(d, indent=1))
 sys.exit(1 if bad else 0)
 E2

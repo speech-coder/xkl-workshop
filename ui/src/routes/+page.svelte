@@ -26,6 +26,7 @@
 		type NavState
 	} from '$lib/timeline/keys';
 	import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
+	import { onFontsLoaded } from '$lib/theme/fonts';
 	import {
 		clampScroll,
 		clampZoom,
@@ -234,6 +235,11 @@
 	// The inline script in app.html has already stamped the same value on
 	// <html>, which is what stops a flash of the wrong theme.
 	let themeMode = $state<ThemeMode>(readStoredMode());
+	// What makes a canvas lane redraw that is not data: the theme, and a font face arriving
+	// (text drawn before it did is still in the fallback until something redraws it).
+	let fontsLoaded = $state(0);
+	const drawKey = $derived(`${themeMode}:${fontsLoaded}`);
+	$effect(() => onFontsLoaded(() => fontsLoaded++));
 
 	// No live system-following any more: with the mode always an explicit
 	// ground rather than "whatever the system says", a preference that changed
@@ -856,7 +862,7 @@
 					audioUrl={audioUrl(selected)}
 					{timeline}
 					gutter="{GUTTER_PX}px"
-					themeKey={themeMode}
+					themeKey={drawKey}
 					{decoded}
 					error={decodeError}
 					onTrackWidth={setLaneWidth}
@@ -872,7 +878,7 @@
 					width={laneWidth}
 					{cursorSample}
 					gutter="{GUTTER_PX}px"
-					themeKey={themeMode}
+					themeKey={drawKey}
 					rangeDb={gramRangeDb}
 					windowMs={gramWindowMs}
 				/>
@@ -887,7 +893,7 @@
 					{cursorSample}
 					gutter="{GUTTER_PX}px"
 					unit="dB"
-					themeKey={themeMode}
+					themeKey={drawKey}
 					note={energyLayer ? null : 'No energy layer.'}
 				/>
 
@@ -905,7 +911,7 @@
 					gutter="{GUTTER_PX}px"
 					unit="Hz"
 					gapBelow={0}
-					themeKey={themeMode}
+					themeKey={drawKey}
 					note={f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
 				/>
 
@@ -957,7 +963,7 @@
 								width={laneWidth}
 								{cursorSample}
 								gutter="{GUTTER_PX}px"
-								themeKey={themeMode}
+								themeKey={drawKey}
 								flushTop={i > 0}
 								flushBottom={i < pointTiers.length - 1}
 								active={steppingTier === tier.name}
@@ -1040,7 +1046,7 @@
 					sampleRate={timeline.sampleRate}
 					windowMs={SLICE_WINDOW_MS}
 					gutter="{GUTTER_PX}px"
-					themeKey={themeMode}
+					themeKey={drawKey}
 					note={dftSlice ? null : (sliceNote ?? 'Click a lane to analyse that instant.')}
 				/>
 
@@ -1051,7 +1057,7 @@
 					{cursorSample}
 					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
 					gutter="{GUTTER_PX}px"
-					themeKey={themeMode}
+					themeKey={drawKey}
 				/>
 			</div>
 		</div>
@@ -1162,6 +1168,7 @@
 		border-radius: 3px;
 		background: var(--surface-sunken);
 		font: inherit;
+		font-family: var(--font-code);
 		font-size: 0.75rem;
 	}
 	.help {

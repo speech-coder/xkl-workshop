@@ -22,7 +22,7 @@ corpus: "../corpus"
 # Adding a service is an entry here plus a restart of nothing but itself.
 services:
   - name: xkl-ws
-    base_url: "http://localhost:3000"
+    base_url: "http://127.0.0.1:3000"
     health: "/health"
 
 # A development value. Restarting a DSP service is something that happens every

@@ -55,6 +55,8 @@ const PALETTES = {
 } as const;
 
 const used = new Set<string>();
+// Fonts are not part of a palette: one definition for every theme, in fonts.css.
+const FONT_TOKEN = /^--font-/;
 for (const file of sourceFiles(SRC)) {
 	const text = readFileSync(file, 'utf8');
 	// var(--x) in stylesheets, and read('--x', …) where a canvas needs a string.
@@ -67,6 +69,9 @@ for (const file of sourceFiles(SRC)) {
 	for (const m of text.matchAll(/getPropertyValue\(\s*'(--[a-z0-9-]+)'/g)) used.add(m[1]);
 }
 
+const usedColours = () => [...used].filter((t) => !FONT_TOKEN.test(t));
+const usedFonts = () => [...used].filter((t) => FONT_TOKEN.test(t));
+
 describe('theme tokens', () => {
 	it('finds tokens to check at all', () => {
 		// Guards the test itself: a broken scan would otherwise pass silently.
@@ -76,10 +81,19 @@ describe('theme tokens', () => {
 	for (const [name, selector] of Object.entries(PALETTES)) {
 		it(`${name} defines every token the source uses`, () => {
 			const have = declared(block(css, selector));
-			const missing = [...used].filter((t) => !have.has(t)).sort();
+			const missing = usedColours().filter((t) => !have.has(t)).sort();
 			expect(missing).toEqual([]);
 		});
 	}
+
+	it('every font token the source uses is defined once, for all themes, in fonts.css', () => {
+		const fonts = readFileSync(join(SRC, 'lib', 'theme', 'fonts.css'), 'utf8');
+		const have = declared(block(fonts, ':root'));
+		expect(usedFonts().length).toBeGreaterThan(0);
+		expect(usedFonts().filter((t) => !have.has(t)).sort()).toEqual([]);
+		// ...and not again per palette, where one theme could quietly change the font.
+		expect([...declared(block(css, ':root'))].filter((t) => FONT_TOKEN.test(t))).toEqual([]);
+	});
 
 	it('all three palettes define the same token set', () => {
 		// A token present in dark but not light is the same bug in reverse:

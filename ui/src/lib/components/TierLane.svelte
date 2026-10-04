@@ -191,7 +191,8 @@
 		background: transparent;
 		color: var(--muted);
 		font: inherit;
-		font-size: 0.78rem;
+		font-family: var(--font-annotation);
+		font-size: 0.82rem;
 		font-variant-numeric: tabular-nums;
 		cursor: pointer;
 		overflow: hidden;
