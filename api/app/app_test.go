@@ -1,11 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,4 +166,36 @@ func TestCloseEndsTheBackgroundWorkWhateverContextWasGiven(t *testing.T) {
 	}
 	_ = a.Close()
 	goroutinesBackTo(t, before)
+}
+
+// logged runs New with the desktop's config and returns what it logged, at every level.
+func logged(t *testing.T, o Options) string {
+	t.Helper()
+	var buf bytes.Buffer
+	o.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	o.Getenv = env(nil)
+	a, err := New(context.Background(), desktopConfig(t), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	return buf.String()
+}
+
+// A server that listens says, as a warning, that the object routes are open to the machine;
+// the desktop opens no port, so the same words there would be untrue.
+func TestWarningsThatSayTheRoutesAreReachableAreOnlyForAServerThatListens(t *testing.T) {
+	listening := logged(t, Options{})
+	for _, w := range []string{"no authentication", "are not guarded"} {
+		if !strings.Contains(listening, w) {
+			t.Errorf("a listening server did not warn %q:\n%s", w, listening)
+		}
+	}
+	local := logged(t, Options{NoPort: true})
+	if strings.Contains(local, "level=WARN") {
+		t.Errorf("a server with no port warned:\n%s", local)
+	}
+	if !strings.Contains(local, "no port is opened") {
+		t.Errorf("the fact was not logged at all:\n%s", local)
+	}
 }

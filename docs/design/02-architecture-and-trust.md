@@ -7,7 +7,7 @@ The **orchestrator** is the same Go program in both. What differs is its store a
 | | Desktop (local-first, single user) | Cloud |
 |---|---|---|
 | Who is the user | The person running the app | Authenticated by `tiny-auth-ws` |
-| Store | Local folder `~/.mxklab` (Windows `%USERPROFILE%\.mxklab`) | Garage S3, under `users/<id>/` |
+| Store | Local folder `mxklab` in the platform's per-user data location (W53; first written as `~/.mxklab`) | Garage S3, under `users/<id>/` |
 | Auth service | None. Not hosted on the desktop | `tiny-auth-ws` |
 | Search service | None. Not hosted on the desktop | `tiny-finder-ws` |
 | Analysis | Local `xkl-ws` sidecar | Shared `xkl-ws` |

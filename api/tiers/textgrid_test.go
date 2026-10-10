@@ -1,10 +1,15 @@
 package tiers
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 const sample = `File type = "ooTextFile"
@@ -232,4 +237,114 @@ func TestRealTextGrid(t *testing.T) {
 		}
 	}
 	t.Logf("words: %s", strings.Join(words, " "))
+}
+
+// utf16Of encodes s the way Praat does when a label needs more than Latin-1: with a byte-order
+// mark, in either byte order.
+func utf16Of(s string, bigEndian bool) []byte {
+	var out []byte
+	put := func(u uint16) {
+		if bigEndian {
+			out = append(out, byte(u>>8), byte(u))
+		} else {
+			out = append(out, byte(u), byte(u>>8))
+		}
+	}
+	put(0xFEFF) // the mark, which each byte order writes as its own FE FF or FF FE
+	for _, u := range utf16.Encode([]rune(s)) {
+		put(u)
+	}
+	return out
+}
+
+// 132 of the LaMIT corpus's 2,823 TextGrids are UTF-16. Read as UTF-8 they looked empty and
+// the server skipped them, so whole annotation levels were missing from the page.
+func TestUTF16TextGridsReadLikeTheSameTextInUTF8(t *testing.T) {
+	// A label outside Latin-1, as IPA is, so the case is not an accident of ASCII.
+	grid := strings.Replace(sample, `text = "`, `text = "ʃɛ `, 1)
+	want, err := Parse(strings.NewReader(grid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprintf("%+v", want.Tiers), "ʃɛ") {
+		t.Fatalf("the test grid lost its non-Latin-1 label: %+v", want.Tiers)
+	}
+	for name, raw := range map[string][]byte{
+		"UTF-16 big endian":    utf16Of(grid, true),
+		"UTF-16 little endian": utf16Of(grid, false),
+		"UTF-8 with a mark":    append([]byte{0xEF, 0xBB, 0xBF}, grid...),
+	} {
+		got, err := Parse(bytes.NewReader(raw))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s read differently:\n got %+v\nwant %+v", name, got, want)
+		}
+	}
+}
+
+func TestATruncatedUTF16TextGridIsRefusedNotMisread(t *testing.T) {
+	raw := utf16Of(sample, true)
+	if _, err := Parse(bytes.NewReader(raw[:len(raw)-1])); err == nil {
+		t.Error("a UTF-16 file cut in the middle of a character parsed without error")
+	}
+}
+
+// A tier with nothing in it must reach the SPA as [] and not null: the page reads
+// `.length` of every tier, and `null` made it throw and draw nothing (041 v1 in the
+// MGDB corpus, whose LMmods and comments tiers are empty).
+func TestEmptyTiersAreEmptyListsInJSON(t *testing.T) {
+	const grid = `File type = "ooTextFile"
+Object class = "TextGrid"
+
+xmin = 0
+xmax = 1
+tiers? <exists>
+size = 2
+item []:
+    item [1]:
+        class = "IntervalTier"
+        name = "words"
+        xmin = 0
+        xmax = 1
+        intervals: size = 0
+    item [2]:
+        class = "TextTier"
+        name = "comments"
+        xmin = 0
+        xmax = 1
+        points: size = 0
+`
+	f, err := Parse(strings.NewReader(grid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "null") {
+		t.Errorf("an empty tier came out as null: %s", b)
+	}
+	for _, want := range []string{`"intervals":[]`, `"points":[]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("missing %s in %s", want, b)
+		}
+	}
+	// And a file with no tiers at all.
+	g, err := Parse(strings.NewReader(`File type = "ooTextFile"
+Object class = "TextGrid"
+xmin = 0
+xmax = 1
+size = 0
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(g)
+	if strings.Contains(string(b), "null") {
+		t.Errorf("a file with no tiers came out with null: %s", b)
+	}
 }

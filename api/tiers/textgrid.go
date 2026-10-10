@@ -18,6 +18,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 // Interval is one labelled span. Times are SECONDS, the TextGrid's own unit;
@@ -63,6 +64,10 @@ type File struct {
 // by default and what the corpus contains. The short format is a different
 // grammar and is not handled; a caller gets an error rather than silence.
 func Parse(r io.Reader) (*File, error) {
+	r, err := decode(r)
+	if err != nil {
+		return nil, err
+	}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 
@@ -187,6 +192,25 @@ func Parse(r io.Reader) (*File, error) {
 	if !sawHeader {
 		return nil, fmt.Errorf("missing TextGrid header")
 	}
+	// JSON has no nil slice: an empty tier must say "[]", not "null", because the
+	// SPA reads `.length` of what it is given. A tier with no marks is ordinary in this
+	// corpus (a level nobody used on that recording).
+	if out.Tiers == nil {
+		out.Tiers = []Tier{}
+	}
+	if out.PointTiers == nil {
+		out.PointTiers = []PointTier{}
+	}
+	for i := range out.Tiers {
+		if out.Tiers[i].Intervals == nil {
+			out.Tiers[i].Intervals = []Interval{}
+		}
+	}
+	for i := range out.PointTiers {
+		if out.PointTiers[i].Points == nil {
+			out.PointTiers[i].Points = []Point{}
+		}
+	}
 	return out, nil
 }
 
@@ -214,4 +238,50 @@ func unquote(s string) string {
 		s = s[1 : len(s)-1]
 	}
 	return strings.ReplaceAll(s, `""`, `"`)
+}
+
+// maxUTF16 bounds what is read to be converted; a TextGrid of a few minutes of speech is well
+// under a megabyte.
+const maxUTF16 = 64 << 20
+
+// decode gives Parse UTF-8 whatever the file was saved as. Praat writes UTF-16 with a byte-order
+// mark when a label needs a character outside Latin-1, and 132 of the 2,823 TextGrids of the
+// LaMIT corpus are like that (docs/lamit-corpus-notes.md); read as UTF-8 they look empty, and
+// the server skipped them. A UTF-8 byte-order mark is dropped, which would otherwise hide the
+// header. Text with no mark is taken as UTF-8, as before.
+func decode(r io.Reader) (io.Reader, error) {
+	br := bufio.NewReader(r)
+	head, _ := br.Peek(3)
+	switch {
+	case len(head) >= 2 && head[0] == 0xFE && head[1] == 0xFF:
+		return utf16Reader(br, 2, true)
+	case len(head) >= 2 && head[0] == 0xFF && head[1] == 0xFE:
+		return utf16Reader(br, 2, false)
+	case len(head) >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF:
+		_, _ = br.Discard(3)
+	}
+	return br, nil
+}
+
+func utf16Reader(br *bufio.Reader, skip int, bigEndian bool) (io.Reader, error) {
+	_, _ = br.Discard(skip)
+	raw, err := io.ReadAll(io.LimitReader(br, maxUTF16+1))
+	if err != nil {
+		return nil, fmt.Errorf("read UTF-16 TextGrid: %w", err)
+	}
+	if len(raw) > maxUTF16 {
+		return nil, fmt.Errorf("UTF-16 TextGrid larger than %d bytes", maxUTF16)
+	}
+	if len(raw)%2 != 0 {
+		return nil, fmt.Errorf("UTF-16 TextGrid has an odd number of bytes (%d): truncated", len(raw))
+	}
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		if bigEndian {
+			units[i] = uint16(raw[2*i])<<8 | uint16(raw[2*i+1])
+		} else {
+			units[i] = uint16(raw[2*i+1])<<8 | uint16(raw[2*i])
+		}
+	}
+	return strings.NewReader(string(utf16.Decode(units))), nil
 }

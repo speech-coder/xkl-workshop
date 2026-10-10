@@ -256,5 +256,21 @@ export interface TierSet {
 export async function tiersFor(item: string): Promise<TierSet[]> {
 	const res = await apiFetch(`/api/tiers/${item}`);
 	const body = await json<{ sets: TierSet[] }>(res);
-	return body.sets ?? [];
+	return (body.sets ?? []).map(withLists);
+}
+
+/**
+ * Every list a tier has is a list, whatever the server sent for an empty one.
+ *
+ * A Go server that never appended to a slice sends `null`, not `[]`, and the page reads
+ * `.length` of each tier: one empty tier (a level nobody used on that recording) made the
+ * whole page throw and draw nothing. The server now sends `[]`; this keeps an older one, or
+ * a service that does not, from doing the same.
+ */
+export function withLists(set: TierSet): TierSet {
+	return {
+		...set,
+		tiers: (set.tiers ?? []).map((t) => ({ ...t, intervals: t.intervals ?? [] })),
+		point_tiers: (set.point_tiers ?? []).map((t) => ({ ...t, points: t.points ?? [] }))
+	};
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
+	import { labelInset } from '../tiers/inset';
 
 	/**
 	 * An annotation tier.
@@ -97,11 +98,13 @@
 	</div>
 	<div class="track" data-timeline>
 		{#each intervals as iv (iv.id)}
+			{@const left = sampleToX(timeline, iv.start_sample)}
 			<button
 				class="interval"
 				class:active={isActive(iv)}
-				style="left: {sampleToX(timeline, iv.start_sample)}px;
-				       width: {spanToWidth(timeline, iv.start_sample, iv.end_sample)}px"
+				style="left: {left}px;
+				       width: {spanToWidth(timeline, iv.start_sample, iv.end_sample)}px;
+				       padding-left: calc(0.4rem + {labelInset(left)}px)"
 				onclick={() => onSelect(iv)}
 				title={iv.label}
 			>

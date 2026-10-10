@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { frameIndexAt, sliceWindowFits } from './client';
+import { frameIndexAt, sliceWindowFits, withLists, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -66,5 +66,35 @@ describe('frameIndexAt', () => {
 	it('refuses a degenerate layer instead of dividing by zero', () => {
 		expect(frameIndexAt({ hop_samples: 0, t0: [0, 1] }, 0)).toBeNull();
 		expect(frameIndexAt({ hop_samples: 160, t0: [] }, 0)).toBeNull();
+	});
+});
+
+describe('withLists', () => {
+	it('turns the nulls a Go server sends for empty tiers into empty lists', () => {
+		// What 041 v1 of the MGDB corpus really sent: two empty TextTiers as "points": null,
+		// and a level with no point tiers at all as "point_tiers": null.
+		const sent = {
+			source: 'MGDB_041_v1_LEXI_LMm_VG_C_N_G.TextGrid',
+			tiers: [{ name: 'words', intervals: null }],
+			point_tiers: [
+				{ name: 'LM', points: [{ t_s: 1, text: 'V' }] },
+				{ name: 'comments', points: null }
+			],
+			xmax_s: 4
+		} as unknown as TierSet;
+		const got = withLists(sent);
+		expect(got.tiers[0].intervals).toEqual([]);
+		expect(got.point_tiers.map((t) => t.points.length)).toEqual([1, 0]);
+		expect(withLists({ source: 'x', tiers: [], point_tiers: null, xmax_s: 1 } as unknown as TierSet).point_tiers).toEqual([]);
+	});
+
+	it('leaves a full tier as it was', () => {
+		const set: TierSet = {
+			source: 'a',
+			tiers: [{ name: 'w', intervals: [{ t0_s: 0, t1_s: 1, text: 'a' }] }],
+			point_tiers: [{ name: 'LM', points: [{ t_s: 1, text: 'V' }] }],
+			xmax_s: 1
+		};
+		expect(withLists(set)).toEqual(set);
 	});
 });

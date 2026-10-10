@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/speech-coder/xkl-workshop/api/app"
+	"github.com/speech-coder/xkl-workshop/api/brand"
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/desktop/sidecar"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -101,7 +102,7 @@ func run() error {
 		}
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	orch, err := app.New(ctx, cfg, app.Options{Log: logger})
+	orch, err := app.New(ctx, cfg, app.Options{Log: logger, NoPort: true})
 	if err != nil {
 		return err
 	}
@@ -111,14 +112,14 @@ func run() error {
 	mux.Handle("/api/", orch.Handler)
 	mux.Handle("/", spa(site))
 
-	opts := application.WebviewWindowOptions{Title: "XKL Workshop", Width: 1280, Height: 860, URL: "/"}
+	opts := application.WebviewWindowOptions{Title: brand.AppName, Width: 1280, Height: 860, URL: "/"}
 	var quit func()
 	if *check != "" {
 		opts.JS = selfCheckScript
 		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }))
 	}
 	wails := application.New(application.Options{
-		Name:   "XKL Workshop",
+		Name:   brand.AppName,
 		Assets: application.AssetOptions{Handler: mux},
 	})
 	quit = wails.Quit
@@ -134,18 +135,8 @@ func run() error {
 	return wails.Run()
 }
 
-// defaultData is where this user's files go: XDG's data home on Linux, the platform's
-// per-user config folder elsewhere.
+// defaultData is where this user's files go (api/brand.DataDir).
 func defaultData() string {
-	if runtime.GOOS == "linux" {
-		if x := os.Getenv("XDG_DATA_HOME"); x != "" {
-			return filepath.Join(x, "xkl-workshop")
-		}
-		return filepath.Join(os.Getenv("HOME"), ".local", "share", "xkl-workshop")
-	}
-	d, err := os.UserConfigDir()
-	if err != nil {
-		d = "."
-	}
-	return filepath.Join(d, "xkl-workshop")
+	cfgDir, _ := os.UserConfigDir()
+	return brand.DataDir(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), os.Getenv("HOME"), cfgDir)
 }

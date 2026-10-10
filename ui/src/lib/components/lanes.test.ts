@@ -377,7 +377,7 @@ describe('the annotation levels are all drawn', () => {
 		// Stepping a tier re-analyses the slice, and the question that follows
 		// is always "of what?". Without the caption the plot changes and the
 		// reader looks back up the stack to find out where they landed.
-		expect(route).toContain('annotation={cursorAnnotation}');
+		expect(route).toContain('annotations={sliceCaptions}');
 		const lane = read('SpectrumLane.svelte');
 		expect(lane).toContain('annotation.tier');
 		expect(lane).toContain('annotation.text');
@@ -385,9 +385,13 @@ describe('the annotation levels are all drawn', () => {
 		expect(lane).toMatch(/\.annotation \{[^}]*var\(--wave-progress\)/);
 	});
 
-	it('the caption follows the active tier only', () => {
+	it('the caption names the word, the smallest label and the stepped tier, not every tier', () => {
 		// Ten lanes can be on screen; naming all of them beside the plot
 		// would be a second copy of the stack rather than a caption for it.
+		// What it names is decided in tiers/caption.ts, tested there.
+		expect(route).toContain('sliceCaption(labelTiers, cursorSample, activeTier ? cursorAnnotation : null)');
+		// The stepped tier only once the reader has chosen one, not the first-tier fallback.
+		expect(route).toMatch(/activeTier \? cursorAnnotation : null/);
 		expect(route).toContain('if (!steppingTier || cursorSample === null) return null;');
 	});
 

@@ -3,6 +3,9 @@
 	import TierLane from '$lib/components/TierLane.svelte';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
+	import { resolveTierName } from '$lib/tiers/names';
+	import { sliceCaption } from '$lib/tiers/caption';
+	import { defaultSetIndex } from '$lib/tiers/default';
 	import { at as pointAt } from '$lib/tiers/points';
 	import { ownsWheel } from '$lib/tiers/scroll';
 	import TimeLane from '$lib/components/TimeLane.svelte';
@@ -288,8 +291,15 @@
 		cursorSample = null;
 		selectionStart = null;
 		selectionEnd = null;
-		tiersFor(selected)
-			.then((sets) => (tierSets = sets))
+		const wanted = selected;
+		tiersFor(wanted)
+			.then((sets) => {
+				// A slower answer for a recording the reader has already left must not
+				// replace the levels of the one now on screen.
+				if (wanted !== selected) return;
+				tierSets = sets;
+				tierSetIndex = defaultSetIndex(sets);
+			})
 			.catch(() => (tierSets = []));
 
 		const item = selected;
@@ -635,9 +645,10 @@
 
 	/** Falls back to the first tier, so the keys work before anything is picked. */
 	let steppingTier = $derived(
-		activeTier && activeTier in tierStopsByName
-			? activeTier
-			: (labelTiers[0]?.name ?? pointTiers[0]?.name ?? null)
+		(activeTier ? resolveTierName(Object.keys(tierStopsByName), activeTier) : null) ??
+			labelTiers[0]?.name ??
+			pointTiers[0]?.name ??
+			null
 	);
 
 	/**
@@ -665,6 +676,20 @@
 		}
 		return null;
 	});
+
+	/**
+	 * What to say beside the spectrum about the instant under the cursor: the word, the smallest
+	 * label that contains it, and the stepped tier when that is neither (tiers/caption.ts).
+	 *
+	 * The stepped tier only when the reader chose one. Until then the keys fall back to the first
+	 * tier, which in TIMIT is the whole sentence, and naming that beside every slice would say
+	 * nothing the reader asked for.
+	 */
+	let sliceCaptions = $derived(
+		cursorSample === null
+			? []
+			: sliceCaption(labelTiers, cursorSample, activeTier ? cursorAnnotation : null)
+	);
 
 	/**
 	 * Keep the stepped tier on screen.
@@ -1038,7 +1063,7 @@
 						);
 						refreshSlice();
 					}}
-					annotation={cursorAnnotation}
+					annotations={sliceCaptions}
 					lpcCoefficients={lpcSlice ? lpcCoefficients : 0}
 					peaksOn={lpcSlice ? 'lpc' : smoothedSlice ? 'smoothed' : 'none'}
 					peaks={mode === 'none' ? [] : (slice?.peaks ?? [])}

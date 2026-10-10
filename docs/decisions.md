@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts) decided 2026-11-14; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1229,6 +1229,20 @@ The Caddy configuration that fronts the cloud deployment (routes, `forward_auth`
 - **Licence and form.** All three are SIL OFL 1.1, bundled in the MIT app with their licence texts. Two declare Reserved Font Names, so the files are the **unmodified upstream web builds**, not subset; `ui/static/fonts/NOTICE.md` records source, version and SHA-256, and a test fails if a file differs. About 575 KB in all.
 - **Encoding of symbols:** the corpus alphabet is **X-SAMPA first** (plain ASCII, correct in any font); choosing **IPA** or X-SAMPA becomes a user setting when settings exist (Q39; a corpus still uses one or the other). Nothing to build for that yet: the fonts are ready for IPA when it is turned on.
 - **Verified** in the real desktop window (`desktop/check.sh`): the UI text is in Plex Sans, the tier labels in Charis SIL, both faces loaded, and IPA text in the UI stack measures exactly as Charis alone (Plex has none of those symbols), not as the system font. **Not done:** Charis bold and italic (nothing uses them; the browser would synthesize); Windows and macOS rendering; Light and Dark themes looked at; subsetting for download size, which would need new family names.
+
+#### W53 — The user's name for the app is mxklab, from one place; the desktop keeps its files where the platform expects them
+
+- **Decided 2026-11-14.** The product's name as a person sees or finds it is **mxklab** (W47 chose the display name; this applies it to the window title and to the folders). It is set once in the Go code, `api/brand.AppName`, and once in the SPA, `BRAND_NAME` in `ui/src/lib/brand.ts`; `api/brand`'s test fails if the two differ. Repository, module and binary names stay `xkl-...` (W47).
+- **Where the desktop keeps files: the platform's per-user data location, not a dot-folder in the home directory.** Linux `$XDG_DATA_HOME/mxklab`, else `~/.local/share/mxklab`; macOS `~/Library/Application Support/mxklab`; Windows `%AppData%\mxklab`. This **supersedes `~/.mxklab`** in designs 02 and 05 and in W34 and W39: what those say about the tree being identical to `users/<id>/` in the bucket is unchanged, only its location. The default corpus is `corpus/` inside that folder.
+- **Settings** (corpus location, theme, later IPA or X-SAMPA) will be a YAML file in the platform's config location under the same name (`os.UserConfigDir()`, so `~/.config/mxklab/config.yaml` on Linux). Not written yet.
+- **Not migrated:** earlier builds used `.../xkl-workshop`; none was released, and the folder from test runs held no recordings. Nothing reads it any more.
+
+#### W54 — A recording opens on its last annotation level
+
+- **Decided 2026-11-14.** A recording can have several annotation files, one per level of work (the LaMIT corpus: `LEXI`, `LEXI_LM`, `LEXI_LMm`, `LEXI_LMm_VG_C_N_G`, `LEXI_LMm_VGm_C_N_G`). The SPA opens on the **last** one in name order (`ui/src/lib/tiers/default.ts`); the reader can pick any other. It used to open on the first. The operator said one of the files is the corrected annotation and asked to assume it is the last.
+- **What the suffixes mean (the LaMIT paper, Data in Brief 42 (2022) 108275, Table 1 and p. 3-4).** They tag tiers: `LEXI` phonemes, `LM` predicted landmarks, `LMm` their modifications from the waveform, `VG`/`VGm` vowel properties and their modifications, `C`/`Cm` consonants, `N`/`Nm` nasals, `G`/`Gm` glottals. A modification tier is never in a file without its prediction, so a longer tag list is a file with more tiers.
+- **Not measured:** the point tiers' timing, and the word boundaries against the audio. `VGm` exists for 80 of 200 recordings; for the rest the last level is `VG_C_N_G`, which has the same phoneme and word boundaries as `LMm`.
+- **An empty point tier** (`LMmods`, `comments` in 041 v1) was sent as `null`, and the page threw on `.length` and drew nothing. Nobody had seen it because the level was never on screen. The server now sends `[]` and the page tolerates `null`.
 
 ---
 

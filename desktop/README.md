@@ -8,7 +8,7 @@ no packaging, signing, keychain or cloud sign-in.
 
 ```sh
 desktop/build.sh                        # SPA into desktop/web, then the binary (no cgo, no GTK headers)
-desktop/xkl-workshop-desktop            # data in $XDG_DATA_HOME/xkl-workshop (corpus/, objects/, catalog.db)
+desktop/xkl-workshop-desktop            # data in $XDG_DATA_HOME/mxklab (corpus/, objects/, catalog.db); see W53
 desktop/xkl-workshop-desktop -data D -ui ../ui/build     # another folder; the SPA from a folder, not the embedded copy
 desktop/check.sh                        # the real SPA in the real window, checked (below)
 ```

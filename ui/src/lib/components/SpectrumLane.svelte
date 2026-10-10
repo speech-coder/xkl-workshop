@@ -43,7 +43,7 @@
 		showLpc = false,
 		onToggle = (_which: 'smoothed' | 'lpc', _on: boolean) => {},
 		lpcCoefficients = 0,
-		annotation = null,
+		annotations = [],
 		peaksOn = 'smoothed',
 		peaks = [],
 		f0Hz = 0,
@@ -69,11 +69,11 @@
 		/** The LPC order the envelope was computed with, for the legend. 0
 		 *  hides it, which is what a view with no LPC curve wants. */
 		lpcCoefficients?: number;
-		/** What the active annotation tier says about this instant. Stepping a
-		 *  tier re-analyses the slice, and the question that follows is always
-		 *  "of what?" - so the answer belongs beside the plot rather than back
-		 *  up the stack. */
-		annotation?: { tier: string; text: string } | null;
+		/** What the annotation says about this instant, a line per tier: the word, the smallest
+		 *  label that contains it, and the tier being stepped when that is a third thing
+		 *  (tiers/caption.ts). Stepping a tier re-analyses the slice, and the question that
+		 *  follows is always "of what?". */
+		annotations?: { tier: string; text: string }[];
 		/** Which curve the peaks are maxima of. Drawn in the cursor's colour
 		 *  on that curve only: marking both would put two arrows on one
 		 *  formant and leave the formant lane unable to say which it listed. */
@@ -275,14 +275,14 @@
 			/>
 			LPC{#if showLpc && lpcCoefficients > 0}&nbsp;{lpcCoefficients}{/if}
 		</label>
-		{#if annotation}
+		{#each annotations as annotation (annotation.tier)}
 			<!-- In the annotation ink, the colour its own ticks are drawn in,
 			     so the caption and the lane it came from read as one thing. -->
 			<span class="sub annotation" title="{annotation.tier}: {annotation.text}">
 				<span class="ann-tier">{annotation.tier}</span>
 				<span class="ann-text">{annotation.text || '(unnamed)'}</span>
 			</span>
-		{/if}
+		{/each}
 		{#if f0Hz > 0}<span class="sub">F0 {f0Hz} Hz</span>{/if}
 		{#if peaks.length}<span class="sub">{peaks.length} peaks · {peaksOn}</span>{/if}
 	</div>

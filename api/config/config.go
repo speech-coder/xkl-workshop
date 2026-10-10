@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/speech-coder/xkl-workshop/api/brand"
 )
 
 // Service is one registered DSP service. Per W22 it carries an endpoint and
@@ -213,7 +215,7 @@ func credential(getenv func(string) string, env, file, what, option string) (str
 // Objects is the object store and its limits. With neither Root nor S3 the
 // object routes are not served.
 type Objects struct {
-	// Root is the folder holding the user's tree (~/.mxklab on the desktop). A
+	// Root is the folder holding the user's tree (the data folder (brand.DataDir) on the desktop). A
 	// relative path resolves against the config file's directory. It is the
 	// alternative to S3.
 	Root string `yaml:"root"`
@@ -498,7 +500,7 @@ func realPath(p string) string {
 // A token_file the operator names is theirs to place.
 func DefaultTokenFile(goos, configDir, userConfigDir string) string {
 	if goos == "windows" && userConfigDir != "" {
-		return filepath.Join(userConfigDir, "mxklab", "launch-token")
+		return filepath.Join(userConfigDir, brand.AppName, "launch-token")
 	}
 	return filepath.Join(configDir, ".launch-token")
 }
@@ -524,7 +526,7 @@ func CheckOrigin(o string) error {
 
 // expandHome turns a leading "~" or "~/" into the home folder. A shell would
 // have done it for a command-line argument; nothing does it for a YAML string,
-// and the desktop root is conventionally ~/.mxklab. Anything else beginning
+// and the desktop root is conventionally the data folder (brand.DataDir). Anything else beginning
 // with ~ (a folder called ~x) is left alone.
 func expandHome(p string) string {
 	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) {

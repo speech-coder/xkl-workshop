@@ -34,6 +34,12 @@ type Options struct {
 	// Getenv reads the environment (credentials, the log level, the launch token).
 	// nil is os.Getenv.
 	Getenv func(string) string
+
+	// NoPort says the caller serves Handler inside its own process and opens no port
+	// (the desktop shell). The warnings that anything on the machine, or a web page, can
+	// reach the object routes through localhost are then untrue, and are not logged; the
+	// one-line fact of what is served is logged at Info instead.
+	NoPort bool
 }
 
 // App is a running orchestrator: serve Handler, and Close it when done. The background
@@ -144,7 +150,10 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			Log:     log,
 		}))
 		// At every level, like the other facts a reader needs to interpret the log.
-		if cfg.AuthMode() == "dev" {
+		if cfg.AuthMode() == "dev" && opts.NoPort {
+			log.Info("object routes serve every request as one fixed user; no port is opened, so only this process can send them",
+				"user", cfg.Objects.DevUser, "store", objs.describe[1])
+		} else if cfg.AuthMode() == "dev" {
 			log.Warn("object routes serve every request as one fixed user, with no authentication",
 				"user", cfg.Objects.DevUser, "store", objs.describe[1])
 		}
@@ -156,7 +165,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	}
 	if guarded != nil {
 		api.WithGuard(guarded)
-	} else if cfg.AuthMode() == "dev" {
+	} else if cfg.AuthMode() == "dev" && !opts.NoPort {
 		log.Warn("the object routes are not guarded: any web page the user visits, and any program on this machine, can read and write the user's files through localhost; set desktop.guard to on")
 	}
 
