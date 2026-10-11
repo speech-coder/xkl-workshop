@@ -39,6 +39,7 @@
 		timeline,
 		width,
 		cursorSample = null,
+		endSample = null,
 		height = 38,
 		gutter = '7rem',
 		unit = '',
@@ -52,6 +53,8 @@
 		timeline: TimelineState;
 		width: number;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		height?: number;
 		gutter?: string;
 		/** Appended to the readout: "dB", "Hz". */
@@ -100,6 +103,7 @@
 		const key = themeKey;
 		const { min, max } = range;
 		const cursor = cursorSample;
+		const end = endSample;
 		void key;
 
 		const dpr = window.devicePixelRatio || 1;
@@ -117,6 +121,7 @@
 		const tickColour = style.getPropertyValue('--tick').trim();
 		const mutedColour = style.getPropertyValue('--muted').trim();
 		const cursorColour = style.getPropertyValue('--wave-cursor').trim();
+		const endColour = style.getPropertyValue('--interval-end').trim();
 
 		// Gridlines and their labels first, so the trace is never drawn under
 		// one. Labelled on the canvas at the left edge, exactly as the
@@ -164,6 +169,18 @@
 					g.fillStyle = ink;
 					g.fill();
 				}
+				g.stroke();
+			}
+		}
+
+		if (end !== null && endColour) {
+			const x = Math.round(sampleToX(t, end)) + 0.5;
+			if (x >= 0 && x <= width) {
+				g.strokeStyle = endColour;
+				g.lineWidth = 1;
+				g.beginPath();
+				g.moveTo(x, 0);
+				g.lineTo(x, height);
 				g.stroke();
 			}
 		}

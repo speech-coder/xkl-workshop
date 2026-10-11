@@ -29,6 +29,7 @@
 		timeline,
 		width,
 		cursorSample = null,
+		endSample = null,
 		height = 180,
 		gutter = '7rem',
 		name = 'spectrogram',
@@ -43,6 +44,8 @@
 		timeline: TimelineState;
 		width: number;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		height?: number;
 		gutter?: string;
 		name?: string;
@@ -223,6 +226,18 @@
 			g.fillText(`${hz / 1000}k`, 4, y - 2);
 		}
 
+		if (endSample !== null) {
+			const x = Math.round(sampleToX(timeline, endSample)) + 0.5;
+			if (x >= 0 && x <= width) {
+				g.strokeStyle = style.getPropertyValue('--interval-end').trim() || style.color;
+				g.lineWidth = 1;
+				g.beginPath();
+				g.moveTo(x, 0);
+				g.lineTo(x, height);
+				g.stroke();
+			}
+		}
+
 		if (cursorSample !== null) {
 			const x = sampleToX(timeline, cursorSample);
 			g.strokeStyle = style.getPropertyValue('--wave-cursor').trim() || 'rgb(109 74 255)';
@@ -234,7 +249,7 @@
 	}
 
 	$effect(() => {
-		void [gram, anchorDb, timeline, cursorSample, themeKey, width, height, rangeDb, shiftDb, levels, gamma];
+		void [gram, anchorDb, timeline, cursorSample, endSample, themeKey, width, height, rangeDb, shiftDb, levels, gamma];
 		draw();
 	});
 

@@ -21,6 +21,7 @@
 		timeline,
 		width,
 		cursorSample = null,
+		endSample = null,
 		height = 40,
 		gutter = '7rem',
 		unit = 'ms',
@@ -29,6 +30,8 @@
 		timeline: TimelineState;
 		width: number;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		height?: number;
 		gutter?: string;
 		/** Milliseconds by default: the unit the slice route and the golden
@@ -42,6 +45,7 @@
 
 	let list = $derived<Tick[]>(computeTicks(timeline, width, { unit, pxPerChar }));
 	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
+	let endX = $derived(endSample === null ? null : sampleToX(timeline, endSample));
 
 	// The instant the cursor is on, in the gutter beside the lane name. It
 	// belongs here rather than in the header: this is the lane that answers
@@ -67,6 +71,9 @@
 		{/each}
 		{#if cursorX !== null && cursorX >= 0 && cursorX <= width}
 			<div class="cursor" style="left: {cursorX}px"></div>
+		{/if}
+		{#if endX !== null && endX >= 0 && endX <= width}
+			<div class="end-cursor" style="left: {endX}px"></div>
 		{/if}
 	</div>
 </div>
@@ -160,5 +167,14 @@
 		bottom: 0;
 		width: 1px;
 		background: var(--wave-cursor);
+	}
+	/* The end of the interval just selected: its own colour, so it is not read as a second cursor. */
+	.end-cursor {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		background: var(--interval-end);
+		pointer-events: none;
 	}
 </style>

@@ -13,6 +13,23 @@ desktop/xkl-workshop-desktop -data D -ui ../ui/build     # another folder; the S
 desktop/check.sh                        # the real SPA in the real window, checked (below)
 ```
 
+**Title-bar buttons.** On Linux the title bar is GTK's, and what it shows comes from its `gtk-decoration-layout`
+setting, which GNOME defaults to `appmenu:close`: a window with only a x (WSLg, a bare compositor). At start the
+shell changes that setting for its own windows to `appmenu:minimize,maximize,close` (`windowbuttons*.go`), but only
+where the layout has a close button and neither of the others, so a layout someone chose is left alone. A
+`settings.ini` does not do it on this system (GNOME's own setting wins), which is why the app asks GTK itself, in the GTK
+the binary was built with (GTK 4, or GTK 3 with `-tags purego,gtk3`), chosen by build tag and never by what is installed.
+macOS and Windows draw their own title bars. Tested: the layout rule (13 cases), and in-process against the real
+GTK that the value goes in and comes out (`windowbuttons_linux_purego_test.go`); in the running app the layout
+read `appmenu:minimize,maximize,close` after start; the real-GTK test passes in both the GTK 4 and the GTK 3 build.
+**Not seen: the buttons themselves**, because a Wayland window
+cannot be captured here.
+
+**F11** toggles between full screen and the normal window (`keyBindings` in `main.go`; in a browser it is the
+browser's own). Tested: the binding calls `ToggleFullscreen` (`fullscreen_test.go`), and calling it on a running window
+took it from 1280x860 to the whole 1920x1200 screen, `_NET_WM_STATE_FULLSCREEN` set, and back. **Not tested: a real
+F11 key press** (WSLg does not deliver synthetic X key events to the window, so none could be sent here).
+
 - `main.go` is the shell. `ui.go` serves the built SPA (a file as itself, any other path as `index.html`).
   `sidecar/` starts and stops `xkl-ws` (from `$WS_DIR`, default `~/xkl-ws`, if built) and ends it with the shell,
   even on `kill -9` (Linux). `spike/` is the earlier experiment (below); `-tags desktop` leaves the cloud
@@ -66,7 +83,12 @@ script into the page. The script looks at the page as a person would, presses **
 what it saw. Checked: served from `wails://`; no login card and no sign-out button (the desktop has no sign-in);
 the recording is listed; analysed through `xkl-ws` (the header shows `4.00 s`, the page's default is 1 s); no error
 on the page; the audio element has no source until the first play, then a `blob:` one, is playing, no media
-error. Broken on purpose, it fails: the audio adapter off (the element gets the `wails://` URL), the page deciding
+error; then presses **t** and checks that "Go to time" opens as a dialog of the page's own, titled `Go to time`, with the
+keyboard focus in its field, shows the recording's length (`4.000 s`), and that confirming `1.500` (seconds) moves the cursor to 1500 ms and closes it (the engine's
+`window.prompt` is titled `JavaScript - wails://localhost/` in this window, which the page cannot change). It then double-clicks a label and checks that the view zooms to it, a
+quarter of the recording wide with the label in the middle half of the lane, and clicks it to check that its end is drawn as a thin line
+in every lane on the time axis (the waveform, spectrogram, energy and F0 from their pixels; the time axis and the tier lane as elements) and that the line goes when the cursor moves. After the zoom it checks, lane by lane, that no two labels overlap and the first box starts at the lane's left edge. Broken on
+purpose, it fails: the audio adapter off (the element gets the `wails://` URL), the page deciding
 it is signed out, and no `xkl-ws`. It refuses to run if port 3000 is taken, because a stray `xkl-ws` there would
 be mistaken for the sidecar (that happened while this was written: see the PR).
 

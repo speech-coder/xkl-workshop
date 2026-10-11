@@ -67,6 +67,16 @@ checks = [
   # exactly as Charis alone; if the system's font had taken over it would not be (a few px apart).
   ("IPA in the UI stack falls back to Charis SIL",   abs(pw.get("ui_stack", -1) - pw.get("charis_alone", -2)) < 0.5),
   ("...and not to the system's generic font",        abs(pw.get("ui_stack", 0) - pw.get("generic", 0)) > 2),
+  ("Go to time opens a dialog titled Go to time",    d.get("goto_title") == "Go to time"),
+  ("...with the keyboard focus in its field",        d.get("goto_input_focused") is True),
+  ("...showing how long the recording is (4.000 s)",  "4.000 s" in (d.get("goto_length") or "")),
+  ("...and confirming 1.500 (seconds) moves the cursor to 1500 ms and closes it", d.get("goto_open_after") is False and "1500" in (d.get("cursor_label") or "")),
+  ("a double-click on a label zooms in 4x (its length and half either side)", abs((d.get("dbl_zoom_ratio") or 0) - 4) < 0.2),
+  ("...with the label in the middle half of the lane", abs((d.get("dbl_left") or 0) - 0.25) < 0.01 and abs((d.get("dbl_right") or 0) - 0.75) < 0.01),
+  ("zoomed in, no two labels overlap and the first starts at the lane's left edge", (d.get("lane_boxes") or 0) >= 3 and d.get("lane_overlaps") == 0 and abs(d.get("lane_first_left") if d.get("lane_first_left") is not None else 999) <= 1),
+  ("selecting a label draws its end as a line in the waveform, the spectrogram and the energy and F0 traces", all((d.get(k) if d.get(k) is not None else 999) <= 12 for k in ("end_line_wave", "end_line_gram", "end_line_energy", "end_line_f0"))),
+  ("...and in the time axis and the tier lane",       d.get("end_line_time") is True and (d.get("end_line_tiers") or 0) >= 1),
+  ("...and every one of those goes when the cursor moves", all((d.get(k) or 0) >= 60 for k in ("end_gone_wave", "end_gone_gram", "end_gone_energy", "end_gone_f0")) and d.get("end_gone_elements") == 0),
   ("nothing timed out",                              not timed),
 ]
 bad = 0

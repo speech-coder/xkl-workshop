@@ -13,6 +13,9 @@
 	import TraceLane from '$lib/components/TraceLane.svelte';
 	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
+	import GoToTime from '$lib/components/GoToTime.svelte';
+	import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
+	import { endMarkAfterMove, type EndMark } from '$lib/tiers/endmark';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
 	import { envelopeFlags, envelopeMode, type EnvelopeMode } from '$lib/spectrum/plot';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
@@ -558,14 +561,26 @@
 		if (cursorSample !== null) seek(cursorSample);
 	}
 
+	/**
+	 * The end of the interval last selected on a tier, drawn in the waveform and the spectrogram beside
+	 * the cursor at its start. It lives only while the cursor stays where the selection put it: any
+	 * other move of the cursor drops it (tiers/endmark.ts).
+	 */
+	let intervalEnd = $state<EndMark | null>(null);
+	$effect(() => {
+		const kept = endMarkAfterMove(intervalEnd, cursorSample);
+		if (kept !== intervalEnd) intervalEnd = kept;
+	});
+
+	/** The "Go to time" dialog of the page's own (GoToTime.svelte); the engine's prompt cannot be titled. */
+	let gotoOpen = $state(false);
+
 	function promptForTime() {
-		const answer = window.prompt('Move cursor to time (ms)');
-		if (answer === null) return;
-		const ms = Number(answer.trim());
-		if (!Number.isFinite(ms)) {
-			error = `Not a time: ${answer}`;
-			return;
-		}
+		gotoOpen = true;
+	}
+
+	function goToTime(ms: number) {
+		gotoOpen = false;
 		const before: NavState = { timeline, cursorSample: cursorSample ?? 0, selectionStart, selectionEnd };
 		applyNav(gotoMs(before, ms, laneWidth), before.cursorSample);
 	}
@@ -893,6 +908,7 @@
 					onTrackWidth={setLaneWidth}
 					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
 					{cursorSample}
+					endSample={intervalEnd?.end ?? null}
 					{selectionStart}
 					{selectionEnd}
 				/>
@@ -902,13 +918,20 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
+					endSample={intervalEnd?.end ?? null}
 					gutter="{GUTTER_PX}px"
 					themeKey={drawKey}
 					rangeDb={gramRangeDb}
 					windowMs={gramWindowMs}
 				/>
 
-				<TimeLane {timeline} width={laneWidth} {cursorSample} gutter="{GUTTER_PX}px" />
+				<TimeLane
+					{timeline}
+					width={laneWidth}
+					{cursorSample}
+					endSample={intervalEnd?.end ?? null}
+					gutter="{GUTTER_PX}px"
+				/>
 
 				<TraceLane
 					name="energy"
@@ -916,6 +939,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
+					endSample={intervalEnd?.end ?? null}
 					gutter="{GUTTER_PX}px"
 					unit="dB"
 					themeKey={drawKey}
@@ -933,6 +957,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
+					endSample={intervalEnd?.end ?? null}
 					gutter="{GUTTER_PX}px"
 					unit="Hz"
 					gapBelow={0}
@@ -958,6 +983,7 @@
 								intervals={tier.intervals}
 								{timeline}
 								{cursorSample}
+								endSample={intervalEnd?.end ?? null}
 								gutter="{GUTTER_PX}px"
 								flushTop={i > 0}
 								flushBottom={i < labelTiers.length - 1}
@@ -967,8 +993,10 @@
 								onStep={(d) => stepTier(tier.name, d)}
 								onSelect={(iv) => {
 									activeTier = tier.name;
+									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 									seek(iv.start_sample);
 								}}
+								onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
 							/>
 						{/each}
 					</div>
@@ -987,6 +1015,7 @@
 								{timeline}
 								width={laneWidth}
 								{cursorSample}
+								endSample={intervalEnd?.end ?? null}
 								gutter="{GUTTER_PX}px"
 								themeKey={drawKey}
 								flushTop={i > 0}
@@ -999,6 +1028,7 @@
 									activeTier = tier.name;
 									seek(sample);
 								}}
+								onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}
 							/>
 						{/each}
 					</div>
@@ -1090,6 +1120,14 @@
 </main>
 
 <KeyHelp open={helpOpen} onClose={() => (helpOpen = false)} />
+<GoToTime
+	open={gotoOpen}
+	durationMs={timeline.sampleRate > 0 && timeline.totalSamples > 0
+		? (timeline.totalSamples / timeline.sampleRate) * 1000
+		: null}
+	onGo={goToTime}
+	onClose={() => (gotoOpen = false)}
+/>
 
 <style>
 	main {

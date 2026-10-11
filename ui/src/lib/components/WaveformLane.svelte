@@ -46,6 +46,7 @@
 		name = 'waveform',
 		gutter = '7rem',
 		cursorSample = null,
+		endSample = null,
 		selectionStart = null,
 		selectionEnd = null,
 		windowSamples = 0,
@@ -68,6 +69,8 @@
 		name?: string;
 		gutter?: string;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		selectionStart?: number | null;
 		selectionEnd?: number | null;
 		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
@@ -104,6 +107,7 @@
 			wave: read('--wave'),
 			line: read('--wave-progress'),
 			cursor: read('--wave-cursor'),
+			intervalEnd: read('--interval-end'),
 			accentSoft: read('--accent-soft'),
 			grid: read('--tick'),
 			axis: read('--tick-major'),
@@ -201,6 +205,19 @@
 			g.stroke();
 		}
 
+		// --- the end of the interval just selected -----------------------------
+		if (endSample !== null) {
+			const x = Math.round(sampleToX(timeline, endSample)) + 0.5;
+			if (x >= 0 && x <= w) {
+				g.strokeStyle = c.intervalEnd;
+				g.lineWidth = 1;
+				g.beginPath();
+				g.moveTo(x, 0);
+				g.lineTo(x, h);
+				g.stroke();
+			}
+		}
+
 		// --- cursor, and its reading -----------------------------------------
 		if (cursorSample !== null) {
 			const x = sampleToX(timeline, cursorSample);
@@ -227,7 +244,7 @@
 	// Redraw on anything that changes the picture. themeKey is read for its
 	// dependency, not its value.
 	$effect(() => {
-		void [timeline, decoded, cursorSample, selectionStart, selectionEnd, windowSamples, themeKey, trackWidth, height];
+		void [timeline, decoded, cursorSample, endSample, selectionStart, selectionEnd, windowSamples, themeKey, trackWidth, height];
 		draw();
 	});
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
-	import { labelInset } from '../tiers/inset';
+	import { visibleBox } from '../tiers/visible';
 
 	/**
 	 * An annotation tier.
@@ -28,6 +28,7 @@
 		intervals = [],
 		timeline,
 		cursorSample = null,
+		endSample = null,
 		height = 36,
 		gutter = '7rem',
 		readout = null,
@@ -37,12 +38,15 @@
 		canStepBack = true,
 		canStepForward = true,
 		onStep = (_direction: number) => {},
-		onSelect = (_interval: Interval) => {}
+		onSelect = (_interval: Interval) => {},
+		onZoom = (_interval: Interval) => {}
 	}: {
 		name: string;
 		intervals?: Interval[];
 		timeline: TimelineState;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		height?: number;
 		gutter?: string;
 		/** What this lane reads at the cursor, e.g. "-38 dB". Supplied by the
@@ -62,12 +66,15 @@
 		canStepForward?: boolean;
 		onStep?: (direction: number) => void;
 		onSelect?: (interval: Interval) => void;
+		/** A double-click on a label: zoom to that interval (timeline/focus.ts). */
+		onZoom?: (interval: Interval) => void;
 	} = $props();
 
 	// The cursor, drawn as it is in the time lane: every lane on the shared
 	// axis should show the same instant, and a tier without it is the one
 	// place you cannot see where you are.
 	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
+	let endX = $derived(endSample === null ? null : sampleToX(timeline, endSample));
 
 	function isActive(iv: Interval): boolean {
 		return (
@@ -98,21 +105,31 @@
 	</div>
 	<div class="track" data-timeline>
 		{#each intervals as iv (iv.id)}
-			{@const left = sampleToX(timeline, iv.start_sample)}
-			<button
-				class="interval"
-				class:active={isActive(iv)}
-				style="left: {left}px;
-				       width: {spanToWidth(timeline, iv.start_sample, iv.end_sample)}px;
-				       padding-left: calc(0.4rem + {labelInset(left)}px)"
-				onclick={() => onSelect(iv)}
-				title={iv.label}
-			>
-				<span>{iv.label}</span>
-			</button>
+			<!-- Cut to the lane: one that ended before it began is not drawn, and one that began before it
+			     starts at its left edge, so its label is there and no two boxes overlap (tiers/visible.ts). -->
+			{@const box = visibleBox(
+				sampleToX(timeline, iv.start_sample),
+				spanToWidth(timeline, iv.start_sample, iv.end_sample)
+			)}
+			{#if box}
+				<button
+					class="interval"
+					class:active={isActive(iv)}
+					class:clipped={box.clippedLeft}
+					style="left: {box.left}px; width: {box.width}px"
+					onclick={() => onSelect(iv)}
+					ondblclick={() => onZoom(iv)}
+					title={iv.label}
+				>
+					<span>{iv.label}</span>
+				</button>
+			{/if}
 		{/each}
 		{#if cursorX !== null}
 			<div class="cursor" style="left: {cursorX}px"></div>
+		{/if}
+		{#if endX !== null}
+			<div class="end-cursor" style="left: {endX}px"></div>
 		{/if}
 	</div>
 </div>
@@ -201,6 +218,10 @@
 		overflow: hidden;
 		white-space: nowrap;
 	}
+	/* Its own left boundary is off screen: no rule at the lane's edge to look like a boundary. */
+	.interval.clipped {
+		border-left-color: transparent;
+	}
 	/* Above the intervals and ignoring the pointer, so a click still lands on
 	   the interval underneath rather than on the cursor. */
 	.cursor {
@@ -209,6 +230,15 @@
 		bottom: 0;
 		width: 1px;
 		background: var(--wave-cursor);
+		pointer-events: none;
+	}
+	/* The end of the interval just selected: its own colour, not a second cursor. */
+	.end-cursor {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		background: var(--interval-end);
 		pointer-events: none;
 	}
 	.tier.flush-top {

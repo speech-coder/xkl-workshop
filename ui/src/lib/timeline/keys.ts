@@ -374,7 +374,7 @@ export const BINDINGS: Binding[] = [
 		display: '\u2190 / \u2192',
 		action: 'Cursor back / forward one window'
 	},
-	{ group: 'Move', keys: ['t'], display: 't', action: 'Move cursor to a time in ms' },
+	{ group: 'Move', keys: ['t'], display: 't', action: 'Move cursor to a time in seconds' },
 	{ group: 'Zoom', keys: ['ArrowUp'], display: '\u2191', action: 'Zoom in, centred on the cursor' },
 	{ group: 'Zoom', keys: ['ArrowDown'], display: '\u2193', action: 'Zoom out' },
 	{ group: 'Zoom', keys: ['J'], display: 'J', action: 'Fit the selected region w\u2192e' },
@@ -459,5 +459,11 @@ export const BINDINGS: Binding[] = [
 		action: 'Pan the view, leaving the cursor where it is'
 	},
 	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor to that instant' },
+	{
+		group: 'Mouse',
+		keys: [],
+		display: 'Double-click a label',
+		action: 'Zoom to it: an interval with half its length either side, a landmark with half a second'
+	},
 	{ group: 'Help', keys: ['?'], display: '?', action: 'Show this list' }
 ];

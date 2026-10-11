@@ -26,6 +26,7 @@ import (
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/desktop/sidecar"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 // web is the built SPA, copied here by build.sh. A binary built without it says so on its
@@ -112,7 +113,10 @@ func run() error {
 	mux.Handle("/api/", orch.Handler)
 	mux.Handle("/", spa(site))
 
-	opts := application.WebviewWindowOptions{Title: brand.AppName, Width: 1280, Height: 860, URL: "/"}
+	opts := application.WebviewWindowOptions{
+		Title: brand.AppName, Width: 1280, Height: 860, URL: "/",
+		KeyBindings: keyBindings(),
+	}
 	var quit func()
 	if *check != "" {
 		opts.JS = selfCheckScript
@@ -123,6 +127,16 @@ func run() error {
 		Assets: application.AssetOptions{Handler: mux},
 	})
 	quit = wails.Quit
+	// Once GTK is up, on the thread that owns it: a title bar with minimize and maximize, not only close.
+	wails.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		application.InvokeSync(func() {
+			if _, layout, changed, err := requestWindowButtons(); err != nil {
+				logger.Warn("could not ask for minimize and maximize buttons", "err", err)
+			} else if changed {
+				logger.Info("window buttons", "layout", layout)
+			}
+		})
+	})
 	wails.Window.NewWithOptions(opts)
 
 	if *check != "" { // a check that hangs is no answer
@@ -139,4 +153,13 @@ func run() error {
 func defaultData() string {
 	cfgDir, _ := os.UserConfigDir()
 	return brand.DataDir(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), os.Getenv("HOME"), cfgDir)
+}
+
+// keyBindings are the keys the window owns, as opposed to the page's (ui/src/lib/timeline/keys.ts).
+// F11 toggles between full screen and the normal window, as in a browser. The page leaves a key it
+// does not handle to the window, so F11 never reaches it.
+func keyBindings() map[string]func(application.Window) {
+	return map[string]func(application.Window){
+		"F11": func(w application.Window) { w.ToggleFullscreen() },
+	}
 }

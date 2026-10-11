@@ -395,6 +395,50 @@ describe('the annotation levels are all drawn', () => {
 		expect(route).toContain('if (!steppingTier || cursorSample === null) return null;');
 	});
 
+	it('the end of a selected interval is a thin line in every lane on the time axis, in its own colour', () => {
+		// Every lane that shares the time axis (not the spectrum, the formants or the detail view, which
+		// have their own), from a token every palette defines (tokens.test.ts proves that): a stroke in
+		// the canvas lanes, a positioned element in the DOM lanes. Never the cursor's colour.
+		for (const f of TIME_LANES) {
+			const src = read(f);
+			expect(src, `${f} does not take endSample`).toContain('endSample');
+			expect(src, `${f} does not draw it in --interval-end`).toContain('--interval-end');
+			expect(src, `${f} draws it in the cursor's colour`).not.toMatch(/end[A-Za-z]*[^;]{0,200}--wave-cursor/);
+		}
+		for (const f of Object.keys(NOT_SHARED_TIME)) {
+			expect(read(f), `${f} is not on the time axis`).not.toContain('endSample');
+		}
+		// the page selects it with an interval and drops it by the cursor's rule
+		expect(route).toContain('intervalEnd = { start: iv.start_sample, end: iv.end_sample };');
+		expect(route).toContain('endMarkAfterMove(intervalEnd, cursorSample)');
+		// ...and passes it to every one of them: the waveform, the spectrogram, the time lane, the two
+		// traces, and the two kinds of tier
+		for (const lane of ['WaveformLane', 'SpectrogramLane', 'TimeLane', 'TraceLane', 'TierLane', 'PointLane']) {
+			const uses = [...route.matchAll(new RegExp('<' + lane + '\\b[\\s\\S]*?/>', 'g'))].map((m) => m[0]);
+			expect(uses.length, lane).toBeGreaterThan(0);
+			for (const u of uses) expect(u, lane).toContain('endSample={intervalEnd?.end ?? null}');
+		}
+	});
+
+	it('a double-click on a label zooms: an interval with half its length either side, a landmark with half a second', () => {
+		// The rules are tested in timeline/focus.test.ts; this is that the page applies them, to the right lane.
+		expect(route).toContain("from '$lib/timeline/focus'");
+		expect(route).toContain('onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}');
+		expect(route).toContain('onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}');
+		expect(read('TierLane.svelte')).toContain('ondblclick={() => onZoom(iv)}');
+		expect(read('PointLane.svelte')).toContain('ondblclick={onDoubleClick}');
+	});
+
+	it('asks for a time in a dialog of its own, never window.prompt', () => {
+		// window.prompt is titled by the engine; in the desktop window it read
+		// "JavaScript - wails://localhost/". The page's own dialog has a title it chose.
+		expect(route).not.toMatch(/window\.(prompt|alert|confirm)/);
+		expect(route).toMatch(/^<GoToTime\s+open=\{gotoOpen\}/m);
+		expect(read('GoToTime.svelte')).toContain('<h2 id="goto-title">Go to time</h2>');
+		// The dialog is told how long the recording is, from the same timeline the lanes draw.
+		expect(route).toMatch(/<GoToTime\s+open=\{gotoOpen\}\s+durationMs=\{[^<]*timeline\.totalSamples \/ timeline\.sampleRate/);
+	});
+
 	it('the tier stack scrolls instead of pushing the plots off the page', () => {
 		// An arbitrary number of tiers cannot all be on screen, and the
 		// waveform, spectrogram and spectrum are what the page is for - so the

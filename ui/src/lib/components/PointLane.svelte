@@ -28,6 +28,7 @@
 		timeline,
 		width,
 		cursorSample = null,
+		endSample = null,
 		height = 30,
 		gutter = '7rem',
 		themeKey = '',
@@ -37,13 +38,16 @@
 		canStepBack = true,
 		canStepForward = true,
 		onStep = (_direction: number) => {},
-		onSelect = (_sample: number) => {}
+		onSelect = (_sample: number) => {},
+		onZoom = (_sample: number) => {}
 	}: {
 		name: string;
 		points?: TierPoint[];
 		timeline: TimelineState;
 		width: number;
 		cursorSample?: number | null;
+		/** The end of the interval just selected, drawn as a thin line (tiers/endmark.ts); null draws none. */
+		endSample?: number | null;
 		height?: number;
 		gutter?: string;
 		themeKey?: string;
@@ -54,6 +58,8 @@
 		canStepForward?: boolean;
 		onStep?: (direction: number) => void;
 		onSelect?: (sample: number) => void;
+		/** A double-click on a landmark: zoom to it, half a second either side (timeline/focus.ts). */
+		onZoom?: (sample: number) => void;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -70,6 +76,7 @@
 		const t = timeline;
 		const data = points;
 		const cursor = cursorSample;
+		const end = endSample;
 		void themeKey;
 
 		const dpr = window.devicePixelRatio || 1;
@@ -86,6 +93,7 @@
 		const ink = style.getPropertyValue('--wave-progress').trim() || style.color;
 		const muted = style.getPropertyValue('--muted').trim();
 		const cursorColour = style.getPropertyValue('--wave-cursor').trim();
+		const endColour = style.getPropertyValue('--interval-end').trim();
 
 		g.font = canvasFont(style, '10px', 'annotation');
 		g.textBaseline = 'alphabetic';
@@ -111,6 +119,18 @@
 			}
 		}
 
+		if (end !== null && endColour) {
+			const x = Math.round(sampleToX(t, end)) + 0.5;
+			if (x >= 0 && x <= width) {
+				g.strokeStyle = endColour;
+				g.lineWidth = 1;
+				g.beginPath();
+				g.moveTo(x, 0);
+				g.lineTo(x, height);
+				g.stroke();
+			}
+		}
+
 		if (cursor !== null && cursorColour) {
 			const x = Math.round(sampleToX(t, cursor)) + 0.5;
 			g.strokeStyle = cursorColour;
@@ -122,17 +142,33 @@
 		}
 	});
 
-	function onClick(event: MouseEvent & { currentTarget: HTMLCanvasElement }) {
-		// Snap to the landmark itself when one is near, so clicking a tick
-		// puts the cursor exactly where the annotator put it rather than on
-		// whichever pixel was hit. Further away, the stack's own handler has
-		// already seeked; this only refines.
+	/** The landmark under the pointer, within a few pixels, as the sample the annotator put it at. */
+	function landmarkAt(event: MouseEvent & { currentTarget: HTMLCanvasElement }): number | null {
 		const rect = event.currentTarget.getBoundingClientRect();
 		const sample = Math.round(
 			timeline.viewStartSample + (event.clientX - rect.left) * timeline.samplesPerPixel
 		);
 		const hit = at(points, timeline, sample);
-		if (hit) onSelect(Math.round(hit.t_s * timeline.sampleRate));
+		return hit ? Math.round(hit.t_s * timeline.sampleRate) : null;
+	}
+
+	function onClick(event: MouseEvent & { currentTarget: HTMLCanvasElement }) {
+		// Snap to the landmark itself when one is near, so clicking a tick puts the cursor exactly
+		// where the annotator put it rather than on whichever pixel was hit.
+		//
+		// The click must then STOP here. The stack's own handler (the page's onLaneClick) listens
+		// further up and seeks to the pixel under the pointer; reached after this, it overwrote the
+		// snap, so a click 3 px from a landmark landed 20 ms away from it. On empty space nothing is
+		// hit, the click bubbles, and the stack's handler seeks to the pixel as it should.
+		const sample = landmarkAt(event);
+		if (sample === null) return;
+		event.stopPropagation();
+		onSelect(sample);
+	}
+
+	function onDoubleClick(event: MouseEvent & { currentTarget: HTMLCanvasElement }) {
+		const sample = landmarkAt(event);
+		if (sample !== null) onZoom(sample);
 	}
 </script>
 
@@ -158,6 +194,7 @@
 		<canvas
 			bind:this={canvas}
 			onclick={onClick}
+			ondblclick={onDoubleClick}
 			style="width: {width}px; height: {height}px"
 		></canvas>
 	</div>
