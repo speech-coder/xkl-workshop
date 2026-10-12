@@ -235,12 +235,13 @@ export interface TierPoint {
 export interface TierSet {
 	/** The sidecar it came from, e.g. "MGDB_001_v1_LEXI.TextGrid". */
 	source: string;
-	tiers: { name: string; intervals: TierInterval[] }[];
+	/** `item` is the tier's number among ALL the file's tiers, counted from 1: what a save names it by. */
+	tiers: { item: number; name: string; intervals: TierInterval[] }[];
 	/** Praat TextTiers: annotations at an instant. In this corpus they carry
 	 *  the Klatt/Stevens landmark alphabet, and the richest LaMIT level has
 	 *  EIGHT of them against two interval tiers - so a reader that skipped
 	 *  them saw two annotations out of ten. */
-	point_tiers: { name: string; points: TierPoint[] }[];
+	point_tiers: { item: number; name: string; points: TierPoint[] }[];
 	xmax_s: number;
 }
 
@@ -257,6 +258,44 @@ export async function tiersFor(item: string): Promise<TierSet[]> {
 	const res = await apiFetch(`/api/tiers/${item}`);
 	const body = await json<{ sets: TierSet[] }>(res);
 	return (body.sets ?? []).map(withLists);
+}
+
+export type SaveMode = 'replace' | 'copy';
+
+/**
+ * One change to the annotation file, to the interval named by tier item and interval number (1-based): its
+ * label, or where it starts or ends, in seconds. A moved boundary is two of these to the same time.
+ */
+export interface SaveEdit {
+	item: number;
+	index: number;
+	text?: string;
+	t0_s?: number;
+	t1_s?: number;
+}
+
+/** Paths are relative to the recording's folder, as `TierSet.source` is. */
+export interface SavedTiers {
+	/** The file written. */
+	saved: string;
+	/** The `.bak` made when replacing, or ''. */
+	backup: string;
+	/** An existing `.bak` that was left as it was, or ''. */
+	kept: string;
+}
+
+/**
+ * Writes edits to one of the item's annotation files: interval labels, and where intervals start and end
+ * (a moved boundary is two edits to the same time). Over the file (keeping the original as `.bak`) or as a
+ * `_edited` copy beside it. The server refuses what would not leave a valid file and changes nothing then.
+ */
+export async function saveTiers(item: string, source: string, mode: SaveMode, edits: SaveEdit[]): Promise<SavedTiers> {
+	const res = await apiFetch(`/api/tiers/${item}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ source, mode, edits })
+	});
+	return json<SavedTiers>(res);
 }
 
 /**

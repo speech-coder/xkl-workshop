@@ -37,22 +37,44 @@ for i, (name, labels) in enumerate(tiers, 1):
         out += ['        intervals [%d]:' % j, '            xmin = %s ' % ((j - 1) * 0.5), '            xmax = %s ' % (j * 0.5), '            text = "%s" ' % lab.replace('"', '""')]
 open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(out) + '\n')
 E2
-timeout 90 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
+cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zebra.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra.TextGrid"
+timeout 120 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
 export DECOY
+[[ -n ${KEEP_REPORT:-} ]] && cp "$tmp/report.json" "$KEEP_REPORT"
 python3 -I - "$tmp/report.json" <<'E2'
 import json, os, sys
 d = json.load(open(sys.argv[1]))
 a = d.get("audio") or {}
 timed = [k for k in d if k.endswith("_timed_out")]
 pw = d.get("probe_widths") or {}
+corpus = os.path.join(os.path.dirname(sys.argv[1]), "data", "corpus")
+d0 = json.load(open(sys.argv[1]))
+first = d0.get("first_rec") or "tone"
+try:
+    orig = open(os.path.join(corpus, first + ".TextGrid"), encoding="utf-8").read()
+    copy = open(os.path.join(corpus, first + "_edited.TextGrid"), encoding="utf-8").read()
+    again = copy == orig.replace('text = "tʰɪŋ" ', 'text = "tʰɪŋɡ" ').replace('text = "ɛ" ', 'text = "ɛː" ')
+    saved_ok = orig.count('text = "tʰɪŋ" ') == 1 and again and not os.path.exists(os.path.join(corpus, first + ".TextGrid.bak"))
+except OSError:
+    saved_ok = False
+    again = False
+extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone")) or ".bak" in n or "_edited_edited" in n]
+import re
+try:
+    tip = int(re.match(r"(\d+)", d0.get("drag_tip") or "").group(1))
+except AttributeError:
+    tip = None
+nudge_ok = tip is not None and abs((d0.get("nudge_ms") or 0) - (tip + 1)) <= 1.01
+ms_, me_, oe_ = d0.get("moved_start"), d0.get("moved_end"), d0.get("other_lane_end")
+bound_ok = ms_ is not None and ms_ == me_ and me_ > 1.05 and tip is not None and abs(me_ * 1000 - (tip + 1)) <= 1.01 and oe_ == 1
 checks = [
   ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
   ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
   ("no sign-out button",                             d.get("sign_out_shown") is False),
-  ("the recording is listed",                        d.get("recordings") == ["tone"]),
+  ("the recording is listed",                        d.get("recordings") == ["tone", "zebra"]),
   ("analysed through xkl-ws (4.00 s shown)",         "4.00 s" in (d.get("meta") or "")),
   ("no error on the page",                           d.get("page_error") is None and "exception" not in d),
   ("the element has no source before first play",    d.get("audio_src_before") == ""),
@@ -74,9 +96,28 @@ checks = [
   ("a double-click on a label zooms in 4x (its length and half either side)", abs((d.get("dbl_zoom_ratio") or 0) - 4) < 0.2),
   ("...with the label in the middle half of the lane", abs((d.get("dbl_left") or 0) - 0.25) < 0.01 and abs((d.get("dbl_right") or 0) - 0.75) < 0.01),
   ("zoomed in, no two labels overlap and the first starts at the lane's left edge", (d.get("lane_boxes") or 0) >= 3 and d.get("lane_overlaps") == 0 and abs(d.get("lane_first_left") if d.get("lane_first_left") is not None else 999) <= 1),
+  ("hovering a label shows it whole, in the theme turned over, inside its own lane (it covers no other)", bool(d.get("hover_text")) and d.get("hover_text") == d.get("hover_label") and d.get("hover_bg_ok") is True and d.get("hover_inverted") is True and d.get("hover_in_window") is True and d.get("hover_in_lane") is True and d.get("hover_visible") is True),
+  ("...and leaving it removes the label",             d.get("hover_gone") is True),
   ("selecting a label draws its end as a line in the waveform, the spectrogram and the energy and F0 traces", all((d.get(k) if d.get(k) is not None else 999) <= 12 for k in ("end_line_wave", "end_line_gram", "end_line_energy", "end_line_f0"))),
   ("...and in the time axis and the tier lane",       d.get("end_line_time") is True and (d.get("end_line_tiers") or 0) >= 1),
   ("...and every one of those goes when the cursor moves", all((d.get(k) or 0) >= 60 for k in ("end_gone_wave", "end_gone_gram", "end_gone_energy", "end_gone_f0")) and d.get("end_gone_elements") == 0),
+  ("F2 on a selected label opens a field over it, focused, with the label in it", d.get("edit_field_label") == "tʰɪŋ" and d.get("edit_field_focused") is True),
+  ("Enter keeps the new label, closes the field, and marks it as unsaved", d.get("edit_label_shown") is True and d.get("edit_field_gone") is True and d.get("edit_marked") is True and "1 unsaved edit" in (d.get("edit_status") or "")),
+  ("Ctrl+S asks where, in a dialog with a title of its own", d.get("save_dialog_title") == "Save the changes"),
+  ("saving a copy says so, clears the unsaved mark and shows the copy", ("Saved " + first + "_edited.TextGrid") in (d.get("save_note") or "") and d.get("save_unsaved_left") is False and d.get("save_level") == first + "_edited.TextGrid" and d.get("save_label_after") is True),
+  ("on disk: the copy is the original with exactly the edited labels changed, byte for byte, and the original is untouched", saved_ok),
+  ("a second edit on the copy is saved in place without asking, and no .bak or _edited_edited appears", d.get("save2_asked") is False and ("Saved " + first + "_edited.TextGrid") in (d.get("save2_note") or "") and not extra),
+  ("Ctrl+Z takes an edit back (label and mark), Ctrl+Shift+Z puts it back", d.get("undo_before") is True and d.get("undo_after") is True and d.get("redo_after") is True),
+  ("choosing another recording with nothing unsaved asks nothing", d.get("switch_asked") is False),
+  ("edits in two files: the page counts both, a copy over an earlier copy asks first", "2 unsaved edits" in (d.get("multi_status") or "") and d.get("overwrite_title") == "Replace the earlier copy?"),
+  ("...and after the answer both are saved, the page has nothing unsaved, and the files read back with the edits", d.get("multi_left") is False and "ɛ!" in (d.get("multi_copy_texts") or []) and "b̥ɐ̃ʲY" in (d.get("multi_copy_texts") or []) and "ɛ" in (d.get("multi_orig_texts") or []) and "ɛ!" not in (d.get("multi_orig_texts") or []) and "ɛ#" not in (d.get("multi_copy_texts") or [])),
+  ("a boundary has a handle each: 7 on the 8-interval tier", d.get("drag_handles") == 7),
+  ("dragging one shows its time and changes nothing until it is let go; then it is one unsaved edit, marked", bool(re.match(r"^\d+ ms$", d.get("drag_tip") or "")) and d.get("drag_before_release") is False and "1 unsaved edit" in (d.get("drag_status") or "") and d.get("drag_marked") is True),
+  ("moving the selected interval's start keeps it selected: F2 still finds it and its end is still marked", d.get("follow_f2") is True and d.get("follow_end_marked") is True),
+  ("with a label field open, a boundary in another lane cannot be dragged, and nothing else changed", d.get("lock_other_lane") is True and d.get("lock_unchanged") is True),
+  ("Ctrl+Z puts the boundary back and Ctrl+Shift+Z moves it again", d.get("drag_undone") is True and d.get("drag_redone") is True),
+  ("an arrow key on a focused handle moves it 1 ms, and the page's own arrow is not used", d.get("nudge_prevented") is True and nudge_ok),
+  ("saved, both sides of the boundary are the same new time, and the other lane's boundary there did not move", bound_ok),
   ("nothing timed out",                              not timed),
 ]
 bad = 0

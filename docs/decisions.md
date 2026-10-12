@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML) and W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1243,6 +1243,47 @@ The Caddy configuration that fronts the cloud deployment (routes, `forward_auth`
 - **What the suffixes mean (the LaMIT paper, Data in Brief 42 (2022) 108275, Table 1 and p. 3-4).** They tag tiers: `LEXI` phonemes, `LM` predicted landmarks, `LMm` their modifications from the waveform, `VG`/`VGm` vowel properties and their modifications, `C`/`Cm` consonants, `N`/`Nm` nasals, `G`/`Gm` glottals. A modification tier is never in a file without its prediction, so a longer tag list is a file with more tiers.
 - **Not measured:** the point tiers' timing, and the word boundaries against the audio. `VGm` exists for 80 of 200 recordings; for the rest the last level is `VG_C_N_G`, which has the same phoneme and word boundaries as `LMm`.
 - **An empty point tier** (`LMmods`, `comments` in 041 v1) was sent as `null`, and the page threw on `.length` and drew nothing. Nobody had seen it because the level was never on screen. The server now sends `[]` and the page tolerates `null`.
+
+#### W55 — Annotation rules are YAML files read into structs
+
+The rules an editor follows (which lanes nest in which, what counts as the same instant, which lanes never move; defaults in `docs/annotation-schema-defaults.md`) live in `schema.yaml` files, not in code. **Decided 2026-11-15.**
+
+- **A schema file is a Go struct whose `yaml` attributes are the format** (`api/annotation`). Parsing is strict: an unknown key is an error with its line, a file must say `schema: 1`, values are bounded (tolerance 0 to 50 ms, an interval of at least one sample), and a bad file is an error naming it, never skipped.
+- **A file says only what it changes.** Scalars are pointers, so zero and false are values and absence is not; a list that is present, even empty, replaces the one below it.
+- **Layers, least to most specific:** the built-in defaults (`defaults.yaml`, embedded, parsed by the same code as any other file), the user's file (`~/.config/mxklab/schema.yaml`), then a `schema.yaml` in the corpus folder and in each folder down to the recording's. The one nearest the recording wins.
+- **Preferences are not schemas.** The default save choice and similar settings about the person stay in `config.yaml`.
+- **Not done yet:** applying the rules to an edit (boundary linking), inferring nesting from the lanes, reading the files through the API, and any UI to see or write them. Errors carry the line for YAML-level faults and nulls; a value out of range names its key. A null (`nests:` with nothing after it) is an error, not "not set"; a recording is confined to the corpus after symbolic links are resolved.
+
+#### W56 — Saving an edit patches the TextGrid's own bytes
+
+Editing existing annotations writes them back to the TextGrid they came from. **Decided 2026-11-15.**
+
+- **No rewrite from a model.** `tiers.Patch` finds the value of each field to change in the file and replaces just that. Encoding and byte-order mark (UTF-8, UTF-8 BOM, UTF-16 either way), line endings, Praat's layout and number formats, trailing spaces, tiers the reader does not model and the 1e-16 differences in LaMIT's times all stay as they were. With no edits the result is the input; over all 882 TextGrids of the local corpus, rewriting every label as itself gives the identical file. A rewrite from a model would change what nobody asked to change.
+- **Edits name things as the file counts them:** `item` (1-based among all the file's tiers, interval and point alike; `Tier.Item` carries it), `index`, and the fields that change. Moving a boundary is two edits to the same time, the end of one interval and the start of the next; one side alone is refused, as is an interval that ends at or before its start, a tier's own start or end, and a point out of order or outside the file. A label is one line.
+- **A file that does not survive decode and encode unchanged is refused,** not patched (Latin-1, an unpaired UTF-16 surrogate): patching it would alter bytes nobody meant to touch.
+- **Where it goes:** `replace` writes over the file after keeping the original as `<file>.bak`, and never overwrites an existing `.bak` (it is the first original); `copy` writes `<name>_edited.<ext>` beside it, and a file already named `_edited` is saved in place. Both write a temporary file in the same folder, flush it and rename it over the target, with the original's permissions.
+- **Route:** `POST /api/tiers/{id}` with `source` (one of the item's own listed files; any other path is refused), `mode` and `edits`. Refused in the hosted deployment (one corpus for everyone signed in) until who may edit what is decided.
+- **Not done:** a check that the file did not change on disk since it was loaded; adding lanes or boundaries; linking boundaries across lanes by the rules of `docs/annotation-schema-defaults.md`.
+
+#### W57 — Editing a label
+
+The first thing the editor changes is an interval's text. **Decided 2026-11-15.**
+
+- **Enter or F2** on a focused label, or F2 with a label selected, opens a field over the interval's lane (in the lane's own bounds, like the hover label, so a narrow interval can still be typed in). Enter keeps the text, Esc drops it, leaving the field keeps a valid one. A label cannot be empty (an empty interval is a gap and is not drawn: clearing one would make it vanish and leave nothing to click) or more than one line, and is trimmed.
+- **Edits are held in memory** (`tiers/edits.ts`), named as the file counts them (annotation file, tier item, interval number), per file, with undo and redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y). A label typed back to the file's is no edit. An edited label has a bar under it, in a colour (`--edited`) nothing else on the page uses.
+- **Ctrl+S** saves. The first time for a recording a dialog of the page's own asks: save a copy (`_edited`, the safe answer, with the focus) or replace the file (the original kept as `.bak`); the answer is remembered per recording in the page's local storage. A file that is itself an `_edited` copy is saved in place without asking, whatever was remembered. After a save the levels are read again and the saved file is shown.
+- **Choosing another recording with unsaved edits asks first** (keep editing, or discard); closing the page shows the browser's own warning, which cannot be worded. **Not covered:** closing the desktop window with unsaved edits.
+- **Two files with edits** (edits are kept across annotation levels) are saved one after the other. A copy that would write over an earlier `_edited` file asks first, because the lanes may be showing the original and the earlier copy's edits would be lost. While a save runs, editing and undo are held, so what is saved is what was asked for; saving the first file does not take the other files' edits or their undo history with it.
+- **Not done:** editing an empty interval (it is not drawn, so it cannot be selected), editing a landmark's label (drawn on a canvas), boundaries.
+
+#### W58 — Moving a boundary in one lane
+
+A boundary of an interval tier can be moved, in the lane it is in. **Decided 2026-11-15.**
+
+- **A handle on every boundary in view,** the ones beside empty intervals included (the silence after a word has no drawn edge of its own, and that boundary is the one moved most). Drag it: the time shows beside it and nothing changes until it is let go; Esc drops the drag. It snaps onto the time cursor within 6 pixels (so a boundary is put exactly where the reader has listened), and cannot go past its neighbours: each interval keeps at least a sample. A handle that has been clicked moves with the arrow keys, 1 ms, 10 ms with Shift; those keys are not passed on to the page's own cursor and zoom.
+- **A boundary is edited as one thing** (`tiers/edits.ts`), named by the interval it ends, and counted once. Saving writes the two places the file holds it, the end of one interval and the start of the next, to the same time. Back on the file's own sample is no edit and takes the file's own time, not a rounding of it. One move is one undo step; a boundary next to an edited label, or to another moved boundary, merges into the same interval's edit.
+- **One lane.** The boundary at the same instant in another lane does not move (the real-window check has a second lane with a boundary at that instant and finds it where it was). Linking lanes by the rules of `docs/annotation-schema-defaults.md` is the next step and needs those rules on the page (an API route).
+- **Not done:** linking; moving a tier's first or last boundary (they are the file's); landmarks; reaching a handle with the keyboard alone (a handle is focused by clicking it; there is no tab stop on each of hundreds of boundaries, and a way to select the boundary of the selected interval is not built); touch.
 
 ---
 

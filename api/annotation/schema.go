@@ -1,0 +1,214 @@
+package annotation
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"path"
+	"regexp"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Version is the schema format this code reads. A file says which it is written for, so the format can
+// change without an old file being misread.
+const Version = 1
+
+// Limits that keep a typo from becoming a behaviour: a tolerance of 5 s would link every boundary.
+const (
+	MaxSameInstantMs = 50
+	MaxMinInterval   = 1 << 20
+)
+
+// Schema is one file. A scalar left out of the file is nil and changes nothing when layered; a list that
+// is present, even empty, replaces the one below it.
+type Schema struct {
+	Version int    `yaml:"schema"`
+	Name    string `yaml:"name"`
+
+	SameInstantMs    *float64 `yaml:"same_instant_ms"`
+	MinIntervalSamps *int     `yaml:"min_interval_samples"`
+	OverflowLanes    *string  `yaml:"overflow_lanes"`
+
+	Infer    *Infer     `yaml:"infer"`
+	Nests    []Nest     `yaml:"nests"`
+	Siblings [][]string `yaml:"siblings"`
+}
+
+// Infer says how a nesting nobody declared is found.
+type Infer struct {
+	Nesting  *bool    `yaml:"nesting"`
+	MinShare *float64 `yaml:"min_share"`
+}
+
+// Nest declares that every boundary of Child's intervals that is also one of Parent's is the same boundary.
+type Nest struct {
+	Parent string `yaml:"parent"`
+	Child  string `yaml:"child"`
+}
+
+// Error says which file and which key was wrong, so the person who wrote it can find it.
+type Error struct {
+	Source string
+	Key    string
+	Err    error
+}
+
+func (e *Error) Error() string {
+	if e.Key == "" {
+		return fmt.Sprintf("%s: %v", e.Source, e.Err)
+	}
+	return fmt.Sprintf("%s: %s: %v", e.Source, e.Key, e.Err)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// Parse reads one schema file. An unknown key is an error, not ignored: a misspelt `same_instant_ms`
+// that fell back to the default would be a wrong edit with nothing to say so. yaml's own errors carry
+// the line.
+func Parse(data []byte, source string) (*Schema, error) {
+	// First pass: the document as a tree, to find what a struct cannot show: a second document, and
+	// a key given as null (which decodes the same as a key left out, and must not).
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, &Error{Source: source, Err: errors.New("the file is empty; it needs at least `schema: 1`")}
+		}
+		return nil, &Error{Source: source, Err: err}
+	}
+	var second yaml.Node
+	switch err := dec.Decode(&second); {
+	case errors.Is(err, io.EOF):
+	case err != nil:
+		return nil, &Error{Source: source, Err: err}
+	default:
+		line := second.Line
+		if len(second.Content) > 0 {
+			line = second.Content[0].Line
+		}
+		return nil, &Error{Source: source, Err: fmt.Errorf("line %d: more than one YAML document; a schema file is one", line)}
+	}
+	if err := rejectNull(&doc, ""); err != nil {
+		var ke *keyError
+		errors.As(err, &ke)
+		return nil, &Error{Source: source, Key: ke.key, Err: ke.err}
+	}
+
+	// Second pass: strictly into the struct.
+	strict := yaml.NewDecoder(bytes.NewReader(data))
+	strict.KnownFields(true)
+	var s Schema
+	if err := strict.Decode(&s); err != nil {
+		return nil, &Error{Source: source, Err: err}
+	}
+	if err := s.Validate(); err != nil {
+		var ke *keyError
+		if errors.As(err, &ke) {
+			return nil, &Error{Source: source, Key: ke.key, Err: ke.err}
+		}
+		return nil, &Error{Source: source, Err: err}
+	}
+	return &s, nil
+}
+
+// rejectNull refuses a null anywhere in the file. `nests:` with nothing after it, or `same_instant_ms: null`,
+// would otherwise read as "not set" and change nothing: a layer that meant to clear a list would not.
+func rejectNull(n *yaml.Node, path string) error {
+	switch n.Kind {
+	case yaml.DocumentNode:
+		for _, c := range n.Content {
+			if err := rejectNull(c, path); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i].Value
+			if path != "" {
+				key = path + "." + key
+			}
+			if err := rejectNull(n.Content[i+1], key); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			if err := rejectNull(c, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	case yaml.ScalarNode:
+		if n.Tag == "!!null" {
+			return bad(path, "line %d: is null; give it a value, or leave the key out (an empty list is [])", n.Line)
+		}
+	}
+	return nil
+}
+
+type keyError struct {
+	key string
+	err error
+}
+
+func (e *keyError) Error() string { return e.key + ": " + e.err.Error() }
+
+func bad(key, format string, a ...any) error { return &keyError{key, fmt.Errorf(format, a...)} }
+
+// Validate checks the values a file may hold.
+func (s *Schema) Validate() error {
+	if s.Version == 0 {
+		return bad("schema", "missing; this file must say which format it is written for (schema: %d)", Version)
+	}
+	if s.Version != Version {
+		return bad("schema", "is %d; this version reads %d", s.Version, Version)
+	}
+	if v := s.SameInstantMs; v != nil && (math.IsNaN(*v) || *v < 0 || *v > MaxSameInstantMs) {
+		return bad("same_instant_ms", "is %v; it must be from 0 to %d", *v, MaxSameInstantMs)
+	}
+	if v := s.MinIntervalSamps; v != nil && (*v < 1 || *v > MaxMinInterval) {
+		return bad("min_interval_samples", "is %d; it must be at least 1 (an interval cannot be empty) and at most %d", *v, MaxMinInterval)
+	}
+	if v := s.OverflowLanes; v != nil {
+		re, err := regexp.Compile(*v)
+		if err != nil {
+			return bad("overflow_lanes", "is not a regular expression: %v", err)
+		}
+		if re.NumSubexp() < 1 {
+			return bad("overflow_lanes", "needs a group that captures the base lane's name, like ^(.*) [0-9]+$")
+		}
+	}
+	if s.Infer != nil && s.Infer.MinShare != nil {
+		if v := *s.Infer.MinShare; math.IsNaN(v) || v <= 0 || v > 1 {
+			return bad("infer.min_share", "is %v; it must be above 0 and at most 1", v)
+		}
+	}
+	for i, n := range s.Nests {
+		for _, f := range []struct{ k, v string }{{"parent", n.Parent}, {"child", n.Child}} {
+			key := fmt.Sprintf("nests[%d].%s", i, f.k)
+			if f.v == "" {
+				return bad(key, "is empty")
+			}
+			if _, err := path.Match(f.v, ""); err != nil {
+				return bad(key, "%q is not a lane pattern: %v", f.v, err)
+			}
+		}
+	}
+	for i, g := range s.Siblings {
+		key := fmt.Sprintf("siblings[%d]", i)
+		if len(g) < 2 {
+			return bad(key, "has %d lane(s); a group of siblings needs at least two", len(g))
+		}
+		for j, v := range g {
+			if v == "" {
+				return bad(fmt.Sprintf("%s[%d]", key, j), "is empty")
+			}
+			if _, err := path.Match(v, ""); err != nil {
+				return bad(fmt.Sprintf("%s[%d]", key, j), "%q is not a lane pattern: %v", v, err)
+			}
+		}
+	}
+	return nil
+}

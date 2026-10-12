@@ -416,6 +416,25 @@ export const BINDINGS: Binding[] = [
 		action: 'Cursor to the previous / next annotation in the active tier (new)'
 	},
 	{
+		group: 'Annotation',
+		keys: [],
+		display: 'F2 / Enter',
+		action: 'Edit the selected label (Enter on a focused label); Enter keeps it, Esc drops it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: '\u2190 / \u2192 on a boundary',
+		action: 'Move a boundary you have clicked by 1 ms (Shift: 10 ms)'
+	},
+	{ group: 'Annotation', keys: [], display: 'Ctrl+Z / Ctrl+Shift+Z', action: 'Undo / redo an edit or a move' },
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+S',
+		action: 'Save the edits: replace the file (the original kept as .bak) or save a copy, _edited'
+	},
+	{
 		group: 'Spectrogram',
 		keys: [',', '.'],
 		display: ', / .',
@@ -459,11 +478,18 @@ export const BINDINGS: Binding[] = [
 		action: 'Pan the view, leaving the cursor where it is'
 	},
 	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor to that instant' },
+	{ group: 'Mouse', keys: [], display: 'Hover a label', action: 'Show it whole, in a layer of its own' },
 	{
 		group: 'Mouse',
 		keys: [],
 		display: 'Double-click a label',
 		action: 'Zoom to it: an interval with half its length either side, a landmark with half a second'
+	},
+	{
+		group: 'Mouse',
+		keys: [],
+		display: 'Drag a boundary',
+		action: 'Move it within its tier (it snaps to the cursor line); Esc drops the drag'
 	},
 	{ group: 'Help', keys: ['?'], display: '?', action: 'Show this list' }
 ];

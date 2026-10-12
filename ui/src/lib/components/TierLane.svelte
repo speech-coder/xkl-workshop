@@ -2,6 +2,9 @@
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
+	import { placeLabel, type Placement } from '../tiers/hoverplace';
+	import { labelProblem } from '../tiers/edits';
+	import { dragSample, nudgeSample } from '../tiers/bounds';
 
 	/**
 	 * An annotation tier.
@@ -21,6 +24,27 @@
 		start_sample: number;
 		end_sample: number;
 		label: string;
+		/** The label differs from the file's: marked, until it is saved. */
+		edited?: boolean;
+	}
+
+	/**
+	 * A boundary between two intervals of this tier, which can be moved: where it is, and how far each way it
+	 * may go. Every boundary is listed, those beside an empty interval included (a word and the silence after
+	 * it), because the empty ones are not drawn and so have no edge of their own to take hold of.
+	 */
+	export interface Boundary {
+		id: string;
+		/** Its number in the tier: the end of interval `bound`, the start of the next. */
+		bound: number;
+		sample: number;
+		/** The room it has: one sample short of each neighbour (tiers/bounds.ts). */
+		lo: number;
+		hi: number;
+		/** Moved from the file's place and not yet saved. */
+		moved?: boolean;
+		/** What it divides, for a screen reader: "words 2 and 3". */
+		label: string;
 	}
 
 	let {
@@ -39,7 +63,14 @@
 		canStepForward = true,
 		onStep = (_direction: number) => {},
 		onSelect = (_interval: Interval) => {},
-		onZoom = (_interval: Interval) => {}
+		onZoom = (_interval: Interval) => {},
+		boundaries = [],
+		locked = false,
+		onBoundaryMove = (_boundary: Boundary, _sample: number) => {},
+		editingId = null,
+		onEdit = (_interval: Interval) => {},
+		onEditCommit = (_interval: Interval, _text: string) => {},
+		onEditCancel = () => {}
 	}: {
 		name: string;
 		intervals?: Interval[];
@@ -68,6 +99,20 @@
 		onSelect?: (interval: Interval) => void;
 		/** A double-click on a label: zoom to that interval (timeline/focus.ts). */
 		onZoom?: (interval: Interval) => void;
+		/** The tier's boundaries that can be moved, by dragging or with the arrow keys (tiers/bounds.ts). */
+		boundaries?: Boundary[];
+		/** Nothing is moved or edited now: a save is under way. */
+		locked?: boolean;
+		/** The reader put a boundary at `sample`. The owner applies it; the lane keeps what it is given. */
+		onBoundaryMove?: (boundary: Boundary, sample: number) => void;
+		/** The interval whose label is being typed over, if it is one of this lane's. */
+		editingId?: string | null;
+		/** Enter or F2 on a focused label: the reader wants to type over it. */
+		onEdit?: (interval: Interval) => void;
+		/** Enter, or the field losing focus, with a label that is valid and different. */
+		onEditCommit?: (interval: Interval, text: string) => void;
+		/** Escape, or nothing changed, or the interval is not in view. */
+		onEditCancel?: () => void;
 	} = $props();
 
 	// The cursor, drawn as it is in the time lane: every lane on the shared
@@ -75,6 +120,240 @@
 	// place you cannot see where you are.
 	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
 	let endX = $derived(endSample === null ? null : sampleToX(timeline, endSample));
+
+	// The label under the pointer, shown whole in a layer of its own: a label wider than its interval is
+	// cut to the interval's box, and this is where the rest can be read. Not on a click: on hover and focus.
+	type Box = { left: number; top: number; right: number; bottom: number };
+	let hover = $state<{ text: string; anchor: Box; track: Box } | null>(null);
+	let tip = $state<HTMLDivElement | null>(null);
+	let placed = $state<Placement | null>(null);
+
+	function showLabel(iv: Interval, button: HTMLElement) {
+		const b = button.getBoundingClientRect();
+		const lane = button.closest('.track')?.getBoundingClientRect() ?? b;
+		// the part of the interval that is in the lane: one wider than the lane is cut to it
+		hover = {
+			text: iv.label,
+			anchor: { left: Math.max(b.left, lane.left), right: Math.min(b.right, lane.right), top: b.top, bottom: b.bottom },
+			track: { left: lane.left, right: lane.right, top: lane.top, bottom: lane.bottom }
+		};
+	}
+
+	// The label belongs to the pointer and to keyboard focus separately: it stays while either is on
+	// an interval, and shows the pointer's interval when both are.
+	let pointerOn: { iv: Interval; el: HTMLElement } | null = null;
+	let focusOn: { iv: Interval; el: HTMLElement } | null = null;
+
+	function refreshLabel() {
+		const t = pointerOn ?? focusOn;
+		if (t) showLabel(t.iv, t.el);
+		else hover = null;
+	}
+
+	function pointerEnter(iv: Interval, el: HTMLElement) {
+		pointerOn = { iv, el };
+		refreshLabel();
+	}
+	function pointerLeave() {
+		pointerOn = null;
+		refreshLabel();
+	}
+	function focusEnter(iv: Interval, el: HTMLElement) {
+		focusOn = { iv, el };
+		refreshLabel();
+	}
+	function focusLeave() {
+		focusOn = null;
+		refreshLabel();
+	}
+
+	// The tier stack and the page scroll on their own: an interval moves from a still pointer without
+	// the timeline changing. The pointer's interval is then unknown; the focused one is placed again.
+	function onAnyScroll() {
+		pointerOn = null;
+		refreshLabel();
+		// A field typed in is fixed to the window too: it follows its interval.
+		if (editingId !== null) measureEditor();
+	}
+
+	// Measured once it is in the document, then placed: it needs its own size to be centred and kept in the window.
+	$effect(() => {
+		if (!hover || !tip) {
+			placed = null;
+			return;
+		}
+		const r = tip.getBoundingClientRect();
+		placed = placeLabel(hover.anchor, hover.track, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight });
+	});
+
+	// Zooming or scrolling moves the intervals from under a pointer that has not moved: the label would
+	// name one that is no longer there.
+	$effect(() => {
+		void [timeline.viewStartSample, timeline.samplesPerPixel];
+		pointerOn = null;
+		refreshLabel();
+	});
+
+	// Typing over a label. The field is a layer of its own over the interval's lane, like the hover label,
+	// so it can be wider than a narrow interval; the interval stays where it is underneath.
+	let trackEl = $state<HTMLDivElement | null>(null);
+	let field = $state<HTMLInputElement | null>(null);
+	let draft = $state('');
+	let problem = $state<string | null>(null);
+	let editBox = $state<{ left: number; top: number; width: number; height: number } | null>(null);
+	let finished = false;
+	let editing = $derived(editingId === null ? null : (intervals.find((iv) => iv.id === editingId) ?? null));
+
+	function measureEditor(): boolean {
+		if (!trackEl || !editing) return false;
+		const button = [...trackEl.querySelectorAll<HTMLElement>('button.interval')].find((b) => b.dataset.id === editing.id);
+		if (!button) return false;
+		const b = button.getBoundingClientRect();
+		const t = trackEl.getBoundingClientRect();
+		// Off to the right of the lane (drawn, but past its edge): nothing visible to type over.
+		if (t.width > 0 && (b.left >= t.right || b.right <= t.left)) return false;
+		const width = Math.min(Math.max(b.width, 200), t.width);
+		const visible = { left: Math.max(b.left, t.left), right: Math.min(b.right, t.right), top: t.top, bottom: t.bottom };
+		const at = placeLabel(visible, { left: t.left, right: t.right, top: t.top, bottom: t.bottom }, { width, height: t.height }, {
+			width: window.innerWidth,
+			height: window.innerHeight
+		});
+		editBox = { left: at.left, top: at.top, width, height: t.height };
+		return true;
+	}
+
+	// Starting: the label as it is, selected, in the field.
+	$effect(() => {
+		const id = editingId;
+		if (id === null) {
+			editBox = null;
+			return;
+		}
+		if (!editing) {
+			editBox = null; // another lane's interval
+			return;
+		}
+		hover = null;
+		finished = false;
+		problem = null;
+		draft = editing.label;
+		if (!measureEditor()) {
+			onEditCancel(); // not in view: there is nothing to type over
+			return;
+		}
+		queueMicrotask(() => {
+			field?.focus();
+			field?.select();
+		});
+	});
+
+	// Zooming or scrolling while typing: the field follows its interval.
+	$effect(() => {
+		void [timeline.viewStartSample, timeline.samplesPerPixel];
+		if (editingId !== null) measureEditor();
+	});
+
+	function finish(commit: boolean) {
+		if (finished || !editing) return;
+		if (!commit) {
+			finished = true;
+			onEditCancel();
+			return;
+		}
+		const text = draft.trim();
+		if (text === editing.label) {
+			finished = true;
+			onEditCancel();
+			return;
+		}
+		const why = labelProblem(text);
+		if (why) {
+			problem = why;
+			return;
+		}
+		finished = true;
+		onEditCommit(editing, text);
+	}
+
+	function editKey(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			finish(true);
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			finish(false);
+		}
+	}
+
+	function editBlur() {
+		// Leaving the field keeps what was typed if it is a good label, and drops it if it is not.
+		if (problem || labelProblem(draft.trim())) finish(false);
+		else finish(true);
+	}
+
+	// Moving a boundary. A handle sits on each boundary in view; dragging it shows where it would go and the
+	// time, and the move is made on release, so a half-made drag changes nothing. The arrow keys nudge a
+	// handle that has the focus: 1 ms, 10 ms with Shift.
+	let trackW = $state(0);
+	let drag = $state<{ bd: Boundary; sample: number } | null>(null);
+
+	let handles = $derived(
+		trackW === 0
+			? boundaries
+			: boundaries.filter((b) => {
+					const x = sampleToX(timeline, b.sample);
+					return x >= -8 && x <= trackW + 8;
+				})
+	);
+
+	function pressBoundary(event: PointerEvent, bd: Boundary) {
+		if (event.button !== 0 || locked || editingId !== null) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const el = event.currentTarget as HTMLElement;
+		try {
+			el.setPointerCapture?.(event.pointerId); // so the drag goes on outside the handle; not every pointer can
+		} catch {
+			/* the move events then come from where the pointer is */
+		}
+		el.focus();
+		hover = null;
+		pointerOn = null;
+		drag = { bd, sample: bd.sample };
+	}
+
+	function dragBoundary(event: PointerEvent) {
+		if (!drag || !trackEl) return;
+		const left = trackEl.getBoundingClientRect().left;
+		drag = { bd: drag.bd, sample: dragSample(timeline, event.clientX - left, cursorSample, drag.bd) };
+	}
+
+	function releaseBoundary() {
+		if (!drag) return;
+		const d = drag;
+		drag = null;
+		if (d.sample !== d.bd.sample) onBoundaryMove(d.bd, d.sample);
+	}
+
+	function boundaryKey(event: KeyboardEvent, bd: Boundary) {
+		if (event.key === 'Escape') {
+			if (drag) {
+				drag = null;
+				event.preventDefault();
+			}
+			(event.currentTarget as HTMLElement).blur();
+			return;
+		}
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		// These keys move the page's cursor and view; on a boundary they move the boundary.
+		event.preventDefault();
+		event.stopPropagation();
+		if (locked) return;
+		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
+		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, bd);
+		if (sample !== bd.sample) onBoundaryMove(bd, sample);
+	}
 
 	function isActive(iv: Interval): boolean {
 		return (
@@ -84,6 +363,8 @@
 		);
 	}
 </script>
+
+<svelte:window onscrollcapture={onAnyScroll} onresize={onAnyScroll} />
 
 <div
 	class="tier"
@@ -103,7 +384,7 @@
 		/>
 		<span class="tier-value">{readout ?? '—'}</span>
 	</div>
-	<div class="track" data-timeline>
+	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW}>
 		{#each intervals as iv (iv.id)}
 			<!-- Cut to the lane: one that ended before it began is not drawn, and one that began before it
 			     starts at its left edge, so its label is there and no two boxes overlap (tiers/visible.ts). -->
@@ -116,15 +397,85 @@
 					class="interval"
 					class:active={isActive(iv)}
 					class:clipped={box.clippedLeft}
+					class:edited={iv.edited}
+					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
 					onclick={() => onSelect(iv)}
 					ondblclick={() => onZoom(iv)}
-					title={iv.label}
+					onmouseenter={(e) => pointerEnter(iv, e.currentTarget)}
+					onmouseleave={pointerLeave}
+					onfocus={(e) => focusEnter(iv, e.currentTarget)}
+					onblur={focusLeave}
+					onkeydown={(e) => {
+						// Enter on a focused label would otherwise click it again; it means "edit this one".
+						if (e.key === 'Enter' || e.key === 'F2') {
+							e.preventDefault();
+							e.stopPropagation();
+							onEdit(iv);
+						}
+					}}
 				>
 					<span>{iv.label}</span>
 				</button>
 			{/if}
 		{/each}
+		{#each handles as bd (bd.id)}
+			{@const at = drag && drag.bd.id === bd.id ? drag.sample : bd.sample}
+			<div
+				class="boundary"
+				class:moved={bd.moved}
+				class:dragging={drag?.bd.id === bd.id}
+				role="slider"
+				aria-orientation="horizontal"
+				aria-label="Boundary between {bd.label}"
+				aria-valuemin={Math.round((bd.lo / timeline.sampleRate) * 1000)}
+				aria-valuemax={Math.round((bd.hi / timeline.sampleRate) * 1000)}
+				aria-valuenow={Math.round((at / timeline.sampleRate) * 1000)}
+				aria-valuetext="{((at / timeline.sampleRate) * 1000).toFixed(0)} ms"
+				tabindex="-1"
+				style="left: {sampleToX(timeline, at)}px"
+				onpointerdown={(e) => pressBoundary(e, bd)}
+				onpointermove={dragBoundary}
+				onpointerup={releaseBoundary}
+				onpointercancel={() => (drag = null)}
+				onkeydown={(e) => boundaryKey(e, bd)}
+				onclick={(e) => e.stopPropagation()}
+				ondblclick={(e) => e.stopPropagation()}
+			>
+				{#if drag?.bd.id === bd.id}
+					<span class="drag-time">{((at / timeline.sampleRate) * 1000).toFixed(0)} ms</span>
+				{/if}
+			</div>
+		{/each}
+		{#if editing && editBox}
+			<div class="editor" style="left: {editBox.left}px; top: {editBox.top}px; width: {editBox.width}px; height: {editBox.height}px">
+				<input
+					bind:this={field}
+					bind:value={draft}
+					type="text"
+					class="label-field"
+					autocomplete="off"
+					spellcheck="false"
+					aria-label="Label of the interval in {name}"
+					aria-invalid={problem ? 'true' : undefined}
+					aria-describedby={problem ? 'label-problem' : undefined}
+					oninput={() => (problem = null)}
+					onkeydown={editKey}
+					onblur={editBlur}
+				/>
+				{#if problem}<span id="label-problem" class="problem" role="alert">{problem}</span>{/if}
+			</div>
+		{/if}
+		{#if hover && !editing}
+			<div
+				bind:this={tip}
+				class="hover-label"
+				role="tooltip"
+				style="left: {placed?.left ?? 0}px; top: {placed?.top ?? 0}px; max-width: {hover.track.right - hover.track.left}px; visibility: {placed ? 'visible' : 'hidden'}"
+			>
+				{hover.text}
+			</div>
+		{/if}
 		{#if cursorX !== null}
 			<div class="cursor" style="left: {cursorX}px"></div>
 		{/if}
@@ -218,6 +569,26 @@
 		overflow: hidden;
 		white-space: nowrap;
 	}
+	/* The hover label: the theme turned over (a dark label on a light page and the reverse), in the annotation
+	   face the labels are set in. It lies over its own lane (tiers/hoverplace.ts), fixed to the window so the
+	   lane's clipping does not cut it; its max-width, set inline, is the lane's track. */
+	.hover-label {
+		position: fixed;
+		z-index: 1000;
+		box-sizing: border-box;
+		max-width: min(36rem, 100vw);
+		padding: 0.15rem 0.6rem;
+		border-radius: 5px;
+		background: var(--hover-bg);
+		color: var(--hover-fg);
+		font-family: var(--font-annotation);
+		font-size: 0.95rem;
+		line-height: 1.3;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+		pointer-events: none;
+	}
 	/* Its own left boundary is off screen: no rule at the lane's edge to look like a boundary. */
 	.interval.clipped {
 		border-left-color: transparent;
@@ -256,5 +627,96 @@
 	.interval.active {
 		background: var(--accent-soft);
 		color: var(--accent-text);
+	}
+	/* Changed and not yet saved: a bar along the bottom, in a colour nothing else uses. */
+	.interval.edited {
+		box-shadow: inset 0 -3px 0 var(--edited);
+	}
+	/* The handle on a boundary: a few pixels wide to take hold of, and a hairline where it is. */
+	.boundary {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 9px;
+		margin-left: -4px;
+		z-index: 2;
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.boundary::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 4px;
+		width: 1px;
+		background: transparent;
+	}
+	.boundary:hover::after,
+	.boundary:focus-visible::after,
+	.boundary.dragging::after {
+		background: var(--accent);
+		width: 2px;
+		left: 3px;
+	}
+	.boundary:focus-visible {
+		outline: none;
+	}
+	.boundary.moved::after {
+		background: var(--edited);
+		width: 2px;
+		left: 3px;
+	}
+	.drag-time {
+		position: absolute;
+		top: 2px;
+		left: 12px;
+		padding: 0 0.3rem;
+		border-radius: 3px;
+		background: var(--accent);
+		color: var(--bg);
+		font-family: var(--font-ui);
+		font-size: 0.72rem;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		pointer-events: none;
+	}
+	/* Typing over a label: over the lane, in the page's own colours, with the focus ring. */
+	.editor {
+		position: fixed;
+		z-index: 1000;
+		box-sizing: border-box;
+	}
+	.label-field {
+		box-sizing: border-box;
+		width: 100%;
+		height: 100%;
+		padding: 0 0.5rem;
+		border: 2px solid var(--accent);
+		border-radius: 4px;
+		background: var(--surface);
+		color: var(--text);
+		font-family: var(--font-annotation);
+		font-size: 0.95rem;
+	}
+	.label-field:focus-visible {
+		outline: none;
+	}
+	.label-field[aria-invalid='true'] {
+		border-color: var(--danger);
+	}
+	.problem {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		margin-top: 2px;
+		padding: 0.1rem 0.4rem;
+		border-radius: 3px;
+		background: var(--surface);
+		border: 1px solid var(--danger);
+		color: var(--danger);
+		font-family: var(--font-ui);
+		font-size: 0.78rem;
+		white-space: nowrap;
 	}
 </style>

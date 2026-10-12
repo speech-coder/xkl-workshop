@@ -32,6 +32,10 @@ type Interval struct {
 
 // Tier is one interval tier: labelled spans.
 type Tier struct {
+	// Item is the tier's place among ALL the file's items (interval and point tiers), counted from 1:
+	// what an edit names (tiers.Edit), because a name can repeat and the two lists below are
+	// numbered apart.
+	Item      int        `json:"item"`
 	Name      string     `json:"name"`
 	Intervals []Interval `json:"intervals"`
 }
@@ -49,6 +53,7 @@ type Point struct {
 // landmark alphabet - G, V, Nc and the rest - which is the layer this
 // application exists to look at, so they are read rather than counted.
 type PointTier struct {
+	Item   int     `json:"item"` // as Tier.Item
 	Name   string  `json:"name"`
 	Points []Point `json:"points"`
 }
@@ -76,6 +81,7 @@ func Parse(r io.Reader) (*File, error) {
 
 	var cur *Tier
 	var curPoints *PointTier
+	items := 0
 	var inInterval bool
 	var iv Interval
 	var haveT0, haveT1 bool
@@ -115,12 +121,13 @@ func Parse(r io.Reader) (*File, error) {
 			flush()
 			class := unquote(after(line, "="))
 			cur, curPoints = nil, nil
+			items++
 			switch class {
 			case "IntervalTier":
-				out.Tiers = append(out.Tiers, Tier{})
+				out.Tiers = append(out.Tiers, Tier{Item: items})
 				cur = &out.Tiers[len(out.Tiers)-1]
 			case "TextTier":
-				out.PointTiers = append(out.PointTiers, PointTier{})
+				out.PointTiers = append(out.PointTiers, PointTier{Item: items})
 				curPoints = &out.PointTiers[len(out.PointTiers)-1]
 			}
 			// Anything else - the TextGrid object itself - collects nothing.

@@ -8,6 +8,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -117,6 +118,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/corpus", s.listCorpus)
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
+	mux.HandleFunc("POST /api/tiers/{id...}", s.saveTiers)
 	mux.HandleFunc("POST /api/analyze", s.analyze)
 	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
 	var h http.Handler = mux
@@ -346,13 +348,11 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	// Sidecars are <base>*.TextGrid: the corpus names annotation levels by
 	// suffix - _LEXI, _LEXI_LM, _LEXI_LMm_VGm_C_N_G - so one waveform has
 	// several, and which to show is the reader's choice rather than ours.
-	base := strings.TrimSuffix(path, filepath.Ext(path))
-	matches, err := filepath.Glob(base + "*.TextGrid")
+	matches, err := sidecars(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot scan for tiers", err.Error())
 		return
 	}
-	sort.Strings(matches)
 
 	type set struct {
 		Source string       `json:"source"`
@@ -390,6 +390,86 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+// sidecars lists the TextGrids beside a waveform, sorted.
+func sidecars(wav string) ([]string, error) {
+	base := strings.TrimSuffix(wav, filepath.Ext(wav))
+	matches, err := filepath.Glob(base + "*.TextGrid")
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
+// maxSaveBody bounds a save request: edits are a few dozen bytes each.
+const maxSaveBody = 8 << 20
+
+// saveTiers applies edits to one of an item's TextGrids and writes the result, over the file (keeping the
+// original as .bak) or as a _edited copy beside it (tiers.Save). The client names the file by the Source it
+// was given by GET, and it must be one of the item's own sidecars: a path of the client's choosing is never
+// opened.
+//
+// The hosted deployment has one corpus for everyone signed in, and this writes into it; there it is refused
+// until who may edit what is decided.
+func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
+	if s.identity != nil {
+		writeError(w, http.StatusForbidden, "saving is not available here",
+			"annotations are saved by the desktop application; the hosted corpus is shared and read-only")
+		return
+	}
+	wav, err := s.corpus.Resolve(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such item", err.Error())
+		return
+	}
+	var req struct {
+		Source string       `json:"source"`
+		Mode   tiers.Mode   `json:"mode"`
+		Edits  []tiers.Edit `json:"edits"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSaveBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "body must be JSON with source, mode and edits", err.Error())
+		return
+	}
+	// One value and nothing after it: Decode stops at the end of the first, and what follows (a second
+	// value, junk, a megabyte of spaces) would otherwise go unread, and past the size limit with it.
+	if err := dec.Decode(&json.RawMessage{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "body must be one JSON value", "there is more after the first")
+		return
+	}
+	matches, err := sidecars(wav)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot scan for tiers", err.Error())
+		return
+	}
+	var target string
+	for _, m := range matches {
+		if rel, err := filepath.Rel(filepath.Dir(wav), m); err == nil && filepath.ToSlash(rel) == req.Source {
+			target = m
+			break
+		}
+	}
+	if target == "" {
+		writeError(w, http.StatusNotFound, "no such annotation file", "source must be one the item lists")
+		return
+	}
+	res, err := tiers.Save(target, req.Edits, req.Mode)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "the edits were not saved", err.Error())
+		return
+	}
+	rel := func(p string) string {
+		if p == "" {
+			return ""
+		}
+		x, _ := filepath.Rel(filepath.Dir(wav), p)
+		return filepath.ToSlash(x)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"saved": rel(res.Path), "backup": rel(res.Backup), "kept": rel(res.Kept)})
 }
 
 // analyze forwards to whichever service offers the requested analyzer, with

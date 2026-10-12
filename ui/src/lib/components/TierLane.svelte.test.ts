@@ -1,3 +1,6 @@
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -110,3 +113,502 @@ describe('TierLane double-click', () => {
 function zoomed_view(): TimelineState {
 	return { sampleRate: 16000, totalSamples: 46797, viewStartSample: 20000, samplesPerPixel: 10 };
 }
+
+describe('TierLane hover label', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit in greasy wash water' }
+	];
+	const tip = () => document.querySelector<HTMLElement>('.hover-label');
+	const enter = (b: HTMLElement) => {
+		b.dispatchEvent(new MouseEvent('mouseenter'));
+		flushSync();
+	};
+	const leave = (b: HTMLElement) => {
+		b.dispatchEvent(new MouseEvent('mouseleave'));
+		flushSync();
+	};
+
+	it('shows the whole label in a layer of its own when the pointer is over an interval', () => {
+		const [a, b] = lane(zoomed, ivs);
+		expect(tip()).toBeNull();
+		enter(b);
+		expect(tip()!.textContent?.trim()).toBe('suit in greasy wash water');
+		expect(tip()!.getAttribute('role')).toBe('tooltip');
+		enter(a);
+		expect(tip()!.textContent?.trim()).toBe('dark');
+	});
+
+	it('is gone when the pointer leaves', () => {
+		const [a] = lane(zoomed, ivs);
+		enter(a);
+		expect(tip()).not.toBeNull();
+		leave(a);
+		expect(tip()).toBeNull();
+	});
+
+	it('shows on keyboard focus too, and goes on blur', () => {
+		const [a] = lane(zoomed, ivs);
+		a.dispatchEvent(new FocusEvent('focus'));
+		flushSync();
+		expect(tip()!.textContent?.trim()).toBe('dark');
+		a.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(tip()).toBeNull();
+	});
+
+	it('is placed, and visible once it is (a position, not the corner it was measured in)', () => {
+		const [a] = lane(zoomed, ivs);
+		enter(a);
+		const t = tip()!;
+		expect(t.style.visibility).toBe('visible');
+		expect(t.style.left).toMatch(/^-?[\d.]+px$/);
+		expect(t.style.top).toMatch(/^-?[\d.]+px$/);
+	});
+
+	it("does not leave the browser's own tooltip on the interval as well", () => {
+		const [a, b] = lane(zoomed, ivs);
+		expect(a.hasAttribute('title')).toBe(false);
+		expect(b.hasAttribute('title')).toBe(false);
+	});
+
+	it('is dropped when the view moves, because the interval it named is no longer under the pointer', () => {
+		const view = $state({ ...zoomed });
+		mounted.push(mount(TierLane, { target: document.body, props: { name: 'text', intervals: ivs, get timeline() { return view; } } }));
+		flushSync();
+		const [a] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		enter(a);
+		expect(tip()).not.toBeNull();
+		view.viewStartSample = 20500;
+		flushSync();
+		expect(tip()).toBeNull();
+	});
+
+	it('stays while the button is focused after the pointer leaves, and goes on blur', () => {
+		const [a] = lane(zoomed, ivs);
+		a.dispatchEvent(new FocusEvent('focus'));
+		enter(a);
+		leave(a);
+		expect(tip()!.textContent?.trim()).toBe('dark');
+		a.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(tip()).toBeNull();
+	});
+
+	it('stays while the pointer is over it after the focus moves away', () => {
+		const [a] = lane(zoomed, ivs);
+		a.dispatchEvent(new FocusEvent('focus'));
+		enter(a);
+		a.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(tip()).not.toBeNull();
+		leave(a);
+		expect(tip()).toBeNull();
+	});
+
+	it('is dropped when the tier stack or the page scrolls under a still pointer', () => {
+		const [a] = lane(zoomed, ivs);
+		enter(a);
+		window.dispatchEvent(new Event('scroll'));
+		flushSync();
+		expect(tip()).toBeNull();
+	});
+
+	it('is placed again, not dropped, on scroll while the button is focused', () => {
+		const [a] = lane(zoomed, ivs);
+		a.dispatchEvent(new FocusEvent('focus'));
+		enter(a);
+		document.body.dispatchEvent(new Event('scroll'));
+		flushSync();
+		expect(tip()!.textContent?.trim()).toBe('dark');
+	});
+
+	it('is border-box, so its padding counts inside the viewport cap', () => {
+		const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'TierLane.svelte'), 'utf8');
+		const rule = css.slice(css.indexOf('.hover-label {'));
+		expect(rule.slice(0, rule.indexOf('}'))).toContain('box-sizing: border-box');
+	});
+});
+
+describe('TierLane label editing', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark', edited: false },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit', edited: true }
+	];
+	const field = () => document.querySelector<HTMLInputElement>('input.label-field');
+	function editing(id: string | null) {
+		const calls = { commit: [] as [string, string][], cancel: 0 };
+		lane(zoomed, ivs, {
+			editingId: id,
+			onEditCommit: (iv: { id: string }, text: string) => calls.commit.push([iv.id, text]),
+			onEditCancel: () => calls.cancel++
+		});
+		return calls;
+	}
+	const type = (text: string) => {
+		field()!.value = text;
+		field()!.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+	};
+	const key = (k: string) => {
+		field()!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+		flushSync();
+	};
+
+	it('puts a field with the label in it over the interval being edited, and nowhere else', () => {
+		editing('a');
+		expect(field()!.value).toBe('dark');
+		expect(document.querySelectorAll('input.label-field')).toHaveLength(1);
+		expect(field()!.getAttribute('aria-label')).toMatch(/Label of the interval in text/);
+	});
+
+	it('has no field when nothing is being edited', () => {
+		editing(null);
+		expect(field()).toBeNull();
+	});
+
+	it('commits the new label, trimmed, on Enter', () => {
+		const c = editing('a');
+		type('  darker ');
+		key('Enter');
+		expect(c.commit).toEqual([['a', 'darker']]);
+		expect(c.cancel).toBe(0);
+	});
+
+	it('Escape drops what was typed', () => {
+		const c = editing('a');
+		type('darker');
+		key('Escape');
+		expect(c.commit).toEqual([]);
+		expect(c.cancel).toBe(1);
+	});
+
+	it('an unchanged label is no commit', () => {
+		const c = editing('a');
+		type(' dark ');
+		key('Enter');
+		expect(c.commit).toEqual([]);
+		expect(c.cancel).toBe(1);
+	});
+
+	it('refuses an empty label, says so, and keeps the field for another try', () => {
+		const c = editing('a');
+		type('   ');
+		key('Enter');
+		expect(c.commit).toEqual([]);
+		expect(c.cancel).toBe(0);
+		expect(field()!.getAttribute('aria-invalid')).toBe('true');
+		expect(document.querySelector('[role=alert]')!.textContent).toMatch(/empty/);
+		type('x');
+		expect(field()!.getAttribute('aria-invalid')).toBeNull();
+		key('Enter');
+		expect(c.commit).toEqual([['a', 'x']]);
+	});
+
+	it('leaving the field keeps a good label and drops a bad one, and never reports twice', () => {
+		let c = editing('a');
+		type('darker');
+		field()!.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(c.commit).toEqual([['a', 'darker']]);
+		field()!.dispatchEvent(new FocusEvent('blur'));
+		expect(c.commit).toHaveLength(1);
+
+		document.body.innerHTML = '';
+		c = editing('a');
+		type('');
+		field()!.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(c.commit).toEqual([]);
+		expect(c.cancel).toBe(1);
+
+		document.body.innerHTML = '';
+		c = editing('a');
+		type('x');
+		key('Enter');
+		field()!.dispatchEvent(new FocusEvent('blur'));
+		expect(c.commit).toEqual([['a', 'x']]);
+	});
+
+	it('ignores an interval that is another lane’s, and types over one that is its own', () => {
+		const c = editing('gone'); // not one of this lane's intervals
+		expect(field()).toBeNull();
+		expect(c.cancel).toBe(0); // not this lane's: another lane's business
+		document.body.innerHTML = '';
+		const out = [{ id: 'far', start_sample: 90000, end_sample: 91000, label: 'far' }];
+		const calls = { cancel: 0 };
+		mounted.push(
+			mount(TierLane, {
+				target: document.body,
+				props: { name: 't', intervals: out, timeline: zoomed, editingId: 'far', onEditCancel: () => calls.cancel++ }
+			})
+		);
+		flushSync();
+		expect(calls.cancel).toBe(0); // happy-dom has no layout: a lane of no width keeps what it is given
+		expect(field()).not.toBeNull();
+	});
+
+	it('cancels when its interval is drawn past the lane’s edge', () => {
+		const calls = { cancel: 0 };
+		const box = (left: number, right: number) => ({ left, right, top: 0, bottom: 36, width: right - left, height: 36 }) as DOMRect;
+		const orig = Element.prototype.getBoundingClientRect;
+		Element.prototype.getBoundingClientRect = function () {
+			if ((this as HTMLElement).classList.contains('track')) return box(0, 1000);
+			if ((this as HTMLElement).dataset?.id === 'far') return box(7000, 7100);
+			return orig.call(this);
+		};
+		try {
+			mounted.push(
+				mount(TierLane, {
+					target: document.body,
+					props: {
+						name: 't',
+						intervals: [{ id: 'far', start_sample: 90000, end_sample: 91000, label: 'far' }],
+						timeline: zoomed,
+						editingId: 'far',
+						onEditCancel: () => calls.cancel++
+					}
+				})
+			);
+			flushSync();
+		} finally {
+			Element.prototype.getBoundingClientRect = orig;
+		}
+		expect(calls.cancel).toBe(1);
+		expect(field()).toBeNull();
+	});
+
+	it('follows its interval when the page or the tier stack scrolls, or the window is resized', () => {
+		let shift = 0;
+		const orig = Element.prototype.getBoundingClientRect;
+		const rect = (left: number, top: number, w: number, h: number) =>
+			({ left, top: top + shift, right: left + w, bottom: top + shift + h, width: w, height: h }) as DOMRect;
+		Element.prototype.getBoundingClientRect = function () {
+			const el = this as HTMLElement;
+			if (el.classList.contains('track')) return rect(0, 100, 1000, 36);
+			if (el.dataset?.id === 'a') return rect(100, 100, 100, 36);
+			return orig.call(this);
+		};
+		try {
+			editing('a');
+			const box = () => document.querySelector<HTMLElement>('.editor')!;
+			const top0 = parseFloat(box().style.top);
+			expect(top0).toBe(100);
+			for (const [target, name] of [
+				[document, 'scroll'],
+				[window, 'resize']
+			] as const) {
+				shift += 40;
+				target.dispatchEvent(new Event(name, { bubbles: false }));
+				flushSync();
+				expect(parseFloat(box().style.top), `after ${name}`).toBe(100 + shift);
+			}
+		} finally {
+			Element.prototype.getBoundingClientRect = orig;
+		}
+	});
+
+	it('shows no hover label while one is being edited', () => {
+		editing('a');
+		const [a] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		a.dispatchEvent(new MouseEvent('mouseenter'));
+		flushSync();
+		expect(document.querySelector('.hover-label')).toBeNull();
+	});
+
+	it('Enter or F2 on a focused label asks to edit that one, and does not select it as well', () => {
+		const asked: string[] = [];
+		const selected: string[] = [];
+		lane(zoomed, ivs, {
+			onEdit: (iv: { id: string }) => asked.push(iv.id),
+			onSelect: (iv: { id: string }) => selected.push(iv.id)
+		});
+		const [a, b] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		const press = (el: HTMLElement, k: string) => {
+			const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+			el.dispatchEvent(e);
+			return e.defaultPrevented;
+		};
+		expect(press(a, 'Enter')).toBe(true); // the click an Enter would make is suppressed
+		expect(press(b, 'F2')).toBe(true);
+		expect(press(a, 'x')).toBe(false);
+		expect(asked).toEqual(['a', 'b']);
+		expect(selected).toEqual([]);
+	});
+
+	it('marks an edited label until it is saved', () => {
+		editing(null);
+		const [a, b] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		expect(a.classList.contains('edited')).toBe(false);
+		expect(b.classList.contains('edited')).toBe(true);
+	});
+});
+
+describe('TierLane boundaries', () => {
+	// three intervals over 21000..24000, boundaries at 22000 and 23000, 10 samples per pixel from 20000:
+	// 22000 is at x = 200, 23000 at x = 300
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
+	];
+	const bds = [
+		{ id: 'b1', bound: 1, sample: 22000, lo: 21001, hi: 22999, label: 'dark and suit' },
+		{ id: 'b2', bound: 2, sample: 23000, lo: 22001, hi: 23999, moved: true, label: 'suit and (empty)' }
+	];
+	const handles = () => [...document.querySelectorAll<HTMLElement>('.boundary')];
+	function withBoundaries(extra: Record<string, unknown> = {}) {
+		const moves: [number, number][] = [];
+		lane(zoomed, ivs, {
+			boundaries: bds,
+			onBoundaryMove: (b: { bound: number }, sample: number) => moves.push([b.bound, sample]),
+			...extra
+		});
+		return moves;
+	}
+	const ptr = (el: Element, type: string, clientX = 0, extra: PointerEventInit = {}) => {
+		el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX, button: 0, pointerId: 1, ...extra }));
+		flushSync();
+	};
+
+	it('puts a slider handle on each boundary, where the boundary is, named for what it divides', () => {
+		withBoundaries();
+		expect(handles()).toHaveLength(2);
+		expect(handles().map((h) => h.style.left)).toEqual(['200px', '300px']);
+		expect(handles()[0].getAttribute('role')).toBe('slider');
+		expect(handles()[0].getAttribute('aria-label')).toBe('Boundary between dark and suit');
+		expect(handles()[0].getAttribute('aria-valuenow')).toBe('1375'); // 22000 samples at 16 kHz, ms
+		expect(handles()[1].classList.contains('moved')).toBe(true);
+		expect(handles()[0].classList.contains('moved')).toBe(false);
+	});
+
+	it('changes nothing until the pointer is let go, then reports where', () => {
+		const moves = withBoundaries();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 250);
+		expect(moves).toEqual([]);
+		expect(h.querySelector('.drag-time')!.textContent).toBe('1406 ms'); // 22500 samples at 16 kHz
+		expect(h.style.left).toBe('250px');
+		ptr(h, 'pointerup', 250);
+		expect(moves).toEqual([[1, 22500]]);
+		expect(h.querySelector('.drag-time')).toBeNull();
+	});
+
+	it('cannot be dragged past its neighbours', () => {
+		const moves = withBoundaries();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 5000);
+		ptr(h, 'pointerup', 5000);
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', -5000);
+		ptr(h, 'pointerup', -5000);
+		expect(moves).toEqual([[1, 22999], [1, 21001]]);
+	});
+
+	it('snaps onto the cursor when near it', () => {
+		const moves = withBoundaries({ cursorSample: 22300 }); // x = 230
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 233); // 3 px from the cursor
+		ptr(h, 'pointerup', 233);
+		expect(moves).toEqual([[1, 22300]]);
+	});
+
+	it('reports nothing for a drag that ends where it began, or is cancelled', () => {
+		const moves = withBoundaries();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointermove', 200);
+		ptr(h, 'pointerup', 200);
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointercancel', 260);
+		ptr(h, 'pointerup', 260);
+		expect(moves).toEqual([]);
+		expect(h.querySelector('.drag-time')).toBeNull();
+	});
+
+	it('Escape drops a drag under way', () => {
+		const moves = withBoundaries();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 260);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		flushSync();
+		ptr(h, 'pointerup', 260);
+		expect(moves).toEqual([]);
+	});
+
+	it('moves with the arrow keys, a millisecond at a time and ten with Shift, and keeps them from the page', () => {
+		const moves = withBoundaries();
+		let reached = 0;
+		const onKey = () => reached++;
+		window.addEventListener('keydown', onKey);
+		try {
+			const [h] = handles();
+			const key = (k: string, shiftKey = false) => {
+				const e = new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true });
+				h.dispatchEvent(e);
+				return e.defaultPrevented;
+			};
+			expect(key('ArrowRight')).toBe(true);
+			expect(key('ArrowLeft')).toBe(true);
+			expect(key('ArrowRight', true)).toBe(true);
+			expect(key('ArrowLeft', true)).toBe(true);
+			expect(key('b')).toBe(false);
+			expect(moves).toEqual([[1, 22016], [1, 21984], [1, 22160], [1, 21840]]);
+			expect(reached).toBe(1); // only "b" got through to the page
+		} finally {
+			window.removeEventListener('keydown', onKey);
+		}
+	});
+
+	it('does not nudge past the room', () => {
+		const moves = withBoundaries({ boundaries: [{ ...bds[0], sample: 22999 }] });
+		handles()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect(moves).toEqual([]);
+	});
+
+	it('does not move while a save is under way, or while a label is typed over', () => {
+		let moves = withBoundaries({ locked: true });
+		let [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointerup', 260);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect(moves).toEqual([]);
+
+		document.body.innerHTML = '';
+		moves = withBoundaries({ editingId: 'a' });
+		[h] = handles();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointerup', 260);
+		expect(moves).toEqual([]);
+	});
+
+	it('a click on a handle is not a click on the lane', () => {
+		withBoundaries();
+		// Svelte handles clicks at the document, where a stopPropagation marks the event as stopped for whatever
+		// the page listens with after it (the workspace's own click, which would move the cursor).
+		for (const type of ['click', 'dblclick']) {
+			const e = new MouseEvent(type, { bubbles: true, cancelable: true });
+			handles()[0].dispatchEvent(e);
+			expect(e.cancelBubble, type).toBe(true);
+		}
+		const other = new MouseEvent('click', { bubbles: true, cancelable: true });
+		document.querySelector('button.interval')!.dispatchEvent(other);
+		expect(other.cancelBubble).toBe(false);
+	});
+
+	it('only the right mouse button or another is ignored', () => {
+		const moves = withBoundaries();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200, { button: 2 });
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointerup', 260);
+		expect(moves).toEqual([]);
+	});
+});

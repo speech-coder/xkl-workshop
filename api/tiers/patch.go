@@ -1,0 +1,359 @@
+package tiers
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// Edit changes one interval or one point of a TextGrid. Item and Index are 1-based, as the file counts
+// them (Tier.Item, and the interval's or point's place in its tier). Only the fields that are set change.
+//
+// Moving a boundary between two intervals is two edits, the T1 of the first and the T0 of the second, to
+// the same time: the file holds the boundary twice, and an edit that left them apart would be refused.
+type Edit struct {
+	Item  int      `json:"item"`
+	Index int      `json:"index"`
+	Text  *string  `json:"text,omitempty"` // an interval's text, or a point's mark
+	T0    *float64 `json:"t0_s,omitempty"` // an interval's start, seconds
+	T1    *float64 `json:"t1_s,omitempty"` // an interval's end, seconds
+	T     *float64 `json:"t_s,omitempty"`  // a point's time, seconds
+}
+
+// Patch applies edits to the bytes of a long-format TextGrid and returns the new bytes.
+//
+// It does not write the file out again from a model. It finds the value of each field to change and
+// replaces just that, so everything else is the original's, byte for byte: the encoding and byte-order
+// mark, the line endings, the layout and number formats Praat chose, tiers this package does not read,
+// whitespace. With no edits the result IS the input. A rewrite from a model would instead change what
+// nobody asked to change (the 1e-16 differences in LaMIT's times, trailing spaces, a tier's order).
+//
+// It refuses, and returns nothing, when the result would not be a valid TextGrid, when an edit names
+// something that is not there, and when the file does not survive being decoded and encoded again
+// unchanged (invalid UTF-8, an unpaired UTF-16 surrogate): patching such a file would alter bytes
+// nobody meant to touch.
+func Patch(raw []byte, edits []Edit) ([]byte, error) {
+	if len(edits) == 0 {
+		return raw, nil
+	}
+	enc, body := splitBOM(raw)
+	text, err := enc.decode(body)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(enc.encode(text), body) {
+		return nil, errors.New("the file does not survive being decoded and written back unchanged " +
+			"(invalid UTF-8 or UTF-16); save it as UTF-8 or UTF-16 from Praat first")
+	}
+	idx, err := index(text)
+	if err != nil {
+		return nil, err
+	}
+
+	type splice struct {
+		span
+		to string
+	}
+	var splices []splice
+	seen := map[span]bool{}
+	put := func(sp span, to string) error {
+		if seen[sp] {
+			return errors.New("the same value is edited twice")
+		}
+		seen[sp] = true
+		splices = append(splices, splice{sp, to})
+		return nil
+	}
+	for n, e := range edits {
+		fail := func(f string, a ...any) error {
+			return fmt.Errorf("edit %d (item %d, index %d): %s", n+1, e.Item, e.Index, fmt.Sprintf(f, a...))
+		}
+		if e.Item < 1 || e.Item > len(idx) {
+			return nil, fail("there is no item %d (the file has %d)", e.Item, len(idx))
+		}
+		it := idx[e.Item-1]
+		switch it.class {
+		case "IntervalTier":
+			if e.T != nil {
+				return nil, fail("t_s is for a point, and this is an interval tier")
+			}
+			if e.Index < 1 || e.Index > len(it.ivs) {
+				return nil, fail("there is no interval %d (the tier has %d)", e.Index, len(it.ivs))
+			}
+			iv := it.ivs[e.Index-1]
+			if e.Text != nil {
+				q, err := quote(*e.Text)
+				if err != nil {
+					return nil, fail("%v", err)
+				}
+				if err := put(iv.text, q); err != nil {
+					return nil, fail("%v", err)
+				}
+			}
+			for _, f := range []struct {
+				v  *float64
+				sp span
+			}{{e.T0, iv.xmin}, {e.T1, iv.xmax}} {
+				if f.v == nil {
+					continue
+				}
+				if err := finite(*f.v); err != nil {
+					return nil, fail("%v", err)
+				}
+				if err := put(f.sp, num(*f.v)); err != nil {
+					return nil, fail("%v", err)
+				}
+			}
+		case "TextTier":
+			if e.T0 != nil || e.T1 != nil {
+				return nil, fail("t0_s and t1_s are for an interval, and this is a point tier")
+			}
+			if e.Index < 1 || e.Index > len(it.pts) {
+				return nil, fail("there is no point %d (the tier has %d)", e.Index, len(it.pts))
+			}
+			pt := it.pts[e.Index-1]
+			if e.Text != nil {
+				q, err := quote(*e.Text)
+				if err != nil {
+					return nil, fail("%v", err)
+				}
+				if err := put(pt.mark, q); err != nil {
+					return nil, fail("%v", err)
+				}
+			}
+			if e.T != nil {
+				if err := finite(*e.T); err != nil {
+					return nil, fail("%v", err)
+				}
+				if err := put(pt.number, num(*e.T)); err != nil {
+					return nil, fail("%v", err)
+				}
+			}
+		default:
+			return nil, fail("item %d is a %q, which is not edited", e.Item, it.class)
+		}
+	}
+
+	sort.Slice(splices, func(i, j int) bool { return splices[i].a > splices[j].a })
+	var b strings.Builder
+	b.Grow(len(text))
+	end := len(text)
+	pieces := make([]string, 0, 2*len(splices)+1)
+	for _, sp := range splices {
+		pieces = append(pieces, text[sp.b:end], sp.to)
+		end = sp.a
+	}
+	pieces = append(pieces, text[:end])
+	for i := len(pieces) - 1; i >= 0; i-- {
+		b.WriteString(pieces[i])
+	}
+	out := b.String()
+
+	if err := checkEdited(text, out, edits); err != nil {
+		return nil, err
+	}
+	return append(enc.bom(), enc.encode(out)...), nil
+}
+
+func finite(v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return errors.New("a time must be a finite number")
+	}
+	return nil
+}
+
+// num writes a time as the shortest decimal that reads back as the same float64.
+func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// quote writes a label as Praat does: in quotes, a quote inside doubled. A label is one line: this package
+// reads one line per value, and a line break inside a label would be read back as something else.
+func quote(s string) (string, error) {
+	if !utf8.ValidString(s) {
+		return "", errors.New("the text is not valid UTF-8")
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 || r == 0x85 {
+			return "", fmt.Errorf("the text has a control character (%U); a label is one line", r)
+		}
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`, nil
+}
+
+// checkEdited parses both versions and checks that the edit changed what was asked and left the rest alone,
+// and that the tiers it touched are still tiers: intervals in order, none empty or backwards, a boundary
+// the same on both sides, points increasing and inside the file.
+func checkEdited(before, after string, edits []Edit) error {
+	a, err := Parse(strings.NewReader(before))
+	if err != nil {
+		return err
+	}
+	b, err := Parse(strings.NewReader(after))
+	if err != nil {
+		return fmt.Errorf("the edit would leave a file that cannot be read: %w", err)
+	}
+	touched := map[int]bool{}
+	for _, e := range edits {
+		touched[e.Item] = true
+	}
+	for i := range a.Tiers {
+		if !touched[a.Tiers[i].Item] {
+			if !sameIntervals(a.Tiers[i], b.Tiers[i]) {
+				return fmt.Errorf("internal: tier %d changed and was not edited", a.Tiers[i].Item)
+			}
+			continue
+		}
+		if err := checkIntervals(b.Tiers[i], a.Tiers[i], edits); err != nil {
+			return err
+		}
+	}
+	for i := range a.PointTiers {
+		if !touched[a.PointTiers[i].Item] {
+			continue
+		}
+		if err := checkPoints(b.PointTiers[i], b.XMin, b.XMax); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sameIntervals(a, b Tier) bool {
+	if len(a.Intervals) != len(b.Intervals) {
+		return false
+	}
+	for i := range a.Intervals {
+		if a.Intervals[i] != b.Intervals[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func checkIntervals(t, orig Tier, edits []Edit) error {
+	where := func(i int) string { return fmt.Sprintf("tier %d (%q), interval %d", t.Item, t.Name, i+1) }
+	// which ends of which intervals were edited: a boundary is edited if either side of it was
+	startEdited, endEdited := map[int]bool{}, map[int]bool{}
+	for _, e := range edits {
+		if e.Item != t.Item {
+			continue
+		}
+		if e.T0 != nil {
+			startEdited[e.Index-1] = true
+		}
+		if e.T1 != nil {
+			endEdited[e.Index-1] = true
+		}
+	}
+	n := len(t.Intervals)
+	for i, iv := range t.Intervals {
+		if (startEdited[i] || endEdited[i]) && !(iv.T1 > iv.T0) {
+			return fmt.Errorf("%s would end (%v) at or before it starts (%v)", where(i), iv.T1, iv.T0)
+		}
+		// The boundary between i and i+1 is written on both sides; an edited one must be the same number
+		// on both, exactly: a one-sided move that lands near the other side is still one-sided.
+		if i+1 < n && (endEdited[i] || startEdited[i+1]) && iv.T1 != t.Intervals[i+1].T0 {
+			return fmt.Errorf("the boundary between %s and the next is %v on one side and %v on the other; move both to the same time",
+				where(i), iv.T1, t.Intervals[i+1].T0)
+		}
+	}
+	// The ends of the tier are the file's: not moved here.
+	if startEdited[0] && t.Intervals[0].T0 != orig.Intervals[0].T0 {
+		return fmt.Errorf("%s starts the tier; its start is the file's and is not moved", where(0))
+	}
+	if endEdited[n-1] && t.Intervals[n-1].T1 != orig.Intervals[n-1].T1 {
+		return fmt.Errorf("%s ends the tier; its end is the file's and is not moved", where(n-1))
+	}
+	return nil
+}
+
+func checkPoints(t PointTier, xmin, xmax float64) error {
+	for i, p := range t.Points {
+		if p.T < xmin || p.T > xmax {
+			return fmt.Errorf("tier %d (%q), point %d at %v is outside the file (%v to %v)", t.Item, t.Name, i+1, p.T, xmin, xmax)
+		}
+		if i > 0 && !(p.T > t.Points[i-1].T) {
+			return fmt.Errorf("tier %d (%q), point %d at %v is not after the one before it (%v)", t.Item, t.Name, i+1, p.T, t.Points[i-1].T)
+		}
+	}
+	return nil
+}
+
+// --- encodings ---------------------------------------------------------------------------------
+
+type encoding int
+
+const (
+	utf8enc encoding = iota
+	utf8bom
+	utf16le
+	utf16be
+)
+
+func splitBOM(raw []byte) (encoding, []byte) {
+	switch {
+	case len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF:
+		return utf16be, raw[2:]
+	case len(raw) >= 2 && raw[0] == 0xFF && raw[1] == 0xFE:
+		return utf16le, raw[2:]
+	case len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF:
+		return utf8bom, raw[3:]
+	}
+	return utf8enc, raw
+}
+
+func (e encoding) bom() []byte {
+	switch e {
+	case utf16be:
+		return []byte{0xFE, 0xFF}
+	case utf16le:
+		return []byte{0xFF, 0xFE}
+	case utf8bom:
+		return []byte{0xEF, 0xBB, 0xBF}
+	}
+	return nil
+}
+
+func (e encoding) decode(b []byte) (string, error) {
+	switch e {
+	case utf16le, utf16be:
+		if len(b)%2 != 0 {
+			return "", errors.New("UTF-16 file with an odd number of bytes: truncated")
+		}
+		u := make([]uint16, len(b)/2)
+		for i := range u {
+			if e == utf16be {
+				u[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+			} else {
+				u[i] = uint16(b[2*i+1])<<8 | uint16(b[2*i])
+			}
+		}
+		return string(utf16.Decode(u)), nil
+	}
+	if !utf8.Valid(b) {
+		return "", errors.New("the file is not valid UTF-8 (Latin-1?); save it as UTF-8 or UTF-16 from Praat first")
+	}
+	return string(b), nil
+}
+
+func (e encoding) encode(s string) []byte {
+	switch e {
+	case utf16le, utf16be:
+		u := utf16.Encode([]rune(s))
+		out := make([]byte, 2*len(u))
+		for i, v := range u {
+			if e == utf16be {
+				out[2*i], out[2*i+1] = byte(v>>8), byte(v)
+			} else {
+				out[2*i], out[2*i+1] = byte(v), byte(v>>8)
+			}
+		}
+		return out
+	}
+	return []byte(s)
+}

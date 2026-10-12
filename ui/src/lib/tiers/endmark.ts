@@ -17,3 +17,20 @@ export interface EndMark {
 export function endMarkAfterMove(mark: EndMark | null, cursorSample: number | null): EndMark | null {
 	return mark !== null && cursorSample === mark.start ? mark : null;
 }
+
+/**
+ * The mark and the cursor after the selected interval has moved (a boundary dragged, a move undone): the mark
+ * goes to where the interval is now, and the cursor goes with it if it sat at its start, as a selection leaves
+ * it. `now` is null when the interval is no longer there, and the mark is dropped. A cursor that is somewhere
+ * else stays, and the mark is already gone by then (endMarkAfterMove).
+ */
+export function followInterval(
+	mark: EndMark | null,
+	cursor: number | null,
+	now: EndMark | null
+): { mark: EndMark | null; cursor: number | null } {
+	if (mark === null) return { mark, cursor };
+	if (now === null) return { mark: null, cursor };
+	if (now.start === mark.start && now.end === mark.end) return { mark, cursor };
+	return { mark: { start: now.start, end: now.end }, cursor: cursor === mark.start ? now.start : cursor };
+}

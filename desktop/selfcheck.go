@@ -86,6 +86,27 @@ const selfCheckScript = `
       res.lane_overlaps += boxes.filter((r, i) => i > 0 && r.left < boxes[i - 1].right - 0.5).length;
       if (boxes.length) res.lane_first_left = Math.max(res.lane_first_left, Math.abs(boxes[0].left - trk.left));
     });
+    // Hovering a label shows it whole in a layer of its own, in the theme turned over; leaving removes it.
+    const colour = (name) => { const e = document.createElement('span'); document.body.appendChild(e); e.style.color = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); const c = getComputedStyle(e).color; e.remove(); return c; };
+    lab.dispatchEvent(new MouseEvent('mouseenter'));
+    await new Promise(r => setTimeout(r, 400));
+    const tipEl = document.querySelector('.hover-label');
+    if (tipEl) {
+      const tr = tipEl.getBoundingClientRect(), tcs = getComputedStyle(tipEl);
+      res.hover_text = tipEl.textContent.trim();
+      res.hover_label = lab.textContent.trim();
+      res.hover_bg_ok = tcs.backgroundColor === colour('--hover-bg') && tcs.color === colour('--hover-fg');
+      // turned over: a light label on a dark page and the reverse, judged on what is actually drawn
+      const lum = (c) => { const [r, g, bl] = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+      res.hover_inverted = (lum(tcs.backgroundColor) > 0.4) !== (lum(getComputedStyle(document.body).backgroundColor) > 0.4);
+      res.hover_in_window = tr.left >= 0 && tr.right <= innerWidth && tr.top >= 0 && tr.bottom <= innerHeight && tr.width > 0;
+      const laneR = lab.closest('.tier').getBoundingClientRect(), trkR = lab.closest('.track').getBoundingClientRect();
+      res.hover_in_lane = tr.top >= laneR.top - 0.5 && tr.bottom <= laneR.bottom + 0.5 && tr.left >= trkR.left - 0.5 && tr.right <= trkR.right + 0.5;
+      res.hover_visible = tcs.visibility === 'visible';
+    }
+    lab.dispatchEvent(new MouseEvent('mouseleave'));
+    await new Promise(r => setTimeout(r, 300));
+    res.hover_gone = !document.querySelector('.hover-label');
     // Selecting a label draws the END of its interval as a thin line in every lane on the time axis, and
     // the line goes as soon as the cursor moves. The canvases (waveform, spectrogram, energy, F0) are read
     // from their pixels: how close the nearest pixel within 2 px of the label's right edge is to the line's
@@ -117,6 +138,175 @@ const selfCheckScript = `
     const gone = endLine();
     [res.end_gone_wave, res.end_gone_gram, res.end_gone_energy, res.end_gone_f0] = gone.canvases;
     res.end_gone_elements = document.querySelectorAll('.end-cursor').length;
+    // Editing: a label selected, then F2, opens a field over it with the label in it; Enter keeps the new text and
+    // marks the label as unsaved; Ctrl+S asks where, and a copy goes beside the file as <name>_edited.
+    const rec = document.querySelector('header select');
+    const firstRec = rec.value;
+    res.first_rec = firstRec;
+    try { localStorage.removeItem('mxklab.saveMode.' + firstRec); } catch (e) {}
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const ivs = () => Array.from(document.querySelectorAll('.tier[data-tier=ipa] .interval'));
+    let tgt = ivs().find(b => b.textContent.trim() === 'tʰɪŋ');
+    tgt.click();
+    await sleep(500);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+    await sleep(400);
+    const fld = document.querySelector('input.label-field');
+    res.edit_field_label = fld ? fld.value : null;
+    res.edit_field_focused = !!fld && document.activeElement === fld;
+    if (fld) {
+      fld.value = 'tʰɪŋɡ'; fld.dispatchEvent(new Event('input', { bubbles: true }));
+      fld.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }
+    await sleep(500);
+    tgt = ivs().find(b => b.textContent.trim() === 'tʰɪŋɡ');
+    res.edit_label_shown = !!tgt;
+    res.edit_field_gone = !document.querySelector('input.label-field');
+    if (tgt) {
+      const probe = document.createElement('span'); document.body.appendChild(probe);
+      probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--edited').trim();
+      const want = getComputedStyle(probe).color; probe.remove();
+      res.edit_marked = tgt.classList.contains('edited') && getComputedStyle(tgt).boxShadow.includes(want);
+    }
+    res.edit_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('save_dialog', () => !!document.querySelector('dialog[open]'), 5000);
+    const sd = document.querySelector('dialog[open]');
+    res.save_dialog_title = sd ? (sd.querySelector('h2') || {}).textContent : null;
+    if (sd) sd.querySelector('[data-choice=copy]').click();
+    await until('saved', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await sleep(600);
+    res.save_note = ((document.querySelector('.hint.edits .note') || {}).textContent) || '';
+    res.save_unsaved_left = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    const lvl = document.querySelector('.hint select'); res.save_level = lvl ? lvl.options[lvl.selectedIndex].textContent.trim() : null;
+    res.save_label_after = ivs().some(b => b.textContent.trim() === 'tʰɪŋɡ' && !b.classList.contains('edited'));
+    // On the copy now: a second edit is saved in place with no question (the copy is the working file), and
+    // Ctrl+Z takes an edit back.
+    const retype = async (from, to) => {
+      const b = ivs().find(x => x.textContent.trim() === from);
+      b.click(); await sleep(400);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+      await sleep(300);
+      const f = document.querySelector('input.label-field');
+      f.value = to; f.dispatchEvent(new Event('input', { bubbles: true }));
+      f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await sleep(400);
+    };
+    await retype('ɛ', 'ɛː');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('saved2', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await sleep(500);
+    res.save2_asked = !!document.querySelector('dialog[open]');
+    res.save2_note = ((document.querySelector('.hint.edits .note') || {}).textContent) || '';
+    await retype('b̥ɐ̃ʲ', 'b̥ɐ̃ʲX');
+    res.undo_before = ivs().some(x => x.textContent.trim() === 'b̥ɐ̃ʲX' && x.classList.contains('edited'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(400);
+    res.undo_after = ivs().some(x => x.textContent.trim() === 'b̥ɐ̃ʲ') && !ivs().some(x => x.textContent.trim() === 'b̥ɐ̃ʲX') && !document.querySelector('.tier .interval.edited');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await sleep(400);
+    res.redo_after = ivs().some(x => x.textContent.trim() === 'b̥ɐ̃ʲX' && x.classList.contains('edited'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(300);
+    // A second recording, for two files with unsaved edits: both are saved, one after the other, and a copy
+    // that would write over an earlier copy asks first. Choosing it with nothing unsaved asks nothing.
+    const secondRec = Array.from(rec.options).map(o => o.value).find(v => v !== firstRec);
+    rec.value = secondRec; rec.dispatchEvent(new Event('change', { bubbles: true }));
+    await until('tone2_loaded', () => ivs().length > 0 && rec.value === secondRec && !document.querySelector('.hint select'), 10000);
+    await sleep(800);
+    res.switch_asked = !!document.querySelector('dialog[open]');
+    try { localStorage.removeItem('mxklab.saveMode.' + secondRec); } catch (e) {}
+    await retype('ɛ', 'ɛ#');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('tone2_dialog', () => !!document.querySelector('dialog[open]'), 5000);
+    document.querySelector('dialog[open] [data-choice=copy]').click();
+    await until('tone2_saved', () => new RegExp('Saved ' + secondRec + '_edited').test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await sleep(600);
+    const lvl2 = document.querySelector('.hint select');
+    const pick = async (i) => { lvl2.value = String(i); lvl2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(500); };
+    await pick(0);
+    await retype('ɛ', 'ɛ!');
+    await pick(1);
+    await retype('b̥ɐ̃ʲ', 'b̥ɐ̃ʲY');
+    res.multi_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('overwrite_dialog', () => !!document.querySelector('dialog[open]'), 5000);
+    const od = document.querySelector('dialog[open]');
+    res.overwrite_title = od ? (od.querySelector('h2') || {}).textContent : null;
+    if (od) od.querySelector('[data-choice=overwrite]').click();
+    await until('multi_saved', () => !/unsaved/.test(((document.querySelector('.hint.edits') || {}).textContent) || '') && /Saved/.test(((document.querySelector('.hint.edits') || {}).textContent) || ''), 10000);
+    await sleep(600);
+    res.multi_left = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    const served = await (await fetch('/api/tiers/' + secondRec)).json();
+    const texts = (src) => ((served.sets.find(x => x.source === src) || { tiers: [] }).tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.map(i => i.text);
+    res.multi_copy_texts = texts(secondRec + '_edited.TextGrid');
+    res.multi_orig_texts = texts(secondRec + '.TextGrid');
+    // Moving a boundary: dragging a handle shows the time and changes nothing until it is let go; one lane only;
+    // Ctrl+Z puts it back; an arrow key moves a focused handle by a millisecond; the save writes both sides of
+    // the boundary to the same time, and the other lane's boundary at that instant stays where it was.
+    const ipa = () => document.querySelector('.tier[data-tier=ipa]');
+    const hs = () => Array.from(ipa().querySelectorAll('.boundary'));
+    const fire = (el, type, x) => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0, pointerId: 7 })); };
+    const f2 = async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+      await sleep(300);
+      const open = !!document.querySelector('input.label-field');
+      const f = document.querySelector('input.label-field');
+      if (f) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(200);
+      return open;
+    };
+    // the third label selected: its start is boundary 2, which is moved below
+    Array.from(ipa().querySelectorAll('.interval')).find(b => b.textContent.trim() === 'tʰɪŋ').click();
+    await sleep(500);
+    const h2 = hs()[1];
+    const hr = h2.getBoundingClientRect(), x0 = hr.left + hr.width / 2;
+    res.drag_handles = hs().length;
+    fire(h2, 'pointerdown', x0); fire(h2, 'pointermove', x0 + 40);
+    await sleep(300);
+    res.drag_tip = ((h2.querySelector('.drag-time') || {}).textContent) || null;
+    res.drag_before_release = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    fire(h2, 'pointerup', x0 + 40);
+    await sleep(500);
+    res.drag_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    res.drag_marked = hs()[1].classList.contains('moved');
+    // the selection stayed on its interval: F2 still finds it, and its end is still marked
+    res.follow_f2 = await f2();
+    res.follow_end_marked = document.querySelectorAll('.end-cursor').length > 0;
+    // a label field open in one lane keeps the boundaries of every lane where they are
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+    await sleep(300);
+    const xsH = document.querySelector('.tier[data-tier=xsampa] .boundary');
+    const xr = xsH.getBoundingClientRect();
+    fire(xsH, 'pointerdown', xr.left + 4); fire(xsH, 'pointermove', xr.left + 60);
+    await sleep(200);
+    res.lock_other_lane = !xsH.querySelector('.drag-time');
+    fire(xsH, 'pointerup', xr.left + 60);
+    const fl = document.querySelector('input.label-field');
+    if (fl) fl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await sleep(300);
+    res.lock_unchanged = /1 unsaved edit/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(400);
+    res.drag_undone = !hs()[1].classList.contains('moved') && !/unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await sleep(400);
+    res.drag_redone = hs()[1].classList.contains('moved');
+    let moved = hs()[1];
+    moved.focus();
+    let arrowed = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    moved.dispatchEvent(arrowed);
+    await sleep(400);
+    res.nudge_prevented = arrowed.defaultPrevented;
+    res.nudge_ms = parseFloat(hs()[1].getAttribute('aria-valuetext'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('drag_saved', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || ''), 8000);
+    await sleep(600);
+    const after = await (await fetch('/api/tiers/' + secondRec)).json();
+    const lane2 = (name) => (after.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { tiers: [] }).tiers.find(t => t.name === name) || { intervals: [] };
+    const iv = lane2('ipa').intervals, xs = lane2('xsampa').intervals;
+    res.moved_end = iv[1] ? iv[1].t1_s : null; res.moved_start = iv[2] ? iv[2].t0_s : null;
+    res.other_lane_end = xs[1] ? xs[1].t1_s : null;
   } catch (e) { res.exception = String(e && e.message || e); }
   await fetch('/__check', { method: 'POST', body: JSON.stringify(res) });
 })();

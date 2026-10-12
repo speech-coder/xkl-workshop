@@ -58,6 +58,11 @@
 	--wave-cursor: #8570ff;
 	/* The end of the interval last selected on a tier: neutral, so it is not mistaken for the cursor. */
 	--interval-end: #5f5f6b;
+	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
+	--edited: #b45309;
+	/* The hover label of an interval: the palette turned over, a dark label on a light page and the reverse. */
+	--hover-bg: #1a1a22;
+	--hover-fg: #f4f4f8;
 
 	--tick: rgb(0 0 0 / 0.18);
 	--tick-major: rgb(0 0 0 / 0.38);
@@ -118,6 +123,10 @@
 		--gram-5: #f5dd96;
 		--wave-cursor: rgb(109 74 255);
 		--interval-end: #c9c9d2;
+		/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
+		--edited: #fbbf24;
+		--hover-bg: #e9e9f0;
+		--hover-fg: #16161a;
 
 		--tick: rgb(255 255 255 / 0.16);
 		--tick-major: rgb(255 255 255 / 0.34);
@@ -163,6 +172,10 @@
 	--gram-5: #f5dd96;
 	--wave-cursor: rgb(109 74 255);
 	--interval-end: #c9c9d2;
+	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
+	--edited: #fbbf24;
+	--hover-bg: #e9e9f0;
+	--hover-fg: #16161a;
 
 	--tick: rgb(255 255 255 / 0.16);
 	--tick-major: rgb(255 255 255 / 0.34);
@@ -224,6 +237,10 @@
 	--gram-5: #1b1815;
 	--wave-cursor: #8c88d6;
 	--interval-end: #5e5850;
+	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
+	--edited: #9a3412;
+	--hover-bg: #3d3427;
+	--hover-fg: #f2e8d5;
 
 	--tick: rgb(61 52 39 / 0.22);
 	--tick-major: rgb(61 52 39 / 0.45);

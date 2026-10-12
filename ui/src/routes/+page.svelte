@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import WaveformLane from '$lib/components/WaveformLane.svelte';
 	import TierLane from '$lib/components/TierLane.svelte';
 	import PointLane from '$lib/components/PointLane.svelte';
@@ -14,8 +15,30 @@
 	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import GoToTime from '$lib/components/GoToTime.svelte';
+	import ChoiceDialog from '$lib/components/ChoiceDialog.svelte';
+	import {
+		noEdits,
+		setLabel,
+		undo as undoEdit,
+		redo as redoEdit,
+		canUndo,
+		canRedo,
+		labelOf,
+		isEdited,
+		boundOf,
+		isMoved,
+		moveBoundary,
+		editCount,
+		editsFor,
+		sourcesEdited,
+		dropSource,
+		saveModeFor,
+		copyName,
+		isEditedCopy,
+		type Ref
+	} from '$lib/tiers/edits';
 	import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
-	import { endMarkAfterMove, type EndMark } from '$lib/tiers/endmark';
+	import { endMarkAfterMove, followInterval, type EndMark } from '$lib/tiers/endmark';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
 	import { envelopeFlags, envelopeMode, type EnvelopeMode } from '$lib/spectrum/plot';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
@@ -51,6 +74,8 @@
 		sliceWindowFits,
 		spectralSlice,
 		tiersFor,
+		saveTiers,
+		type SaveMode,
 		type CorpusItem,
 		type Layer,
 		type TierSet
@@ -158,6 +183,24 @@
 	 */
 	let tierSets = $state<TierSet[]>([]);
 	let tierSetIndex = $state(0);
+
+	/**
+	 * Label edits not yet saved (tiers/edits.ts), with their undo and redo. They are kept per annotation file, so
+	 * switching the level on screen does not lose them, and they are gone when the recording changes (asked first).
+	 */
+	let edits = $state(noEdits());
+	/** The interval whose label is being typed over, by the lane's id. */
+	let editingId = $state<string | null>(null);
+	let saving = $state(false);
+	/** What the last save did, or why not. */
+	let saveNote = $state<{ text: string; failed: boolean } | null>(null);
+	/** Which file a "where to save" question is about, while it is open. */
+	let askWhere = $state<string | null>(null);
+	/** The recording the reader asked for while edits were unsaved, until they decide. */
+	let askDiscard = $state<string | null>(null);
+	/** A copy that would write over an earlier `_edited` file: which source's, until the reader decides. */
+	let askOverwrite = $state<string | null>(null);
+	let dirty = $derived(editCount(edits) > 0);
 
 	/**
 	 * The decoded PCM, owned here rather than by a lane.
@@ -291,6 +334,10 @@
 		f0Layer = null;
 		tierSets = [];
 		tierSetIndex = 0;
+		edits = noEdits();
+		editingId = null;
+		selectedRef = null;
+		saveNote = null;
 		cursorSample = null;
 		selectionStart = null;
 		selectionEnd = null;
@@ -331,6 +378,133 @@
 	});
 
 	/**
+	 * Editing a label.
+	 *
+	 * Enter or F2 on a focused label edits that one; F2 anywhere edits the interval last selected in the
+	 * stepping tier. The field is the lane's (TierLane.svelte); what comes back is applied to `edits`, which
+	 * is all that changes until a save.
+	 */
+	function editInterval(id: string) {
+		if (saving) return; // what is being saved is the edits as they were when it began
+		saveNote = null;
+		editingId = id;
+	}
+
+	function editSelected() {
+		const name = steppingTier;
+		const lane = labelTiers.find((t) => t.name === name);
+		const sel = intervalEnd;
+		const iv = lane && sel ? lane.intervals.find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined;
+		if (!iv) {
+			saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
+			return;
+		}
+		editInterval(iv.id);
+	}
+
+	function commitLabel(id: string, text: string) {
+		const meta = labelMeta[id];
+		editingId = null;
+		if (meta && !saving) edits = setLabel(edits, meta.ref, meta.original, text);
+	}
+
+	/** A boundary put at `sample` in a tier of the level on screen. */
+	function moveTierBoundary(item: number, bound: number, sample: number) {
+		const set = tierSets[tierSetIndex];
+		const tier = set?.tiers.find((t) => t.item === item);
+		const original = tier?.intervals[bound - 1]?.t1_s;
+		if (!set || original === undefined || saving || !timeline.sampleRate) return;
+		// Back on the file's own sample is no move, and takes the file's own time (not a rounding of it).
+		const t = sample === Math.round(original * timeline.sampleRate) ? original : sample / timeline.sampleRate;
+		edits = moveBoundary(edits, { source: set.source, item, index: bound }, original, t);
+	}
+
+	function undoLabel(redo: boolean) {
+		if (saving) return;
+		edits = redo ? redoEdit(edits) : undoEdit(edits);
+	}
+
+	/** Where to save, remembered for the recording: asked once, and again only when the reader clears it. */
+	const SAVE_MODE_KEY = 'mxklab.saveMode.';
+	function rememberedMode(item: string): SaveMode | null {
+		try {
+			const v = localStorage.getItem(SAVE_MODE_KEY + item);
+			return v === 'copy' || v === 'replace' ? v : null;
+		} catch {
+			return null;
+		}
+	}
+	function rememberMode(item: string, mode: SaveMode) {
+		try {
+			localStorage.setItem(SAVE_MODE_KEY + item, mode);
+		} catch {
+			/* kept for this session only, by asking again */
+		}
+	}
+
+	/** The annotation files with unsaved edits, saved one after another; the first that cannot be asked about waits. */
+	async function saveEdits() {
+		if (saving || !selected || !dirty) return;
+		const source = sourcesEdited(edits)[0];
+		// The working copy is saved in place and a remembered choice is followed; otherwise ask (edits.ts).
+		const mode = saveModeFor(source, rememberedMode(selected));
+		if (mode) return saveTo(source, mode);
+		askWhere = source;
+	}
+
+	async function saveTo(source: string, mode: SaveMode, overwriteOk = false) {
+		const item = selected;
+		if (!item || saving) return;
+		// A copy is written over an earlier copy of the same file. The lanes may be showing the original, not
+		// that copy, so the edits would replace the earlier ones: say so and let the reader decide.
+		if (mode === 'copy' && !overwriteOk && !isEditedCopy(source) && tierSets.some((x) => x.source === copyName(source))) {
+			askOverwrite = source;
+			return;
+		}
+		saving = true;
+		saveNote = null;
+		let saved = false;
+		try {
+			const res = await saveTiers(item, source, mode, editsFor(edits, source));
+			if (item !== selected) return;
+			const sets = await tiersFor(item);
+			if (item !== selected) return;
+			edits = dropSource(edits, source);
+			tierSets = sets;
+			const at = sets.findIndex((x) => x.source === res.saved);
+			tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			const kept = res.kept ? ` The original was already kept as ${res.kept}.` : '';
+			const bak = res.backup ? ` The original is kept as ${res.backup}.` : '';
+			saveNote = { text: `Saved ${res.saved}.${bak}${kept}`, failed: false };
+			saved = true;
+		} catch (e) {
+			saveNote = { text: `Not saved: ${e instanceof Error ? e.message : String(e)}`, failed: true };
+		} finally {
+			saving = false;
+		}
+		// Edits in another file wait their turn: after `saving` is cleared, which the next save needs.
+		if (saved && dirty) await saveEdits();
+	}
+
+	/** Choosing another recording with edits unsaved asks first; the list is put back where it was. */
+	function chooseRecording(next: string, select: HTMLSelectElement) {
+		if (next === selected) return;
+		if (dirty) {
+			select.value = selected ?? '';
+			askDiscard = next;
+			return;
+		}
+		selected = next;
+	}
+
+	/** Closing or reloading the page with edits unsaved: the browser's own warning, which cannot be worded. */
+	function warnBeforeLeaving(event: BeforeUnloadEvent) {
+		if (!dirty) return;
+		event.preventDefault();
+		event.returnValue = '';
+	}
+
+	/**
 	 * Keyboard navigation, the Motif xkl bindings. The decisions all live in
 	 * keys.ts; this only supplies the current state, applies what comes back,
 	 * and performs the few actions a pure function cannot - a dialog, and the
@@ -343,7 +517,26 @@
 		if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
 			return;
 		}
-		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (event.ctrlKey || event.metaKey) {
+			const k = event.key.toLowerCase();
+			if (k === 's' && !event.altKey) {
+				event.preventDefault();
+				void saveEdits();
+			} else if (k === 'z' && !event.altKey) {
+				event.preventDefault();
+				undoLabel(event.shiftKey);
+			} else if (k === 'y' && !event.altKey && !event.shiftKey) {
+				event.preventDefault();
+				undoLabel(true);
+			}
+			return;
+		}
+		if (event.altKey) return;
+		if (event.key === 'F2' && selected) {
+			event.preventDefault();
+			editSelected();
+			return;
+		}
 
 		if (event.key === 'Escape' && helpOpen) {
 			helpOpen = false;
@@ -572,6 +765,23 @@
 		if (kept !== intervalEnd) intervalEnd = kept;
 	});
 
+	/**
+	 * Which interval that mark is of. A boundary moved, or a move undone, changes where the interval is; the
+	 * mark and the cursor at its start follow it, or the selection would name an interval that is no longer
+	 * there (and F2 would not find it).
+	 */
+	let selectedRef = $state<{ item: number; id: string } | null>(null);
+	$effect(() => {
+		const ref = selectedRef;
+		if (!ref) return;
+		const iv = labelTiers.find((t) => t.item === ref.item)?.intervals.find((x) => x.id === ref.id);
+		const mark = untrack(() => intervalEnd);
+		const cursor = untrack(() => cursorSample);
+		const next = followInterval(mark, cursor, iv ? { start: iv.start_sample, end: iv.end_sample } : null);
+		if (next.mark !== mark) intervalEnd = next.mark;
+		if (next.cursor !== cursor && next.cursor !== null) seek(next.cursor);
+	});
+
 	/** The "Go to time" dialog of the page's own (GoToTime.svelte); the engine's prompt cannot be titled. */
 	let gotoOpen = $state(false);
 
@@ -597,21 +807,73 @@
 	let labelTiers = $derived.by(() => {
 		const set = tierSets[tierSetIndex];
 		if (!set || !timeline.sampleRate) return [];
-		return set.tiers.map((tier) => ({
-			name: tier.name,
-			intervals: tier.intervals
-				.filter((iv) => iv.text.trim() !== '')
-				.map((iv, i) => ({
-					// A positional key, NOT an identity. W8's ids are the
-					// importer's to mint (O1) and must not be invented here.
-					id: `${set.source}:${tier.name}:${i}`,
-					start_sample: Math.round(iv.t0_s * timeline.sampleRate),
-					end_sample: Math.round(iv.t1_s * timeline.sampleRate),
-					label: iv.text
-				}))
-		}));
+		const rate = timeline.sampleRate;
+		return set.tiers.map((tier) => {
+			const n = tier.intervals.length;
+			const ref = (index: number) => ({ source: set.source, item: tier.item, index });
+			// Boundary k is the end of interval k and the start of k + 1; where it is now, in seconds.
+			const at = (k: number) => boundOf(edits, ref(k), tier.intervals[k - 1].t1_s);
+			const startS = (i: number) => (i === 1 ? tier.intervals[0].t0_s : at(i - 1));
+			const endS = (i: number) => (i === n ? tier.intervals[n - 1].t1_s : at(i));
+			return {
+				name: tier.name,
+				item: tier.item,
+				intervals: tier.intervals.flatMap((iv, k) => {
+					const lref = ref(k + 1);
+					const label = labelOf(edits, lref, iv.text);
+					if (label.trim() === '') return [];
+					return [
+						{
+							// The file's own numbers: which tier, which interval. A save names them, and unlike a
+							// position in this filtered list they do not move when the empty ones are left out.
+							id: `${set.source}:${tier.item}:${k + 1}`,
+							start_sample: Math.round(startS(k + 1) * rate),
+							end_sample: Math.round(endS(k + 1) * rate),
+							label,
+							edited: isEdited(edits, lref)
+						}
+					];
+				}),
+				// Every boundary, the empty intervals' included: how far each may go is up to the intervals
+				// either side of it, drawn or not.
+				boundaries: Array.from({ length: Math.max(n - 1, 0) }, (_, j) => {
+					const k = j + 1;
+					const shown = (i: number) => {
+						const l = labelOf(edits, ref(i), tier.intervals[i - 1].text).trim();
+						return l === '' ? '(empty)' : l;
+					};
+					return {
+						id: `${set.source}:${tier.item}:b${k}`,
+						bound: k,
+						sample: Math.round(at(k) * rate),
+						lo: Math.round(startS(k) * rate) + 1,
+						hi: Math.round(endS(k + 1) * rate) - 1,
+						moved: isMoved(edits, ref(k)),
+						label: `${shown(k)} and ${shown(k + 1)}`
+					};
+				})
+			};
+		});
 	});
 
+	/**
+	 * What the lane's interval ids stand for: the file's reference to it, and its label in the file. Held apart
+	 * from the lane's own interval, which is what is drawn.
+	 */
+	let labelMeta = $derived.by(() => {
+		const out: Record<string, { ref: Ref; original: string }> = {};
+		const set = tierSets[tierSetIndex];
+		if (!set) return out;
+		for (const tier of set.tiers) {
+			tier.intervals.forEach((iv, k) => {
+				out[`${set.source}:${tier.item}:${k + 1}`] = {
+					ref: { source: set.source, item: tier.item, index: k + 1 },
+					original: iv.text
+				};
+			});
+		}
+		return out;
+	});
 
 	/**
 	 * The point tiers of the selected level.
@@ -855,7 +1117,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onbeforeunload={warnBeforeLeaving} />
 
 <main>
 	<header>
@@ -866,7 +1128,7 @@
 					>{letter}</span
 				>{/each}
 		</h1>
-		<select bind:value={selected}>
+		<select value={selected} onchange={(e) => chooseRecording(e.currentTarget.value, e.currentTarget)}>
 			{#each items as item (item.id)}
 				<option value={item.id}>{item.id}</option>
 			{/each}
@@ -994,9 +1256,22 @@
 								onSelect={(iv) => {
 									activeTier = tier.name;
 									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+									selectedRef = { item: tier.item, id: iv.id };
 									seek(iv.start_sample);
 								}}
 								onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
+								editingId={tier.intervals.some((x) => x.id === editingId) ? editingId : null}
+								onEdit={(iv) => {
+									activeTier = tier.name;
+									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+									selectedRef = { item: tier.item, id: iv.id };
+									editInterval(iv.id);
+								}}
+								onEditCommit={(iv, text) => commitLabel(iv.id, text)}
+								onEditCancel={() => (editingId = null)}
+								boundaries={tier.boundaries}
+								locked={saving || editingId !== null}
+								onBoundaryMove={(bd, sample) => moveTierBoundary(tier.item, bd.bound, sample)}
 							/>
 						{/each}
 					</div>
@@ -1035,6 +1310,18 @@
 				{/if}
 
 				</div>
+
+				{#if dirty || saveNote}
+					<p class="hint edits" class:failed={saveNote?.failed} role="status">
+						{#if dirty}
+							<strong>{editCount(edits)} unsaved {editCount(edits) === 1 ? 'edit' : 'edits'}</strong> ·
+							<button type="button" onclick={() => void saveEdits()} disabled={saving}>Save</button>
+							<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)}>Undo</button>
+							<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)}>Redo</button>
+						{/if}
+						{#if saveNote}<span class="note">{saveNote.text}</span>{/if}
+					</p>
+				{/if}
 
 				{#if tierSets.length > 1}
 					<p class="hint">
@@ -1119,6 +1406,71 @@
 	{/if}
 </main>
 
+<ChoiceDialog
+	open={askWhere !== null}
+	title="Save the changes"
+	body={askWhere ? `Your edits are to ${askWhere}.` : ''}
+	choices={askWhere
+		? [
+				{
+					value: 'copy',
+					label: 'Save a copy',
+					hint: `Writes ${askWhere.replace(/(\.[^./]*)?$/, '_edited$1')} and leaves the original as it is.`,
+					primary: true
+				},
+				{
+					value: 'replace',
+					label: 'Replace the file',
+					hint: `Writes over ${askWhere}; the original is kept as ${askWhere}.bak.`
+				}
+			]
+		: []}
+	note="The choice is remembered for this recording."
+	onChoose={(mode) => {
+		const source = askWhere;
+		askWhere = null;
+		if (source && selected && (mode === 'copy' || mode === 'replace')) {
+			rememberMode(selected, mode);
+			void saveTo(source, mode);
+		}
+	}}
+	onClose={() => (askWhere = null)}
+/>
+<ChoiceDialog
+	open={askDiscard !== null}
+	title="Unsaved edits"
+	body={`${editCount(edits)} label ${editCount(edits) === 1 ? 'edit is' : 'edits are'} not saved. Opening ${askDiscard ?? ''} drops ${editCount(edits) === 1 ? 'it' : 'them'}.`}
+	choices={[
+		{ value: 'keep', label: 'Keep editing', hint: 'Stay on this recording.', primary: true },
+		{ value: 'discard', label: 'Discard the edits and open it' }
+	]}
+	onChoose={(v) => {
+		const next = askDiscard;
+		askDiscard = null;
+		if (v === 'discard' && next) {
+			edits = noEdits();
+			selected = next;
+		}
+	}}
+	onClose={() => (askDiscard = null)}
+/>
+<ChoiceDialog
+	open={askOverwrite !== null}
+	title="Replace the earlier copy?"
+	body={askOverwrite
+		? `${copyName(askOverwrite)} already exists. Saving a copy of ${askOverwrite} writes over it, and its edits are lost unless they are in this file too.`
+		: ''}
+	choices={[
+		{ value: 'keep', label: 'Do not save', hint: 'Keep editing; nothing is written.', primary: true },
+		{ value: 'overwrite', label: 'Replace the earlier copy' }
+	]}
+	onChoose={(v) => {
+		const source = askOverwrite;
+		askOverwrite = null;
+		if (v === 'overwrite' && source) void saveTo(source, 'copy', true);
+	}}
+	onClose={() => (askOverwrite = null)}
+/>
 <KeyHelp open={helpOpen} onClose={() => (helpOpen = false)} />
 <GoToTime
 	open={gotoOpen}
@@ -1224,6 +1576,31 @@
 	.hint {
 		color: var(--muted);
 		font-size: 0.85rem;
+	}
+	.hint.edits {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.hint.edits strong {
+		color: var(--text);
+	}
+	.hint.edits button {
+		padding: 0.1rem 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		cursor: pointer;
+	}
+	.hint.edits button:disabled {
+		color: var(--faint);
+		cursor: default;
+	}
+	.hint.edits.failed .note {
+		color: var(--danger);
 	}
 	.hint kbd {
 		padding: 0.05rem 0.3rem;

@@ -1,0 +1,26 @@
+# The rules mxklab follows when a corpus gives none. The numbers come from scripts/lane-nesting.py on
+# LaMIT, Buckeye and TIMIT; docs/annotation-schema-defaults.md says how.
+schema: 1
+name: mxklab defaults
+
+# Two boundaries in different lanes are the same instant when they are this far apart or less.
+same_instant_ms: 2
+
+# No edit may leave an interval shorter than this, in any lane it touches.
+min_interval_samples: 1
+
+# A lane named like this is an overflow of the lane the first group names ("words 2" of "words"),
+# not a child of it.
+overflow_lanes: '^(.*) [0-9]+$'
+
+infer:
+  # With no nests listed, lane A is taken to be a parent of lane C when at least min_share of A's
+  # labelled intervals are runs of C's intervals, both ends within same_instant_ms.
+  nesting: true
+  min_share: 0.8
+
+# Declared parent/child pairs. Lane names match exactly, or with * and ? as a shell pattern.
+nests: []
+
+# Lanes that are one segmentation shown several ways: their boundaries always move together.
+siblings: []

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { frameIndexAt, sliceWindowFits, withLists, type TierSet } from './client';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { frameIndexAt, sliceWindowFits, withLists, saveTiers, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -91,10 +91,43 @@ describe('withLists', () => {
 	it('leaves a full tier as it was', () => {
 		const set: TierSet = {
 			source: 'a',
-			tiers: [{ name: 'w', intervals: [{ t0_s: 0, t1_s: 1, text: 'a' }] }],
-			point_tiers: [{ name: 'LM', points: [{ t_s: 1, text: 'V' }] }],
+			tiers: [{ item: 1, name: 'w', intervals: [{ t0_s: 0, t1_s: 1, text: 'a' }] }],
+			point_tiers: [{ item: 2, name: 'LM', points: [{ t_s: 1, text: 'V' }] }],
 			xmax_s: 1
 		};
 		expect(withLists(set)).toEqual(set);
+	});
+});
+
+describe('saveTiers', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('posts the source, the mode and the edits to the item, and returns what was written', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ saved: 'a_edited.TextGrid', backup: '', kept: '' }), { status: 200 })
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		const got = await saveTiers('spk/a', 'a.TextGrid', 'copy', [{ item: 1, index: 2, text: 'hullo' }]);
+		expect(got.saved).toBe('a_edited.TextGrid');
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe('/api/tiers/spk/a');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(init.body)).toEqual({
+			source: 'a.TextGrid',
+			mode: 'copy',
+			edits: [{ item: 1, index: 2, text: 'hullo' }]
+		});
+	});
+
+	it('says why the server refused, in its words', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(
+				new Response(JSON.stringify({ error: 'the edits were not saved', detail: 'there is no interval 9' }), { status: 422 })
+			)
+		);
+		await expect(saveTiers('a', 'a.TextGrid', 'replace', [{ item: 1, index: 9, text: 'x' }])).rejects.toThrow(
+			/422.*not saved.*no interval 9/
+		);
 	});
 });
