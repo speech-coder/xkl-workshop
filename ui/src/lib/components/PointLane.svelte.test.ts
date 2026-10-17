@@ -86,3 +86,151 @@ describe('PointLane double-click', () => {
 		expect(calls.zoom).toEqual([]);
 	});
 });
+
+describe('PointLane editing', () => {
+	const sel = { sample: 4000, text: 'V', lo: 3000, hi: 5000 };
+	function edit(extra: Record<string, unknown> = {}) {
+		const log = { moves: [] as number[], commits: [] as string[], cancels: 0 };
+		// the lane's track sits at the left edge of the page, 800 px wide, before it is mounted (the field is placed on mount)
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 30, width: 800, height: 30, x: 0, y: 0, toJSON() {} });
+		mounted.push(
+			mount(PointLane, {
+				target: document.body,
+				props: {
+					name: 'LM',
+					points,
+					timeline: view,
+					width: 800,
+					editState: 'editing',
+					selection: sel,
+					onPointMove: (s: number) => log.moves.push(s),
+					onEditCommit: (t: string) => log.commits.push(t),
+					onEditCancel: () => log.cancels++,
+					...extra
+				}
+			})
+		);
+		flushSync();
+		return log;
+	}
+	const handle = () => document.querySelector<HTMLElement>('.handle');
+	const ptr = (el: Element, type: string, x: number, extra: PointerEventInit = {}) => {
+		el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0, pointerId: 1, ...extra }));
+		flushSync();
+	};
+
+	it('marks the lane being edited, and offers another lane\'s name as a button that chooses it', () => {
+		edit();
+		expect(document.querySelector('.pointlane')!.classList.contains('editing')).toBe(true);
+		expect(document.body.textContent).toContain('(being edited)');
+		document.body.innerHTML = '';
+		let chosen = 0;
+		edit({ editState: 'choose', selection: null, onChooseEdit: () => chosen++ });
+		document.querySelector<HTMLButtonElement>('button.label.choose')!.click();
+		expect(chosen).toBe(1);
+		expect(handle()).toBeNull();
+	});
+
+	it('only the lane being edited has a handle, on the selected landmark, where it is', () => {
+		edit();
+		expect(handle()).not.toBeNull();
+		expect(handle()!.style.left).toBe('200px'); // sample 4000 at 20 samples a pixel
+		expect(handle()!.getAttribute('aria-valuetext')).toBe('250 ms');
+		document.body.innerHTML = '';
+		edit({ editState: 'off' });
+		expect(handle()).toBeNull();
+		document.body.innerHTML = '';
+		edit({ selection: null });
+		expect(handle()).toBeNull();
+	});
+
+	it('a drag shows its time, changes nothing until released, stays in its room, and the release moves it once', () => {
+		const log = edit();
+		const h = handle()!;
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 240); // sample 4800
+		expect(h.querySelector('.drag-time')!.textContent).toBe('300 ms');
+		expect(log.moves).toEqual([]);
+		ptr(h, 'pointermove', 400); // sample 8000: past the room's hi
+		expect(h.querySelector('.drag-time')!.textContent).toBe('313 ms'); // 5000 samples at 16 kHz
+		ptr(h, 'pointerup', 400);
+		expect(log.moves).toEqual([5000]);
+	});
+
+	it('a release where it started is no move, and the right button does not start one', () => {
+		const log = edit();
+		const h = handle()!;
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointerup', 200);
+		ptr(h, 'pointerdown', 200, { button: 2 });
+		ptr(h, 'pointermove', 260);
+		ptr(h, 'pointerup', 260);
+		expect(log.moves).toEqual([]);
+	});
+
+	it('the arrow keys nudge 1 ms, 10 ms with Shift, inside the room, and are not passed on', () => {
+		const log = edit();
+		const h = handle()!;
+		const key = (k: string, shiftKey = false) => {
+			const e = new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true });
+			h.dispatchEvent(e);
+			flushSync();
+			return e;
+		};
+		expect(key('ArrowRight').defaultPrevented).toBe(true);
+		key('ArrowLeft', true);
+		expect(log.moves).toEqual([4016, 3840]);
+		document.body.innerHTML = '';
+		const log2 = edit({ selection: { ...sel, sample: 5000 } });
+		const e = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+		handle()!.dispatchEvent(e);
+		expect(log2.moves).toEqual([]); // already at the end of its room
+	});
+
+	it('a click on the handle is not a click on the lane', () => {
+		edit();
+		const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+		handle()!.dispatchEvent(e);
+		expect(e.cancelBubble).toBe(true);
+	});
+
+	it('typing over the label: the field has it, Enter keeps a changed one, Escape keeps nothing', async () => {
+		const log = edit({ editingLabel: true });
+		await Promise.resolve();
+		const f = document.querySelector<HTMLInputElement>('input.label-field')!;
+		expect(f.value).toBe('V');
+		f.value = 'G';
+		f.dispatchEvent(new Event('input', { bubbles: true }));
+		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(log.commits).toEqual(['G']);
+		document.body.innerHTML = '';
+		const l2 = edit({ editingLabel: true });
+		await Promise.resolve();
+		const g = document.querySelector<HTMLInputElement>('input.label-field')!;
+		g.value = 'zz';
+		g.dispatchEvent(new Event('input', { bubbles: true }));
+		g.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(l2.commits).toEqual([]);
+		expect(l2.cancels).toBe(1);
+	});
+
+	it('an empty label is refused, and the same label is no change', async () => {
+		const log = edit({ editingLabel: true });
+		await Promise.resolve();
+		const f = document.querySelector<HTMLInputElement>('input.label-field')!;
+		f.value = '  ';
+		f.dispatchEvent(new Event('input', { bubbles: true }));
+		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(log.commits).toEqual([]);
+		expect(document.querySelector('.problem')!.textContent).toContain('cannot be empty');
+		f.value = 'V';
+		f.dispatchEvent(new Event('input', { bubbles: true }));
+		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(log.commits).toEqual([]);
+		expect(log.cancels).toBe(1);
+	});
+});

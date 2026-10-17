@@ -21,6 +21,8 @@ import { sampleToX, visibleRange, type TimelineState } from '../timeline/timelin
 export interface TierPoint {
 	t_s: number;
 	text: string;
+	/** Changed (its label or its place) and not yet saved: drawn in the edit colour. Set by the page. */
+	edited?: boolean;
 }
 
 export interface Mark {
@@ -29,6 +31,7 @@ export interface Mark {
 	text: string;
 	/** Whether there was room to write the label since the last one drawn. */
 	labelled: boolean;
+	edited: boolean;
 }
 
 /**
@@ -74,7 +77,7 @@ export function marks(
 				lastLabelEnd = x + w;
 			}
 		}
-		out.push({ x, sample, text, labelled });
+		out.push({ x, sample, text, labelled, edited: p.edited === true });
 	}
 	return out;
 }

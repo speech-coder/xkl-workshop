@@ -612,3 +612,84 @@ describe('TierLane boundaries', () => {
 		expect(moves).toEqual([]);
 	});
 });
+
+describe('TierLane edit state', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
+	];
+	const bds = [
+		{ id: 'b1', bound: 1, sample: 22000, lo: 21001, hi: 22999, label: 'dark and suit' },
+		{ id: 'b2', bound: 2, sample: 23000, lo: 22001, hi: 23999, label: 'suit and (empty)', reachable: true }
+	];
+	const tier = () => document.querySelector<HTMLElement>('.tier')!;
+
+	it('marks the lane being edited, in words for a screen reader too, and a viewed lane is not marked', () => {
+		lane(zoomed, ivs, { editState: 'editing' });
+		expect(tier().classList.contains('editing')).toBe(true);
+		expect(tier().textContent).toContain('(being edited)');
+		document.body.innerHTML = '';
+		lane(zoomed, ivs, { editState: 'off' });
+		expect(tier().classList.contains('editing')).toBe(false);
+		expect(document.querySelector('button.choose')).toBeNull();
+	});
+
+	it('another lane in Edit mode has its name as a button that chooses it', () => {
+		let chosen = 0;
+		lane(zoomed, ivs, { editState: 'choose', onChooseEdit: () => chosen++ });
+		const b = document.querySelector<HTMLButtonElement>('button.tier-name.choose')!;
+		expect(b.textContent).toBe('text');
+		b.click();
+		expect(chosen).toBe(1);
+		expect(tier().classList.contains('editing')).toBe(false);
+	});
+
+	it('a passive boundary is drawn, marked, and cannot be taken hold of', () => {
+		const moves: number[] = [];
+		lane(zoomed, ivs, {
+			boundaries: [{ ...bds[0], passive: true, moved: true }, { ...bds[1], passive: true, linked: true }],
+			onBoundaryMove: (_b: unknown, s: number) => moves.push(s)
+		});
+		const hs = [...document.querySelectorAll<HTMLElement>('.boundary')];
+		expect(hs).toHaveLength(2);
+		expect(hs[0].classList.contains('moved') && hs[1].classList.contains('linked')).toBe(true);
+		expect(hs.every((h) => h.getAttribute('role') === null && h.getAttribute('aria-hidden') === 'true')).toBe(true);
+		hs[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 200, button: 0, pointerId: 1 }));
+		hs[0].dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: 260, button: 0, pointerId: 1 }));
+		flushSync();
+		expect(moves).toEqual([]);
+	});
+
+	it('only the reachable boundaries are tab stops', () => {
+		lane(zoomed, ivs, { boundaries: bds, editState: 'editing' });
+		const hs = [...document.querySelectorAll<HTMLElement>('.boundary')];
+		expect(hs.map((h) => h.getAttribute('tabindex'))).toEqual(['-1', '0']);
+	});
+
+	it('a drag ends when its handle goes (the mode was left)', () => {
+		const seen: (string | null)[] = [];
+		const props = $state({ boundaries: bds as typeof bds | never[] });
+		mounted.push(
+			mount(TierLane, {
+				target: document.body,
+				props: {
+					name: 'text',
+					intervals: ivs,
+					timeline: zoomed,
+					get boundaries() {
+						return props.boundaries;
+					},
+					onBoundaryDrag: (b: { id: string } | null) => seen.push(b ? b.id : null)
+				}
+			})
+		);
+		flushSync();
+		const h = document.querySelector('.boundary')!;
+		h.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 200, button: 0, pointerId: 1 }));
+		flushSync();
+		expect(seen).toEqual(['b1']);
+		props.boundaries = [];
+		flushSync();
+		expect(seen).toEqual(['b1', null]);
+	});
+});

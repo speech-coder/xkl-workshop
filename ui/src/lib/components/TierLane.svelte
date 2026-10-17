@@ -4,7 +4,7 @@
 	import { visibleBox } from '../tiers/visible';
 	import { placeLabel, type Placement } from '../tiers/hoverplace';
 	import { labelProblem } from '../tiers/edits';
-	import { dragSample, nudgeSample } from '../tiers/bounds';
+	import { dragSample, nudgeSample, type Room } from '../tiers/bounds';
 
 	/**
 	 * An annotation tier.
@@ -43,6 +43,12 @@
 		hi: number;
 		/** Moved from the file's place and not yet saved. */
 		moved?: boolean;
+		/** Being carried along by a boundary dragged in another lane (the page sets it, and `sample`). */
+		linked?: boolean;
+		/** A tab stop: the boundaries of the selected interval, so the keyboard can reach them. */
+		reachable?: boolean;
+		/** Drawn, not handled: a boundary of a lane that is not the one being edited (moved, or going along). */
+		passive?: boolean;
 		/** What it divides, for a screen reader: "words 2 and 3". */
 		label: string;
 	}
@@ -66,7 +72,11 @@
 		onZoom = (_interval: Interval) => {},
 		boundaries = [],
 		locked = false,
+		editState = 'off',
+		onChooseEdit = () => {},
 		onBoundaryMove = (_boundary: Boundary, _sample: number) => {},
+		onBoundaryDrag = (_boundary: Boundary | null, _sample: number) => {},
+		roomFor = (b: Boundary): Room => b,
 		editingId = null,
 		onEdit = (_interval: Interval) => {},
 		onEditCommit = (_interval: Interval, _text: string) => {},
@@ -105,6 +115,16 @@
 		locked?: boolean;
 		/** The reader put a boundary at `sample`. The owner applies it; the lane keeps what it is given. */
 		onBoundaryMove?: (boundary: Boundary, sample: number) => void;
+		/**
+		 * 'off' in View mode; 'choose' in Edit mode for a lane that is not the one being edited (its name is a
+		 * button that makes it so); 'editing' for the one lane whose labels and boundaries can be changed.
+		 */
+		editState?: 'off' | 'choose' | 'editing';
+		onChooseEdit?: () => void;
+		/** Where a drag is now, so the page can show what goes with it; null when it has ended or been given up. */
+		onBoundaryDrag?: (boundary: Boundary | null, sample: number) => void;
+		/** How far the boundary may go. Its own room, unless others go with it and have less (tiers/links.ts). */
+		roomFor?: (boundary: Boundary) => Room;
 		/** The interval whose label is being typed over, if it is one of this lane's. */
 		editingId?: string | null;
 		/** Enter or F2 on a focused label: the reader wants to type over it. */
@@ -296,7 +316,12 @@
 	// time, and the move is made on release, so a half-made drag changes nothing. The arrow keys nudge a
 	// handle that has the focus: 1 ms, 10 ms with Shift.
 	let trackW = $state(0);
-	let drag = $state<{ bd: Boundary; sample: number } | null>(null);
+	let drag = $state<{ bd: Boundary; sample: number; room: Room } | null>(null);
+	function setDrag(next: { bd: Boundary; sample: number; room: Room } | null) {
+		drag = next;
+		if (next) onBoundaryDrag(next.bd, next.sample);
+		else onBoundaryDrag(null, 0);
+	}
 
 	let handles = $derived(
 		trackW === 0
@@ -306,6 +331,12 @@
 					return x >= -8 && x <= trackW + 8;
 				})
 	);
+
+	// A drag whose handle is gone (the mode was left, the lane is no longer the edited one) is over.
+	$effect(() => {
+		const d = drag;
+		if (d && !boundaries.some((b) => b.id === d.bd.id && !b.passive)) setDrag(null);
+	});
 
 	function pressBoundary(event: PointerEvent, bd: Boundary) {
 		if (event.button !== 0 || locked || editingId !== null) return;
@@ -320,26 +351,26 @@
 		el.focus();
 		hover = null;
 		pointerOn = null;
-		drag = { bd, sample: bd.sample };
+		setDrag({ bd, sample: bd.sample, room: roomFor(bd) });
 	}
 
 	function dragBoundary(event: PointerEvent) {
 		if (!drag || !trackEl) return;
 		const left = trackEl.getBoundingClientRect().left;
-		drag = { bd: drag.bd, sample: dragSample(timeline, event.clientX - left, cursorSample, drag.bd) };
+		setDrag({ ...drag, sample: dragSample(timeline, event.clientX - left, cursorSample, drag.room) });
 	}
 
 	function releaseBoundary() {
 		if (!drag) return;
 		const d = drag;
-		drag = null;
+		setDrag(null);
 		if (d.sample !== d.bd.sample) onBoundaryMove(d.bd, d.sample);
 	}
 
 	function boundaryKey(event: KeyboardEvent, bd: Boundary) {
 		if (event.key === 'Escape') {
 			if (drag) {
-				drag = null;
+				setDrag(null);
 				event.preventDefault();
 			}
 			(event.currentTarget as HTMLElement).blur();
@@ -351,7 +382,7 @@
 		event.stopPropagation();
 		if (locked) return;
 		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
-		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, bd);
+		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, roomFor(bd));
 		if (sample !== bd.sample) onBoundaryMove(bd, sample);
 	}
 
@@ -370,12 +401,19 @@
 	class="tier"
 	data-tier={name}
 	class:active
+	class:editing={editState === 'editing'}
 	class:flush-top={flushTop}
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
 >
 	<div class="name" style="flex-basis: {gutter}">
-		<span class="tier-name">{name}</span>
+		{#if editState === 'choose'}
+			<button type="button" class="tier-name choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
+		{:else if editState === 'editing'}
+			<span class="tier-name"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
+		{:else}
+			<span class="tier-name">{name}</span>
+		{/if}
 		<StepButtons
 			{onStep}
 			canBack={canStepBack}
@@ -421,9 +459,13 @@
 		{/each}
 		{#each handles as bd (bd.id)}
 			{@const at = drag && drag.bd.id === bd.id ? drag.sample : bd.sample}
+			{#if bd.passive}
+				<div class="boundary passive" class:moved={bd.moved} class:linked={bd.linked} aria-hidden="true" style="left: {sampleToX(timeline, at)}px"></div>
+			{:else}
 			<div
 				class="boundary"
 				class:moved={bd.moved}
+				class:linked={bd.linked}
 				class:dragging={drag?.bd.id === bd.id}
 				role="slider"
 				aria-orientation="horizontal"
@@ -432,12 +474,12 @@
 				aria-valuemax={Math.round((bd.hi / timeline.sampleRate) * 1000)}
 				aria-valuenow={Math.round((at / timeline.sampleRate) * 1000)}
 				aria-valuetext="{((at / timeline.sampleRate) * 1000).toFixed(0)} ms"
-				tabindex="-1"
+				tabindex={bd.reachable ? 0 : -1}
 				style="left: {sampleToX(timeline, at)}px"
 				onpointerdown={(e) => pressBoundary(e, bd)}
 				onpointermove={dragBoundary}
 				onpointerup={releaseBoundary}
-				onpointercancel={() => (drag = null)}
+				onpointercancel={() => setDrag(null)}
 				onkeydown={(e) => boundaryKey(e, bd)}
 				onclick={(e) => e.stopPropagation()}
 				ondblclick={(e) => e.stopPropagation()}
@@ -446,6 +488,7 @@
 					<span class="drag-time">{((at / timeline.sampleRate) * 1000).toFixed(0)} ms</span>
 				{/if}
 			</div>
+			{/if}
 		{/each}
 		{#if editing && editBox}
 			<div class="editor" style="left: {editBox.left}px; top: {editBox.top}px; width: {editBox.width}px; height: {editBox.height}px">
@@ -522,6 +565,45 @@
 		   edge of the outline where the two meet. */
 		position: relative;
 		z-index: 1;
+	}
+	/* The one lane being edited: a heavier outline in the edit colour, which is the colour of what has been
+	   changed, and its name in the same. Not the accent: that marks the lane stepping goes along. */
+	.tier.editing {
+		outline: 2px solid var(--edited);
+		outline-offset: -2px;
+		position: relative;
+		z-index: 2;
+	}
+	.tier.editing .tier-name {
+		color: var(--edited);
+		font-weight: 700;
+	}
+	button.tier-name.choose {
+		background: none;
+		border: 0;
+		padding: 0;
+		font: inherit;
+		font-size: 0.7rem;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		cursor: pointer;
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+	}
+	button.tier-name.choose:hover,
+	button.tier-name.choose:focus-visible {
+		color: var(--edited);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.boundary.passive {
+		pointer-events: none;
 	}
 	.tier-name {
 		flex: 0 1 auto;
@@ -666,6 +748,13 @@
 		background: var(--edited);
 		width: 2px;
 		left: 3px;
+	}
+	/* After .moved: a carried boundary that has been moved before is still shown as carried. */
+	.boundary.linked::after {
+		background: var(--accent);
+		width: 2px;
+		left: 3px;
+		opacity: 0.7;
 	}
 	.drag-time {
 		position: absolute;

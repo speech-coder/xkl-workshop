@@ -24,3 +24,9 @@ nests: []
 
 # Lanes that are one segmentation shown several ways: their boundaries always move together.
 siblings: []
+
+# What must be inside what: {child: LANE, parent: LANE, slack_ms: 0, child_label: REGEXP, parent_label: TEXT}.
+# Lane names match exactly, or with * and ? as a shell pattern. child_label/parent_label go together:
+# {child_label: '^(.+)_onset$', parent_label: '$1'} says a "p_onset" lies inside a "p" interval.
+# Nothing is declared by default: the lanes of one corpus are not the lanes of another.
+contain: []

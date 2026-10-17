@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/speech-coder/xkl-workshop/api/app"
@@ -44,8 +46,20 @@ func main() {
 func run() error {
 	data := flag.String("data", defaultData(), "folder for this user's corpus, objects and catalog")
 	uiDir := flag.String("ui", "", "serve the SPA from this folder (ui/build) instead of the embedded copy")
+	size := flag.String("size", "auto", "window size: auto (most of the screen it opens on), or WIDTHxHEIGHT such as 1600x1000")
+	zoomFlag := flag.String("zoom", "auto", "page zoom: auto (from the screen: x2 on a 3840x2400 panel that does not scale), or a factor such as 1.5")
 	check := flag.String("check", "", "run the self-check inside the window, write its report here, and exit")
 	flag.Parse()
+	wantW, wantH, err := parseSize(*size)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	wantZoom, err := parseZoom(*zoomFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
 	var site fs.FS
 	if *uiDir != "" {
@@ -118,16 +132,42 @@ func run() error {
 		KeyBindings: keyBindings(),
 	}
 	var quit func()
+	var guard *closeGuard
+	// Set (in a check) when the window went through the close guard and closed.
+	var closedByGuard atomic.Bool
+	var win *application.WebviewWindow
+	// The page's answers to a close the window has refused (closeguard.go): it has the question, and it says to close.
+	asks := make(chan struct{}, 1)
+	// The page waits here to be told that the window was asked to close; no answer within 25 s is a plain "ask again".
+	mux.HandleFunc("GET /__shell/wait", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-asks:
+			_, _ = w.Write([]byte("close"))
+		case <-r.Context().Done():
+		case <-time.After(25 * time.Second):
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	mux.HandleFunc("POST /__shell/ask", func(w http.ResponseWriter, _ *http.Request) { guard.taken(); w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /__shell/close", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+		go guard.confirm()
+	})
 	if *check != "" {
 		opts.JS = selfCheckScript
-		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }))
+		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }, &closedByGuard))
+		// The page asks for the window to be closed the way the X does, to see the question and what comes of the answer.
+		mux.HandleFunc("POST /__check/close", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+			go win.HandleWindowEvent(uint(events.Common.WindowClosing)) // what the X does: the hooks first, then the close
+		})
 	}
 	wails := application.New(application.Options{
 		Name:   brand.AppName,
 		Assets: application.AssetOptions{Handler: mux},
 	})
 	quit = wails.Quit
-	// Once GTK is up, on the thread that owns it: a title bar with minimize and maximize, not only close.
+	// Once GTK is up, on the thread that owns it: the window's size, and a title bar with minimize and maximize, not only close.
 	wails.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		application.InvokeSync(func() {
 			if _, layout, changed, err := requestWindowButtons(); err != nil {
@@ -137,7 +177,40 @@ func run() error {
 			}
 		})
 	})
-	wails.Window.NewWithOptions(opts)
+	win = wails.Window.NewWithOptions(opts)
+	guard = &closeGuard{
+		grace:    3 * time.Second,
+		closeNow: func() { win.Close() },
+		// Not by running script in the page (ExecJS waits for a runtime the page may never load): the page asks
+		// and waits (GET /__shell/wait, above), and this is what it is told.
+		ask: func() {
+			select {
+			case asks <- struct{}{}:
+			default:
+			}
+		},
+	}
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if guard.requested() {
+			e.Cancel()
+		}
+	})
+	if *check != "" {
+		// Reached only when the hook let the close through: the window really is going.
+		win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+			closedByGuard.Store(true)
+			markReport(*check, true)
+			quit()
+		})
+	}
+	// Sized once it is shown, when GTK has made the window: asked earlier, it is sometimes not there yet.
+	// A check keeps the fixed size, so its measurements are the same on every screen.
+	if *check == "" {
+		var once sync.Once
+		win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+			once.Do(func() { application.InvokeSync(func() { sizeWindow(win, wantW, wantH, wantZoom, logger) }) })
+		})
+	}
 
 	if *check != "" { // a check that hangs is no answer
 		go func() {
@@ -147,6 +220,34 @@ func run() error {
 		}()
 	}
 	return wails.Run()
+}
+
+// sizeWindow sets the window to wantW x wantH, or, when those are 0, to a share of the screen it opened on
+// (windowsize.go), and puts it in the middle of that screen. The screen is asked of the window: the
+// application's own list of screens is empty when the window first shows.
+func sizeWindow(win *application.WebviewWindow, wantW, wantH int, wantZoom float64, logger *slog.Logger) {
+	w, h, zoom := wantW, wantH, wantZoom
+	if w == 0 || zoom == 0 {
+		sc, err := win.GetScreen()
+		if err != nil || sc == nil {
+			logger.Warn("could not ask which screen the window is on; keeping its size", "err", err)
+			return
+		}
+		if w == 0 {
+			w, h = fitWindow(sc.WorkArea.Width, sc.WorkArea.Height)
+		}
+		if zoom == 0 {
+			zoom = fitZoom(sc.WorkArea.Width, sc.WorkArea.Height, sc.ScaleFactor)
+		}
+		logger.Info("window", "screen", sc.Name, "work_area", fmt.Sprintf("%dx%d", sc.WorkArea.Width, sc.WorkArea.Height), "scale", sc.ScaleFactor, "size", fmt.Sprintf("%dx%d", w, h), "zoom", zoom)
+	}
+	win.SetSize(w, h)
+	win.SetZoom(zoom)
+	// The title bar is GTK's, not the page's: zoomed with it, or it stays the size of a 1920-pixel screen's.
+	if err := applyTitleBarCSS(titleBarCSS(zoom)); err != nil {
+		logger.Warn("could not size the title bar", "err", err)
+	}
+	win.Center()
 }
 
 // defaultData is where this user's files go (api/brand.DataDir).

@@ -15,6 +15,14 @@ export default {
 			precompress: false,
 			strict: false
 		}),
-		prerender: { entries: [] }
+		prerender: { entries: [] },
+		typescript: {
+			// The browser tests and their config are TypeScript the generated project does not list, so an editor
+			// read them as loose files, without the Node types (`process` was "not found" in playwright.config.ts).
+			config: (config) => {
+				config.include.push('../playwright.config.ts', '../e2e/**/*.ts');
+				return config;
+			}
+		}
 	}
 };

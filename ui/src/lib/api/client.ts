@@ -9,6 +9,7 @@
  */
 
 import { apiFetch } from './http';
+import type { LinkRules } from '../tiers/links';
 
 export interface CorpusItem {
 	id: string;
@@ -243,6 +244,10 @@ export interface TierSet {
 	 *  them saw two annotations out of ten. */
 	point_tiers: { item: number; name: string; points: TierPoint[] }[];
 	xmax_s: number;
+	/** How boundaries link across lanes, from the schema (null when the schema files did not load). */
+	rules?: LinkRules | null;
+	/** Why they did not load: which file, and what is wrong in it. */
+	rules_error?: string;
 }
 
 /**
@@ -256,8 +261,9 @@ export interface TierSet {
  */
 export async function tiersFor(item: string): Promise<TierSet[]> {
 	const res = await apiFetch(`/api/tiers/${item}`);
-	const body = await json<{ sets: TierSet[] }>(res);
-	return (body.sets ?? []).map(withLists);
+	const body = await json<{ sets: TierSet[]; rules?: LinkRules | null; rules_error?: string }>(res);
+	// The rules are the recording's, one for all its files; each set carries them to where it is used.
+	return (body.sets ?? []).map((s) => withLists({ ...s, rules: body.rules ?? null, rules_error: body.rules_error }));
 }
 
 export type SaveMode = 'replace' | 'copy';
@@ -272,6 +278,8 @@ export interface SaveEdit {
 	text?: string;
 	t0_s?: number;
 	t1_s?: number;
+	/** A landmark's time: for an item of a point tier. */
+	t_s?: number;
 }
 
 /** Paths are relative to the recording's folder, as `TierSet.source` is. */

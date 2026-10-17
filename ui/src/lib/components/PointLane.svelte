@@ -1,8 +1,17 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import { marks, at, type TierPoint } from '../tiers/points';
+	import { nudgeSample, type Room } from '../tiers/bounds';
+	import { labelProblem } from '../tiers/edits';
 	import StepButtons from './StepButtons.svelte';
+
+	/** The landmark that is selected, with the room it may be moved in (tiers/landmarks.ts). */
+	export interface PointSel extends Room {
+		sample: number;
+		text: string;
+	}
 
 	/**
 	 * A point tier: annotations at an instant rather than over a span.
@@ -39,7 +48,14 @@
 		canStepForward = true,
 		onStep = (_direction: number) => {},
 		onSelect = (_sample: number) => {},
-		onZoom = (_sample: number) => {}
+		onZoom = (_sample: number) => {},
+		editState = 'off',
+		onChooseEdit = () => {},
+		selection = null,
+		editingLabel = false,
+		onPointMove = (_sample: number) => {},
+		onEditCommit = (_text: string) => {},
+		onEditCancel = () => {}
 	}: {
 		name: string;
 		points?: TierPoint[];
@@ -60,6 +76,16 @@
 		onSelect?: (sample: number) => void;
 		/** A double-click on a landmark: zoom to it, half a second either side (timeline/focus.ts). */
 		onZoom?: (sample: number) => void;
+		/** 'off' in View mode; 'choose' in Edit mode for a lane that is not the one edited; 'editing' for the one that is. */
+		editState?: 'off' | 'choose' | 'editing';
+		onChooseEdit?: () => void;
+		/** The selected landmark, for the lane being edited: it gets a handle to move it with. */
+		selection?: PointSel | null;
+		/** Its label is being typed over. */
+		editingLabel?: boolean;
+		onPointMove?: (sample: number) => void;
+		onEditCommit?: (text: string) => void;
+		onEditCancel?: () => void;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -94,6 +120,7 @@
 		const muted = style.getPropertyValue('--muted').trim();
 		const cursorColour = style.getPropertyValue('--wave-cursor').trim();
 		const endColour = style.getPropertyValue('--interval-end').trim();
+		const editedColour = style.getPropertyValue('--edited').trim();
 
 		g.font = canvasFont(style, '10px', 'annotation');
 		g.textBaseline = 'alphabetic';
@@ -107,14 +134,14 @@
 		const tickBottom = height - 12;
 		for (const m of list) {
 			const x = Math.round(m.x) + 0.5;
-			g.strokeStyle = ink;
-			g.lineWidth = 1;
+			g.strokeStyle = m.edited && editedColour ? editedColour : ink;
+			g.lineWidth = m.edited ? 2 : 1;
 			g.beginPath();
 			g.moveTo(x, tickTop);
 			g.lineTo(x, tickBottom);
 			g.stroke();
 			if (m.labelled) {
-				g.fillStyle = muted || ink;
+				g.fillStyle = m.edited && editedColour ? editedColour : muted || ink;
 				g.fillText(m.text, x + 2, height - 2);
 			}
 		}
@@ -170,18 +197,167 @@
 		const sample = landmarkAt(event);
 		if (sample !== null) onZoom(sample);
 	}
+	// Moving a landmark. The selected one has a handle (in the lane being edited): drag it, or press the arrow
+	// keys on it, 1 ms and 10 ms with Shift. It shows where it would go and the move is made on release, as for
+	// a boundary (TierLane.svelte); the room it may go in is the page's (tiers/landmarks.ts).
+	let trackEl = $state<HTMLDivElement | null>(null);
+	let drag = $state<number | null>(null);
+
+	function pressHandle(event: PointerEvent) {
+		if (event.button !== 0 || !selection || editingLabel) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const el = event.currentTarget as HTMLElement;
+		try {
+			el.setPointerCapture?.(event.pointerId);
+		} catch {
+			/* the move events then come from where the pointer is */
+		}
+		el.focus();
+		drag = selection.sample;
+	}
+
+	function dragHandle(event: PointerEvent) {
+		if (drag === null || !selection || !trackEl) return;
+		const left = trackEl.getBoundingClientRect().left;
+		const raw = Math.round(timeline.viewStartSample + (event.clientX - left) * timeline.samplesPerPixel);
+		const snapped = cursorSample !== null && Math.abs(raw - cursorSample) / timeline.samplesPerPixel <= 6 ? cursorSample : raw;
+		drag = Math.min(Math.max(snapped, selection.lo), selection.hi);
+	}
+
+	function releaseHandle() {
+		if (drag === null) return;
+		const to = drag;
+		drag = null;
+		if (selection && to !== selection.sample) onPointMove(to);
+	}
+
+	function handleKey(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			if (drag !== null) {
+				drag = null;
+				event.preventDefault();
+			}
+			(event.currentTarget as HTMLElement).blur();
+			return;
+		}
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (!selection || editingLabel) return;
+		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
+		const to = nudgeSample(selection.sample, ms, timeline.sampleRate, selection);
+		if (to !== selection.sample) onPointMove(to);
+	}
+
+	// A drag whose landmark is gone (another was selected, the mode was left) is over.
+	$effect(() => {
+		if (drag !== null && !selection) drag = null;
+	});
+
+	// Typing over the landmark's label: a field fixed over the lane at the landmark, so it can be wider than the lane's
+	// room for it.
+	let field = $state<HTMLInputElement | null>(null);
+	let draft = $state('');
+	let problem = $state<string | null>(null);
+	let box = $state<{ left: number; top: number; height: number } | null>(null);
+	let finished = false;
+	const FIELD_W = 180;
+
+	function measureField(): boolean {
+		if (!trackEl || !selection) return false;
+		const t = trackEl.getBoundingClientRect();
+		const x = t.left + sampleToX(timeline, selection.sample);
+		if (x < t.left || x > t.right) return false;
+		box = {
+			left: Math.min(Math.max(x - FIELD_W / 2, 4), Math.max(window.innerWidth - FIELD_W - 4, 4)),
+			top: t.top,
+			height: t.height
+		};
+		return true;
+	}
+
+	$effect(() => {
+		if (!editingLabel || !selection) {
+			box = null;
+			return;
+		}
+		finished = false;
+		problem = null;
+		draft = untrack(() => selection?.text ?? '');
+		if (!measureField()) {
+			onEditCancel();
+			return;
+		}
+		queueMicrotask(() => {
+			field?.focus();
+			field?.select();
+		});
+	});
+
+	$effect(() => {
+		void [timeline.viewStartSample, timeline.samplesPerPixel];
+		if (editingLabel) measureField();
+	});
+
+	function finish(commit: boolean) {
+		if (finished || !selection) return;
+		if (!commit) {
+			finished = true;
+			onEditCancel();
+			return;
+		}
+		const text = draft.trim();
+		if (text === selection.text) {
+			finished = true;
+			onEditCancel();
+			return;
+		}
+		const why = labelProblem(text);
+		if (why) {
+			problem = why;
+			return;
+		}
+		finished = true;
+		onEditCommit(text);
+	}
+
+	function fieldKey(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			finish(true);
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			finish(false);
+		}
+	}
+
+	function fieldBlur() {
+		if (problem || labelProblem(draft.trim())) finish(false);
+		else finish(true);
+	}
 </script>
+
+<svelte:window onscrollcapture={() => editingLabel && measureField()} onresize={() => editingLabel && measureField()} />
 
 <div
 	class="pointlane"
 	data-tier={name}
 	class:active
+	class:editing={editState === 'editing'}
 	class:flush-top={flushTop}
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
 >
 	<div class="name" style="flex-basis: {gutter}">
-		<span class="label">{name}</span>
+		{#if editState === 'choose'}
+			<button type="button" class="label choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
+		{:else if editState === 'editing'}
+			<span class="label"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
+		{:else}
+			<span class="label">{name}</span>
+		{/if}
 		<StepButtons
 			{onStep}
 			canBack={canStepBack}
@@ -190,14 +366,59 @@
 		/>
 		<span class="value">{readout ?? '—'}</span>
 	</div>
-	<div class="track" data-timeline>
+	<div class="track" data-timeline bind:this={trackEl}>
 		<canvas
 			bind:this={canvas}
 			onclick={onClick}
 			ondblclick={onDoubleClick}
 			style="width: {width}px; height: {height}px"
 		></canvas>
+		{#if editState === 'editing' && selection}
+			{@const shown = drag ?? selection.sample}
+			<div
+				class="handle"
+				class:dragging={drag !== null}
+				role="slider"
+				aria-orientation="horizontal"
+				aria-label="Landmark {selection.text || '(unnamed)'}"
+				aria-valuemin={Math.round((selection.lo / timeline.sampleRate) * 1000)}
+				aria-valuemax={Math.round((selection.hi / timeline.sampleRate) * 1000)}
+				aria-valuenow={Math.round((shown / timeline.sampleRate) * 1000)}
+				aria-valuetext="{((shown / timeline.sampleRate) * 1000).toFixed(0)} ms"
+				tabindex="0"
+				style="left: {sampleToX(timeline, shown)}px"
+				onpointerdown={pressHandle}
+				onpointermove={dragHandle}
+				onpointerup={releaseHandle}
+				onpointercancel={() => (drag = null)}
+				onkeydown={handleKey}
+				onclick={(e) => e.stopPropagation()}
+				ondblclick={(e) => e.stopPropagation()}
+			>
+				{#if drag !== null}
+					<span class="drag-time">{((drag / timeline.sampleRate) * 1000).toFixed(0)} ms</span>
+				{/if}
+			</div>
+		{/if}
 	</div>
+	{#if editingLabel && box}
+		<div class="editor" style="left: {box.left}px; top: {box.top}px; width: {FIELD_W}px; height: {box.height}px">
+			<input
+				bind:this={field}
+				bind:value={draft}
+				type="text"
+				class="label-field"
+				autocomplete="off"
+				spellcheck="false"
+				aria-label="Label of the landmark in {name}"
+				aria-invalid={problem ? 'true' : undefined}
+				oninput={() => (problem = null)}
+				onkeydown={fieldKey}
+				onblur={fieldBlur}
+			/>
+			{#if problem}<span class="problem" role="alert">{problem}</span>{/if}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -234,6 +455,120 @@
 		   edge of the outline where the two meet. */
 		position: relative;
 		z-index: 1;
+	}
+	.pointlane.editing {
+		outline: 2px solid var(--edited);
+		outline-offset: -2px;
+		position: relative;
+		z-index: 2;
+	}
+	.pointlane.editing .label {
+		color: var(--edited);
+		font-weight: 700;
+	}
+	button.label.choose {
+		background: none;
+		border: 0;
+		padding: 0;
+		font: inherit;
+		font-size: 0.66rem;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		cursor: pointer;
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+	}
+	button.label.choose:hover,
+	button.label.choose:focus-visible {
+		color: var(--edited);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	/* The selected landmark's handle, over its tick: wide enough to take hold of. */
+	.handle {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 9px;
+		margin-left: -4px;
+		z-index: 2;
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.handle::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 3px;
+		width: 3px;
+		background: var(--edited);
+		opacity: 0.55;
+	}
+	.handle:hover::after,
+	.handle:focus-visible::after,
+	.handle.dragging::after {
+		opacity: 1;
+	}
+	.handle:focus-visible {
+		outline: none;
+	}
+	.drag-time {
+		position: absolute;
+		top: 2px;
+		left: 12px;
+		padding: 0 0.3rem;
+		border-radius: 3px;
+		background: var(--accent);
+		color: var(--bg);
+		font-family: var(--font-ui);
+		font-size: 0.72rem;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		pointer-events: none;
+	}
+	.editor {
+		position: fixed;
+		z-index: 1000;
+		box-sizing: border-box;
+	}
+	.label-field {
+		box-sizing: border-box;
+		width: 100%;
+		height: 100%;
+		padding: 0 0.5rem;
+		border: 2px solid var(--accent);
+		border-radius: 4px;
+		background: var(--surface);
+		color: var(--text);
+		font-family: var(--font-annotation);
+		font-size: 0.95rem;
+	}
+	.label-field:focus-visible {
+		outline: none;
+	}
+	.label-field[aria-invalid='true'] {
+		border-color: var(--danger);
+	}
+	.problem {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		margin-top: 2px;
+		padding: 0.1rem 0.4rem;
+		border-radius: 3px;
+		background: var(--surface);
+		border: 1px solid var(--danger);
+		color: var(--danger);
+		font-family: var(--font-ui);
+		font-size: 0.78rem;
+		white-space: nowrap;
 	}
 	.label {
 		flex: 0 1 auto;

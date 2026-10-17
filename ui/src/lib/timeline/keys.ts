@@ -424,8 +424,20 @@ export const BINDINGS: Binding[] = [
 	{
 		group: 'Annotation',
 		keys: [],
+		display: 'Viewing / Editing button',
+		action: 'Switch Edit mode on or off; in it one lane (marked) is edited, and clicking another lane\'s name or label chooses it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Tab to a boundary',
+		action: 'In Edit mode, Tab reaches the two boundaries of the selected label (then \u2190 / \u2192)'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
 		display: '\u2190 / \u2192 on a boundary',
-		action: 'Move a boundary you have clicked by 1 ms (Shift: 10 ms)'
+		action: 'Move a boundary you have clicked by 1 ms (Shift: 10 ms), with those at the same instant in other lanes'
 	},
 	{ group: 'Annotation', keys: [], display: 'Ctrl+Z / Ctrl+Shift+Z', action: 'Undo / redo an edit or a move' },
 	{
@@ -489,7 +501,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Mouse',
 		keys: [],
 		display: 'Drag a boundary',
-		action: 'Move it within its tier (it snaps to the cursor line); Esc drops the drag'
+		action: 'Move it (it snaps to the cursor line); boundaries of other lanes at the same instant go with it; Esc drops the drag'
 	},
 	{ group: 'Help', keys: ['?'], display: '?', action: 'Show this list' }
 ];

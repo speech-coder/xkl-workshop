@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/speech-coder/xkl-workshop/api/annotation"
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
 	"github.com/speech-coder/xkl-workshop/api/logging"
@@ -37,6 +38,15 @@ type Server struct {
 	objects   *ObjectAPI
 	guard     *Guard
 	identity  func(http.Handler) http.Handler
+	// schemaFile is the user's own annotation schema, the layer under a corpus's schema.yaml files; empty
+	// for none (annotation.Load).
+	schemaFile string
+}
+
+// WithSchemaFile names the user's annotation schema file (annotation.Load's userFile).
+func (s *Server) WithSchemaFile(path string) *Server {
+	s.schemaFile = path
+	return s
 }
 
 // WithIdentity puts an identity check in front of every route: whatever it lets
@@ -365,6 +375,11 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := struct {
 		Sets []set `json:"sets"`
+		// Rules are what the editor needs to link boundaries (annotation.Rules). When the schema files do
+		// not load, Rules is null and RulesError says which file and why: boundaries then move one lane at
+		// a time, and the person is told, rather than the rules being guessed.
+		Rules      *linkRules `json:"rules"`
+		RulesError string     `json:"rules_error,omitempty"`
 	}{Sets: []set{}}
 
 	for _, m := range matches {
@@ -389,7 +404,49 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	rules, _, rerr := annotation.Load(s.corpus.Root(), filepath.Dir(path), s.schemaFile)
+	if rerr != nil {
+		out.RulesError = rerr.Error()
+	} else {
+		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}}
+		for _, c := range rules.Contains {
+			cr := containRule{Child: c.Child, Parent: c.Parent, ChildLabel: c.ChildLabel, ParentLabel: c.ParentLabel}
+			if c.SlackMs != nil {
+				cr.SlackMs = *c.SlackMs
+			}
+			lr.Contain = append(lr.Contain, cr)
+		}
+		for _, st := range out.Sets {
+			for _, t := range st.Tiers {
+				lr.Bases[t.Name] = rules.Base(t.Name)
+			}
+			// Point lanes too: a landmark lane "LM 2" is an overflow of "LM" for the containment patterns.
+			for _, t := range st.PointTiers {
+				lr.Bases[t.Name] = rules.Base(t.Name)
+			}
+		}
+		out.Rules = lr
+	}
+
 	writeJSON(w, http.StatusOK, out)
+}
+
+// linkRules is what the client uses to decide which boundaries of other lanes move with a dragged one:
+// those within SameInstantMs of it, in a lane that is not an overflow of the dragged lane's own base.
+// Bases maps each lane name to the lane it overflows from (itself when it is not an overflow).
+type linkRules struct {
+	SameInstantMs float64           `json:"same_instant_ms"`
+	Bases         map[string]string `json:"bases"`
+	// Contain is what must be inside what (annotation.Contain), for the page to check as edits are made.
+	Contain []containRule `json:"contain"`
+}
+
+type containRule struct {
+	Child       string  `json:"child"`
+	Parent      string  `json:"parent"`
+	SlackMs     float64 `json:"slack_ms"`
+	ChildLabel  *string `json:"child_label"`
+	ParentLabel *string `json:"parent_label"`
 }
 
 // sidecars lists the TextGrids beside a waveform, sorted.

@@ -62,6 +62,25 @@ Loopback is not the same as private: other programs on this machine can still ca
 can a web page in the user's browser; not tried). Closing that needs a Unix socket or stdio instead of TCP, or a launch
 token like the orchestrator's guard (design 02). Not done.
 
+## The window's size
+
+It opens at 80% of the width and height of the screen it is on (never under 1100x700 unless the screen is smaller,
+never over the screen), centred where the display system lets it be. It was a fixed 1280x860, which on a 3840x2400
+panel that does not scale (WSLg over a high-resolution Windows monitor reports a scale of 1, so those are real
+pixels) was a third of the width. `-size 1600x1000` sets it by hand, in the display system's own units, and
+`-size auto` is the default. The check keeps 1280x860 whatever the screen, so its measurements do not depend on it.
+Measured here: the monitor is reported as `rdp`, 3840x2400, scale 1, and the window comes up 3072x1920 (and
+1600x1000 with `-size 1600x1000`), twelve runs in a row. The size is applied when the window is first shown:
+asked for earlier, GTK sometimes does not have the window yet (seen once in four runs, as `GTK_IS_WINDOW` criticals).
+The page is zoomed too (`-zoom auto|1.5`), because a display system that does not scale draws the page as it would
+look on a 1920-pixel screen: on that 3840x2400 panel the text was half the size a person there expects, and the
+column of lanes (limited to 1800 px) sat as a block in the middle of the window. Auto is the smaller of
+width/1920 and height/1080, down to a quarter step, between 1 and 2.5, and 1 when the display system's own scale is
+1.5 or more (it has done it). Here: x2. It is the webview's own zoom, so the page sees a viewport of 1536x940 and a
+`devicePixelRatio` of 2, and the canvases are drawn sharp (measured: -zoom 1 gives 3072x1881 at 1; 2 gives
+1536x940 at 2; 1.5 gives 2048x1254 at 1.5). The title bar is GTK's own (a header bar in GTK's pixels, 39 high here), so it is sized by the same factor through a GTK style rule (`windowtitlebar.go`): height, title font and button icons. Measured: the bar is 39, 58, 78 and 98 pixels at zooms 1, 1.5, 2 and 2.5, which is 39 times the zoom; at a zoom of 1 nothing is changed. What was not looked at: how the bar's text and buttons look at those sizes (the WSLg window cannot be captured here). Adjusting it while the window is open (Ctrl + and -) is not built, and the
+chosen value is not remembered; both wait for a settings file.
+
 ## What it looks like
 
 ![The SPA in the desktop shell on Linux](../docs/screenshot-desktop.png)

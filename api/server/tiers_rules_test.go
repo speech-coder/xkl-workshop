@@ -1,0 +1,153 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type rulesReply struct {
+	Rules *struct {
+		SameInstantMs float64           `json:"same_instant_ms"`
+		Bases         map[string]string `json:"bases"`
+		Contain       []struct {
+			Child       string  `json:"child"`
+			Parent      string  `json:"parent"`
+			SlackMs     float64 `json:"slack_ms"`
+			ChildLabel  *string `json:"child_label"`
+			ParentLabel *string `json:"parent_label"`
+		} `json:"contain"`
+	} `json:"rules"`
+	RulesError string `json:"rules_error"`
+}
+
+func getRules(t *testing.T, srv *Server) rulesReply {
+	t.Helper()
+	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var got rulesReply
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestTiersCarryTheDefaultRulesAndEachLanesBase(t *testing.T) {
+	_, srv := saveSetup(t)
+	got := getRules(t, srv)
+	if got.Rules == nil || got.RulesError != "" {
+		t.Fatalf("%+v", got)
+	}
+	if got.Rules.SameInstantMs != 2 {
+		t.Errorf("same instant %v, the default is 2 ms", got.Rules.SameInstantMs)
+	}
+	if got.Rules.Bases["words"] != "words" {
+		t.Errorf("bases %v: a lane that overflows nothing is its own base", got.Rules.Bases)
+	}
+}
+
+func TestACorpusSchemaAndTheUsersFileAreLayeredOverTheDefaults(t *testing.T) {
+	root, srv := saveSetup(t)
+	user := filepath.Join(t.TempDir(), "schema.yaml")
+	if err := os.WriteFile(user, []byte("schema: 1\nsame_instant_ms: 5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.WithSchemaFile(user)
+	if got := getRules(t, srv); got.Rules == nil || got.Rules.SameInstantMs != 5 {
+		t.Fatalf("the user's file: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte("schema: 1\nsame_instant_ms: 0.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := getRules(t, srv); got.Rules == nil || got.Rules.SameInstantMs != 0.5 {
+		t.Fatalf("the corpus's file is more specific and wins: %+v", got)
+	}
+}
+
+func TestASchemaThatDoesNotLoadIsSaidAndNotGuessedAround(t *testing.T) {
+	root, srv := saveSetup(t)
+	if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte("schema: 1\nsame_instnt_ms: 5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := getRules(t, srv)
+	if got.Rules != nil || got.RulesError == "" {
+		t.Fatalf("%+v", got)
+	}
+	// the tiers themselves are still served
+	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	var any struct {
+		Sets []json.RawMessage `json:"sets"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &any)
+	if len(any.Sets) == 0 {
+		t.Error("a bad schema must not hide the annotations")
+	}
+}
+
+func TestAnOverflowLaneNamesTheLaneItOverflowsFrom(t *testing.T) {
+	root, srv := saveSetup(t)
+	two := strings.Replace(saveGrid, "size = 1 \nitem []:", "size = 2 \nitem []:", 1)
+	two = strings.TrimRight(two, "\n") + "\n" + strings.Replace(
+		strings.Split(saveGrid, "item []: \n")[1], `name = "words"`, `name = "words 2"`, 1)
+	two = strings.Replace(two, "    item [1]:", "    item [1]:", 1)
+	two = strings.Replace(two, "item [1]:\n        class = \"IntervalTier\" \n        name = \"words 2\"", "item [2]:\n        class = \"IntervalTier\" \n        name = \"words 2\"", 1)
+	if err := os.WriteFile(filepath.Join(root, "a_LEXI.TextGrid"), []byte(two), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := getRules(t, srv)
+	if got.Rules == nil || got.Rules.Bases["words 2"] != "words" || got.Rules.Bases["words"] != "words" {
+		t.Fatalf("%+v %s", got, two)
+	}
+}
+
+func TestContainmentRulesReachThePageWithTheirLabelPatterns(t *testing.T) {
+	root, srv := saveSetup(t)
+	yaml := "schema: 1\ncontain:\n  - {child: LM, parent: words, slack_ms: 1.5, child_label: '^(.+)_onset$', parent_label: '$1'}\n  - {child: words, parent: text}\n"
+	if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := getRules(t, srv)
+	if got.Rules == nil || len(got.Rules.Contain) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	c := got.Rules.Contain[0]
+	if c.Child != "LM" || c.Parent != "words" || c.SlackMs != 1.5 || c.ChildLabel == nil || *c.ChildLabel != "^(.+)_onset$" || c.ParentLabel == nil || *c.ParentLabel != "$1" {
+		t.Errorf("%+v", c)
+	}
+	if d := got.Rules.Contain[1]; d.ChildLabel != nil || d.ParentLabel != nil || d.SlackMs != 0 {
+		t.Errorf("a rule with no label pattern carries none: %+v", d)
+	}
+	// none declared: an empty list, not null, so the page can always iterate
+	_ = os.Remove(filepath.Join(root, "schema.yaml"))
+	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	if !strings.Contains(w.Body.String(), `"contain":[]`) {
+		t.Errorf("%s", w.Body)
+	}
+}
+
+func TestAnOverflowLandmarkLaneNamesItsBaseToo(t *testing.T) {
+	root, srv := saveSetup(t)
+	grid := strings.Replace(saveGrid, "size = 1 \nitem []:", "size = 2 \nitem []:", 1)
+	grid = strings.TrimRight(grid, "\n") + `
+    item [2]:
+        class = "TextTier" 
+        name = "LM 2" 
+        xmin = 0 
+        xmax = 2 
+        points: size = 1 
+        points [1]:
+            number = 0.5 
+            mark = "V" 
+`
+	if err := os.WriteFile(filepath.Join(root, "a_LEXI.TextGrid"), []byte(grid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := getRules(t, srv)
+	if got.Rules == nil || got.Rules.Bases["LM 2"] != "LM" {
+		t.Fatalf("the page cannot match a rule for LM* to the lane LM 2 without it: %+v", got)
+	}
+}

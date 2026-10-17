@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
+	"sync/atomic"
+	"time"
 )
 
 // The self-check runs the real SPA in the real window and reports what the page saw. It
@@ -149,6 +152,17 @@ const selfCheckScript = `
     let tgt = ivs().find(b => b.textContent.trim() === 'tʰɪŋ');
     tgt.click();
     await sleep(500);
+    // View mode first: no handles, and F2 changes nothing but says why. Then Edit mode: one lane marked.
+    const modeBtn = () => document.querySelector('.toolbar button.mode');
+    const lane = (n) => document.querySelector('.tier[data-tier=' + n + ']');
+    res.view_default = modeBtn().getAttribute('aria-pressed') === 'false' && /Viewing/.test(modeBtn().textContent) && document.querySelectorAll('.tier .boundary').length === 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+    await sleep(300);
+    res.view_f2 = !document.querySelector('input.label-field') && /Edit mode/.test((document.querySelector('.toolbar .note') || {}).textContent || '');
+    const ensureEdit = async () => { if (modeBtn().getAttribute('aria-pressed') !== 'true') { modeBtn().click(); await sleep(300); } };
+    await ensureEdit();
+    res.edit_lane_marked = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing') && /Editing ipa/.test((document.querySelector('.toolbar .status') || {}).textContent || '') && lane('ipa').querySelectorAll('.boundary').length > 0 && lane('xsampa').querySelectorAll('.boundary').length === 0;
+    res.contain_note = ((document.querySelector('.toolbar .outside') || {}).textContent || '').trim();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(400);
     const fld = document.querySelector('input.label-field');
@@ -168,21 +182,22 @@ const selfCheckScript = `
       const want = getComputedStyle(probe).color; probe.remove();
       res.edit_marked = tgt.classList.contains('edited') && getComputedStyle(tgt).boxShadow.includes(want);
     }
-    res.edit_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    res.edit_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
     await until('save_dialog', () => !!document.querySelector('dialog[open]'), 5000);
     const sd = document.querySelector('dialog[open]');
     res.save_dialog_title = sd ? (sd.querySelector('h2') || {}).textContent : null;
     if (sd) sd.querySelector('[data-choice=copy]').click();
-    await until('saved', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await until('saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
     await sleep(600);
-    res.save_note = ((document.querySelector('.hint.edits .note') || {}).textContent) || '';
-    res.save_unsaved_left = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    res.save_note = ((document.querySelector('.toolbar .note') || {}).textContent) || '';
+    res.save_unsaved_left = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     const lvl = document.querySelector('.hint select'); res.save_level = lvl ? lvl.options[lvl.selectedIndex].textContent.trim() : null;
     res.save_label_after = ivs().some(b => b.textContent.trim() === 'tʰɪŋɡ' && !b.classList.contains('edited'));
     // On the copy now: a second edit is saved in place with no question (the copy is the working file), and
     // Ctrl+Z takes an edit back.
     const retype = async (from, to) => {
+      await ensureEdit();
       const b = ivs().find(x => x.textContent.trim() === from);
       b.click(); await sleep(400);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
@@ -194,10 +209,10 @@ const selfCheckScript = `
     };
     await retype('ɛ', 'ɛː');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
-    await until('saved2', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await until('saved2', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
     await sleep(500);
     res.save2_asked = !!document.querySelector('dialog[open]');
-    res.save2_note = ((document.querySelector('.hint.edits .note') || {}).textContent) || '';
+    res.save2_note = ((document.querySelector('.toolbar .note') || {}).textContent) || '';
     await retype('b̥ɐ̃ʲ', 'b̥ɐ̃ʲX');
     res.undo_before = ivs().some(x => x.textContent.trim() === 'b̥ɐ̃ʲX' && x.classList.contains('edited'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -220,7 +235,7 @@ const selfCheckScript = `
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
     await until('tone2_dialog', () => !!document.querySelector('dialog[open]'), 5000);
     document.querySelector('dialog[open] [data-choice=copy]').click();
-    await until('tone2_saved', () => new RegExp('Saved ' + secondRec + '_edited').test(((document.querySelector('.hint.edits .note') || {}).textContent) || ''), 8000);
+    await until('tone2_saved', () => new RegExp('Saved ' + secondRec + '_edited').test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
     await sleep(600);
     const lvl2 = document.querySelector('.hint select');
     const pick = async (i) => { lvl2.value = String(i); lvl2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(500); };
@@ -228,15 +243,15 @@ const selfCheckScript = `
     await retype('ɛ', 'ɛ!');
     await pick(1);
     await retype('b̥ɐ̃ʲ', 'b̥ɐ̃ʲY');
-    res.multi_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    res.multi_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
     await until('overwrite_dialog', () => !!document.querySelector('dialog[open]'), 5000);
     const od = document.querySelector('dialog[open]');
     res.overwrite_title = od ? (od.querySelector('h2') || {}).textContent : null;
     if (od) od.querySelector('[data-choice=overwrite]').click();
-    await until('multi_saved', () => !/unsaved/.test(((document.querySelector('.hint.edits') || {}).textContent) || '') && /Saved/.test(((document.querySelector('.hint.edits') || {}).textContent) || ''), 10000);
+    await until('multi_saved', () => !/unsaved/.test(((document.querySelector('.toolbar .status') || {}).textContent) || '') && /Saved/.test(((document.querySelector('.toolbar .status') || {}).textContent) || ''), 10000);
     await sleep(600);
-    res.multi_left = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    res.multi_left = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     const served = await (await fetch('/api/tiers/' + secondRec)).json();
     const texts = (src) => ((served.sets.find(x => x.source === src) || { tiers: [] }).tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.map(i => i.text);
     res.multi_copy_texts = texts(secondRec + '_edited.TextGrid');
@@ -265,30 +280,35 @@ const selfCheckScript = `
     fire(h2, 'pointerdown', x0); fire(h2, 'pointermove', x0 + 40);
     await sleep(300);
     res.drag_tip = ((h2.querySelector('.drag-time') || {}).textContent) || null;
-    res.drag_before_release = /unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    // the twin lane's boundary at that instant follows the drag, marked, at the same place; a lane 50 ms off does not
+    const xsB = lane('xsampa').querySelector('.boundary.linked');
+    res.drag_linked_preview = !!xsB && lane('xsampa').querySelectorAll('.boundary').length === 1 && Math.abs(xsB.getBoundingClientRect().left - h2.getBoundingClientRect().left) < 1.5;
+    res.drag_loose_preview = lane('loose').querySelectorAll('.boundary').length > 0;
+    res.drag_before_release = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     fire(h2, 'pointerup', x0 + 40);
     await sleep(500);
-    res.drag_status = (document.querySelector('.hint.edits') || {}).textContent || '';
+    res.drag_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     res.drag_marked = hs()[1].classList.contains('moved');
+    res.drag_linked_marked = !!lane('xsampa').querySelector('.boundary.moved') && lane('loose').querySelectorAll('.boundary').length === 0;
     // the selection stayed on its interval: F2 still finds it, and its end is still marked
     res.follow_f2 = await f2();
     res.follow_end_marked = document.querySelectorAll('.end-cursor').length > 0;
     // a label field open in one lane keeps the boundaries of every lane where they are
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(300);
-    const xsH = document.querySelector('.tier[data-tier=xsampa] .boundary');
-    const xr = xsH.getBoundingClientRect();
-    fire(xsH, 'pointerdown', xr.left + 4); fire(xsH, 'pointermove', xr.left + 60);
+    const ipaH = hs()[3];
+    const xr = ipaH.getBoundingClientRect();
+    fire(ipaH, 'pointerdown', xr.left + 4); fire(ipaH, 'pointermove', xr.left + 60);
     await sleep(200);
-    res.lock_other_lane = !xsH.querySelector('.drag-time');
-    fire(xsH, 'pointerup', xr.left + 60);
+    res.lock_other_lane = !ipaH.querySelector('.drag-time') && !lane('xsampa').querySelector('.boundary.linked');
+    fire(ipaH, 'pointerup', xr.left + 60);
     const fl = document.querySelector('input.label-field');
     if (fl) fl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await sleep(300);
-    res.lock_unchanged = /1 unsaved edit/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    res.lock_unchanged = /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
     await sleep(400);
-    res.drag_undone = !hs()[1].classList.contains('moved') && !/unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || '');
+    res.drag_undone = !hs()[1].classList.contains('moved') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     await sleep(400);
     res.drag_redone = hs()[1].classList.contains('moved');
@@ -300,25 +320,118 @@ const selfCheckScript = `
     res.nudge_prevented = arrowed.defaultPrevented;
     res.nudge_ms = parseFloat(hs()[1].getAttribute('aria-valuetext'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
-    await until('drag_saved', () => /Saved/.test(((document.querySelector('.hint.edits .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.hint.edits') || {}).textContent || ''), 8000);
+    await until('drag_saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || ''), 8000);
     await sleep(600);
     const after = await (await fetch('/api/tiers/' + secondRec)).json();
     const lane2 = (name) => (after.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { tiers: [] }).tiers.find(t => t.name === name) || { intervals: [] };
     const iv = lane2('ipa').intervals, xs = lane2('xsampa').intervals;
     res.moved_end = iv[1] ? iv[1].t1_s : null; res.moved_start = iv[2] ? iv[2].t0_s : null;
     res.other_lane_end = xs[1] ? xs[1].t1_s : null;
+    const lo = lane2('loose').intervals;
+    res.loose_end = lo[1] ? lo[1].t1_s : null;
+    // Landmarks: clicking a tick in Edit mode makes its lane the edited one and gives the selected landmark a
+    // handle; dragged past the end of the phone that holds it (a schema rule), it stops at the end; F2 retypes
+    // its label; saved, the file has the one landmark changed and the others as they were.
+    {
+      const spp = sppOf();
+      const anchor = ipa().querySelector('.interval[data-id$=":1:4"]').getBoundingClientRect();
+      const xAt = (t) => anchor.left + (t - 1.5) * 16000 / spp;
+      const lmLane = document.querySelector('.pointlane[data-tier=LM]');
+      lmLane.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: xAt(1.4) }));
+      await sleep(500);
+      const lh = lmLane.querySelector('.handle');
+      res.lm_lane_marked = lmLane.classList.contains('editing') && !ipa().classList.contains('editing');
+      res.lm_handle = !!lh && Math.abs(parseFloat(lh.getAttribute('aria-valuetext')) - 1400) < 1.5;
+      if (lh) {
+        const hr2 = lh.getBoundingClientRect(), hx = hr2.left + hr2.width / 2;
+        fire(lh, 'pointerdown', hx); fire(lh, 'pointermove', xAt(1.6));
+        await sleep(300);
+        res.lm_drag_clamped = Math.abs(parseFloat(lh.getAttribute('aria-valuetext')) - 1500) < 1.5;
+        fire(lh, 'pointerup', xAt(1.6));
+        await sleep(500);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+        await sleep(400);
+        const lf = document.querySelector('input.label-field');
+        if (lf) {
+          lf.value = 'V2'; lf.dispatchEvent(new Event('input', { bubbles: true }));
+          lf.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        }
+        await sleep(500);
+        res.lm_status_edits = /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+        await until('lm_saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || ''), 8000);
+        await sleep(600);
+        const served2 = await (await fetch('/api/tiers/' + secondRec)).json();
+        const lmSet = served2.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { point_tiers: [] };
+        const pts = ((lmSet.point_tiers || []).find(t => t.name === 'LM') || { points: [] }).points;
+        res.lm_points = pts;
+        res.lm_saved = pts.length === 3 && Math.abs(pts[1].t_s - 1.5) < 0.0006 && pts[1].text === 'V2' && pts[0].t_s === 0.25 && pts[0].text === 'V' && pts[2].t_s === 2.75 && pts[2].text === 'Sc';
+      }
+    }
+    // Closing the window with an edit not saved: the shell refuses, the page asks; "Keep editing" leaves the
+    // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window
+    // (the shell notes that it did, in the report).
+    const edited = document.querySelector('.pointlane[data-tier=LM] .handle'); edited.focus();
+    edited.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await sleep(400);
+    res.close_dirty = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+    await fetch('/__check/close', { method: 'POST' });
+    await until('close_dialog', () => !!document.querySelector('dialog[open]'), 6000);
+    const cd = document.querySelector('dialog[open]');
+    res.close_title = cd ? (cd.querySelector('h2') || {}).textContent : null;
+    res.close_choices = cd ? Array.from(cd.querySelectorAll('[data-choice]')).map(b => b.getAttribute('data-choice')) : [];
+    if (cd) cd.querySelector('[data-choice=keep]').click();
+    await sleep(4000); // longer than the shell's time limit for a page that does not answer
+    res.close_kept = !document.querySelector('dialog[open]') && /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
   } catch (e) { res.exception = String(e && e.message || e); }
+  res.close_final = !res.exception;
   await fetch('/__check', { method: 'POST', body: JSON.stringify(res) });
+  if (res.close_final) {
+    await fetch('/__check/close', { method: 'POST' });
+    for (let i = 0; i < 60 && !document.querySelector('dialog[open]'); i++) await new Promise(r => setTimeout(r, 100));
+    const d2 = document.querySelector('dialog[open] [data-choice=discard]');
+    if (d2) d2.click();
+  }
 })();
 `
 
 func writeReport(path, body string) { _ = os.WriteFile(path, []byte(body), 0o600) }
 
-func checkReceiver(out string, done func()) http.Handler {
+// markReport adds window_closed_by_guard to the report the page wrote.
+func markReport(path string, closed bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var rep map[string]any
+	if json.Unmarshal(b, &rep) != nil {
+		return
+	}
+	rep["window_closed_by_guard"] = closed
+	if out, err := json.Marshal(rep); err == nil {
+		writeReport(path, string(out))
+	}
+}
+
+// checkReceiver takes the page's report. A report that says it asked for the last close (close_final) is
+// not the end of the run: the window is going, through the close guard, and that is what is being checked.
+// The window's closing marks the report (markReport) and ends the run; if it has not closed in 8 seconds
+// the report says so and the run ends.
+func checkReceiver(out string, done func(), closedByGuard *atomic.Bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		writeReport(out, string(b))
 		w.WriteHeader(http.StatusNoContent)
-		go done()
+		var rep map[string]any
+		if json.Unmarshal(b, &rep) != nil || rep["close_final"] != true {
+			go done()
+			return
+		}
+		time.AfterFunc(8*time.Second, func() {
+			if !closedByGuard.Load() {
+				markReport(out, false)
+			}
+			done()
+		})
 	})
 }

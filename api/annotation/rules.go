@@ -18,6 +18,7 @@ type Rules struct {
 	InferMinShare    float64
 	Nests            []Nest
 	Siblings         [][]string
+	Contains         []Contain
 
 	overflow *regexp.Regexp
 }
@@ -64,6 +65,9 @@ func (r Rules) With(s *Schema) (Rules, error) {
 		for i, g := range s.Siblings {
 			r.Siblings[i] = append([]string(nil), g...)
 		}
+	}
+	if s.Contain != nil {
+		r.Contains = append([]Contain(nil), s.Contain...)
 	}
 	return r, nil
 }

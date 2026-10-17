@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import WaveformLane from '$lib/components/WaveformLane.svelte';
-	import TierLane from '$lib/components/TierLane.svelte';
+	import TierLane, { type Boundary } from '$lib/components/TierLane.svelte';
+	import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
+	import { checkContain, unreadableRules, type CLane } from '$lib/tiers/contain';
+	import { landmarkRoom } from '$lib/tiers/landmarks';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
 	import { resolveTierName } from '$lib/tiers/names';
@@ -27,7 +30,10 @@
 		isEdited,
 		boundOf,
 		isMoved,
-		moveBoundary,
+		moveBoundaries,
+		movePoint,
+		pointOf,
+		isPointMoved,
 		editCount,
 		editsFor,
 		sourcesEdited,
@@ -200,7 +206,28 @@
 	let askDiscard = $state<string | null>(null);
 	/** A copy that would write over an earlier `_edited` file: which source's, until the reader decides. */
 	let askOverwrite = $state<string | null>(null);
+	/** The desktop window was asked to close while edits were unsaved: the question is open. */
+	let askClose = $state(false);
 	let dirty = $derived(editCount(edits) > 0);
+	/**
+	 * Edit mode. In View mode (the default) nothing can be changed by a stray click or key. In Edit mode ONE lane
+	 * is the one being edited, drawn so (TierLane.svelte): its labels and boundaries are the ones that can be
+	 * changed; clicking another lane's name, or a label in it, makes that the one. `editLaneRaw` is the tier's
+	 * number in its file; `editLane` is it only while it is a lane of the level on screen (another level may
+	 * have other lanes), else the first.
+	 */
+	let editMode = $state(false);
+	let editLaneRaw = $state<number | null>(null);
+	/** The landmark selected in a point lane (the file's tier and point numbers), and whether its label is being typed over. */
+	let selectedPoint = $state<{ item: number; index: number } | null>(null);
+	let editingPoint = $state(false);
+	// Which landmark is selected means something only in the level it was picked in: another level's file may
+	// have a point with the same tier and index.
+	$effect(() => {
+		void tierSetIndex;
+		selectedPoint = null;
+		editingPoint = false;
+	});
 
 	/**
 	 * The decoded PCM, owned here rather than by a lane.
@@ -336,7 +363,11 @@
 		tierSetIndex = 0;
 		edits = noEdits();
 		editingId = null;
+		editMode = false;
+		dragging = null;
 		selectedRef = null;
+		selectedPoint = null;
+		editingPoint = false;
 		saveNote = null;
 		cursorSample = null;
 		selectionStart = null;
@@ -349,6 +380,10 @@
 				if (wanted !== selected) return;
 				tierSets = sets;
 				tierSetIndex = defaultSetIndex(sets);
+				const why = sets.find((x) => x.rules_error)?.rules_error;
+				if (why) {
+					saveNote = { text: `The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`, failed: true };
+				}
 			})
 			.catch(() => (tierSets = []));
 
@@ -392,14 +427,66 @@
 
 	function editSelected() {
 		const name = steppingTier;
+		const marks = pointTiers.find((t) => t.name === name);
+		if (marks && selectedPoint?.item === marks.item) {
+			requestEditLandmark();
+			return;
+		}
 		const lane = labelTiers.find((t) => t.name === name);
 		const sel = intervalEnd;
 		const iv = lane && sel ? lane.intervals.find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined;
-		if (!iv) {
+		if (!iv || !lane) {
 			saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
 			return;
 		}
-		editInterval(iv.id);
+		requestEdit(lane.item, iv.id);
+	}
+
+	/** The label of the selected landmark: in Edit mode, in its lane. */
+	function requestEditLandmark() {
+		if (!selectedPoint) return;
+		if (!editMode) {
+			saveNote = { text: 'Switch to Edit mode (the Edit button above the lanes) to change a label.', failed: false };
+			return;
+		}
+		if (saving) return;
+		editLaneRaw = selectedPoint.item;
+		saveNote = null;
+		editingPoint = true;
+	}
+
+	/** Edit a label: in Edit mode, and then that lane is the one being edited. */
+	function requestEdit(item: number, id: string) {
+		if (!editMode) {
+			saveNote = { text: 'Switch to Edit mode (the Edit button above the lanes) to change a label.', failed: false };
+			return;
+		}
+		if (saving) return;
+		editLaneRaw = item;
+		editInterval(id);
+	}
+
+	function setEditMode(on: boolean) {
+		if (on === editMode || saving) return;
+		editMode = on;
+		editingId = null;
+		editingPoint = false;
+		dragging = null;
+		saveNote = null;
+		if (on) {
+			// The lane the reader is at: the selected label's, else the stepping tier's, else the first.
+			const here =
+				selectedRef?.item ??
+				selectedPoint?.item ??
+				labelTiers.find((t) => t.name === steppingTier)?.item ??
+				pointTiers.find((t) => t.name === steppingTier)?.item;
+			editLaneRaw = here ?? null;
+		}
+	}
+
+	function chooseEditLane(item: number) {
+		if (saving || editingId !== null || editingPoint) return;
+		editLaneRaw = item;
 	}
 
 	function commitLabel(id: string, text: string) {
@@ -408,15 +495,97 @@
 		if (meta && !saving) edits = setLabel(edits, meta.ref, meta.original, text);
 	}
 
-	/** A boundary put at `sample` in a tier of the level on screen. */
+	/** The rules of the level on screen, for what moves with a boundary (null: none loaded, one lane at a time). */
+	let linkRules = $derived(tierSets[tierSetIndex]?.rules ?? null);
+	const linksFor = (item: number, bound: number) => linksOf(laneBounds, linkRules, item, bound, timeline.sampleRate);
+
+	/** A boundary being dragged, and the boundaries of other lanes that go with it, shown where they will be. */
+	let dragging = $state<{ item: number; bound: number; sample: number; links: Link[] } | null>(null);
+	function dragBoundary(item: number, bd: Boundary | null, sample: number) {
+		if (!bd) dragging = null;
+		else if (dragging && dragging.item === item && dragging.bound === bd.bound) dragging = { ...dragging, sample };
+		else dragging = { item, bound: bd.bound, sample, links: linksFor(item, bd.bound) };
+	}
+	/** The lane's boundaries, with those that go with a drag in another lane at the dragged place. */
+	function shownBoundaries(tier: { item: number; boundaries: Boundary[] }): Boundary[] {
+		if (editLane === tier.item) {
+			// Only the two boundaries of the selected interval are tab stops: hundreds of them would make the
+			// Tab key useless, and the interval the reader is at is where they want to be (select one by keys).
+			const at = selectedRef?.item === tier.item ? Number(selectedRef.id.split(':').pop()) : NaN;
+			return tier.boundaries.map((b) => (b.bound === at - 1 || b.bound === at ? { ...b, reachable: true } : b));
+		}
+		// A lane that is not being edited has no handles, but shows what changed in it, and what goes with a drag.
+		const d = dragging;
+		const l = d && d.item !== tier.item ? d.links.find((x) => x.item === tier.item) : undefined;
+		return tier.boundaries.flatMap((b) => {
+			if (d && l && b.bound === l.bound) return [{ ...b, sample: d.sample, linked: true, passive: true }];
+			return b.moved ? [{ ...b, passive: true }] : [];
+		});
+	}
+	const roomOfBoundary = (item: number) => (bd: Boundary) => roomOf(bd, linksFor(item, bd.bound));
+
+	/**
+	 * A boundary put at `sample` in a tier of the level on screen, and with it the boundaries of other lanes
+	 * that are at the same instant (tiers/links.ts): all to the one time, as one step to undo.
+	 */
 	function moveTierBoundary(item: number, bound: number, sample: number) {
 		const set = tierSets[tierSetIndex];
-		const tier = set?.tiers.find((t) => t.item === item);
-		const original = tier?.intervals[bound - 1]?.t1_s;
+		if (!set || saving || !timeline.sampleRate) return;
+		const rate = timeline.sampleRate;
+		const group = [{ item, bound }, ...linksFor(item, bound)];
+		const moves = group.flatMap((g) => {
+			const original = set.tiers.find((t) => t.item === g.item)?.intervals[g.bound - 1]?.t1_s;
+			if (original === undefined) return [];
+			// Back on the file's own sample is no move, and takes the file's own time (not a rounding of it).
+			const t = sample === Math.round(original * rate) ? original : sample / rate;
+			return [{ ref: { source: set.source, item: g.item, index: g.bound }, original, t }];
+		});
+		if (moves.length === 0) return;
+		edits = moveBoundaries(edits, moves);
+	}
+
+	// Landmarks. One is selected by clicking its tick; in the lane being edited it then has a handle, and F2 types over
+	// its label. How far it may go is its neighbours' and the containment rules' (tiers/landmarks.ts).
+	function selectLandmark(tier: { item: number; points: { t_s: number }[] }, sample: number) {
+		const rate = timeline.sampleRate;
+		const k = tier.points.findIndex((p) => Math.round(p.t_s * rate) === sample);
+		selectedPoint = k < 0 ? null : { item: tier.item, index: k + 1 };
+		selectedRef = null;
+		editingPoint = false;
+		if (editMode) chooseEditLane(tier.item);
+	}
+
+	function landmarkSelection(tier: { item: number; name: string; points: { t_s: number; text: string }[] }) {
+		const sel = selectedPoint;
+		const p = sel && sel.item === tier.item ? tier.points[sel.index - 1] : undefined;
+		const set = tierSets[tierSetIndex];
+		if (!sel || !p || !set || !timeline.sampleRate) return null;
+		const rate = timeline.sampleRate;
+		const room = landmarkRoom({
+			rules: linkRules,
+			lanes: containLanes,
+			lane: tier.name,
+			index: sel.index - 1,
+			sampleRate: rate,
+			endSample: Math.round(set.xmax_s * rate)
+		});
+		return { sample: Math.round(p.t_s * rate), text: p.text, ...room };
+	}
+
+	function moveLandmark(item: number, index: number, sample: number) {
+		const set = tierSets[tierSetIndex];
+		const original = set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.t_s;
 		if (!set || original === undefined || saving || !timeline.sampleRate) return;
-		// Back on the file's own sample is no move, and takes the file's own time (not a rounding of it).
-		const t = sample === Math.round(original * timeline.sampleRate) ? original : sample / timeline.sampleRate;
-		edits = moveBoundary(edits, { source: set.source, item, index: bound }, original, t);
+		const rate = timeline.sampleRate;
+		const t = sample === Math.round(original * rate) ? original : sample / rate;
+		edits = movePoint(edits, { source: set.source, item, index }, original, t);
+	}
+
+	function commitLandmarkLabel(item: number, index: number, text: string) {
+		const set = tierSets[tierSetIndex];
+		const original = set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.text;
+		editingPoint = false;
+		if (set && original !== undefined && !saving) edits = setLabel(edits, { source: set.source, item, index }, original, text);
 	}
 
 	function undoLabel(redo: boolean) {
@@ -498,6 +667,39 @@
 	}
 
 	/** Closing or reloading the page with edits unsaved: the browser's own warning, which cannot be worded. */
+	/**
+	 * The desktop window refuses to close until this page says to (desktop/closeguard.go), because only the page
+	 * knows whether edits would be lost. Nothing unsaved: close at once. Otherwise the reader is asked, and
+	 * closing is only ever the answer "close without saving"; Escape and "keep editing" leave the window as it is.
+	 */
+	const tellShell = (route: string) => void fetch(route, { method: 'POST' }).catch(() => {});
+	function closeRequested() {
+		if (!dirty) return tellShell('/__shell/close');
+		tellShell('/__shell/ask'); // the reader has it now: no time limit
+		askClose = true;
+	}
+	// The shell tells the page by answering a request the page keeps waiting on. In a browser there is no such
+	// route (a 404, or the site's own page, which is not the word "close"), and the page stops asking.
+	$effect(() => {
+		let alive = true;
+		(async () => {
+			while (alive) {
+				try {
+					const r = await fetch('/__shell/wait');
+					if (!alive) return;
+					if (r.status === 204) continue;
+					if (!r.ok || (await r.text()) !== 'close') return;
+					closeRequested();
+				} catch {
+					await new Promise((done) => setTimeout(done, 1000));
+				}
+			}
+		})();
+		return () => {
+			alive = false;
+		};
+	});
+
 	function warnBeforeLeaving(event: BeforeUnloadEvent) {
 		if (!dirty) return;
 		event.preventDefault();
@@ -856,6 +1058,46 @@
 		});
 	});
 
+	/** Where every lane's boundaries are now, for finding which ones go together (tiers/links.ts). */
+	/**
+	 * Annotations that break the schema's containment rules (contain.ts) as they stand now, edits included: a
+	 * landmark outside its phone, a phone sticking out of its word. Said in the toolbar, not forbidden: a person
+	 * mid-edit passes through states that are wrong.
+	 */
+	/** Every lane as the containment rules see it (contain.ts), with the edits made. */
+	let containLanes = $derived.by((): CLane[] => {
+		const rate = timeline.sampleRate;
+		if (!rate) return [];
+		return [
+			...labelTiers.map((t) => ({
+				name: t.name,
+				items: t.intervals.map((iv) => ({ start: iv.start_sample / rate, end: iv.end_sample / rate, label: iv.label }))
+			})),
+			...pointTiers.map((t) => ({
+				name: t.name,
+				items: t.points.map((p) => {
+					const at = Math.round(p.t_s * rate) / rate;
+					return { start: at, end: at, label: p.text, point: true };
+				})
+			}))
+		];
+	});
+	let outside = $derived.by(() => {
+		const rules = linkRules;
+		if (!rules?.contain?.length || !timeline.sampleRate) return [];
+		return checkContain(rules, containLanes);
+	});
+
+	/** Rules this page cannot run (contain.ts): said, never skipped in silence. */
+	let unreadable = $derived(linkRules ? unreadableRules(linkRules) : []);
+	let editLane = $derived.by(() => {
+		if (!editMode) return null;
+		const known = labelTiers.some((t) => t.item === editLaneRaw) || pointTiers.some((t) => t.item === editLaneRaw);
+		return known ? editLaneRaw : (labelTiers[0]?.item ?? pointTiers[0]?.item ?? null);
+	});
+	const laneName = (item: number | null) => labelTiers.find((t) => t.item === item)?.name ?? pointTiers.find((t) => t.item === item)?.name;
+	let laneBounds = $derived<LaneBounds[]>(labelTiers.map((t) => ({ name: t.name, item: t.item, bounds: t.boundaries })));
+
 	/**
 	 * What the lane's interval ids stand for: the file's reference to it, and its label in the file. Held apart
 	 * from the lane's own interval, which is what is drawn.
@@ -886,7 +1128,20 @@
 	let pointTiers = $derived.by(() => {
 		const set = tierSets[tierSetIndex];
 		if (!set || !timeline.sampleRate) return [];
-		return (set.point_tiers ?? []).filter((t) => t.points.length > 0);
+		return (set.point_tiers ?? [])
+			.filter((t) => t.points.length > 0)
+			.map((t) => ({
+				...t,
+				// With the edits: where a landmark is now and what it is called, and which are not yet saved.
+				points: t.points.map((p, k) => {
+					const ref = { source: set.source, item: t.item, index: k + 1 };
+					return {
+						t_s: pointOf(edits, ref, p.t_s),
+						text: labelOf(edits, ref, p.text),
+						edited: isEdited(edits, ref) || isPointMoved(edits, ref)
+					};
+				})
+			}));
 	});
 
 	/**
@@ -1231,6 +1486,52 @@
 				     display only. Nothing here mints an identifier - that is
 				     the importer's decision (O1), and W8 records that ids
 				     cannot be retrofitted. -->
+				{#if labelTiers.length}
+					<div class="toolbar" role="toolbar" aria-label="Editing annotations">
+						<button
+							type="button"
+							class="mode"
+							aria-pressed={editMode}
+							disabled={saving}
+							title={editMode ? 'Back to viewing: nothing can be changed by accident' : 'Edit the labels and boundaries of one lane'}
+							onclick={() => setEditMode(!editMode)}
+						>
+							{editMode ? 'Editing' : 'Viewing'}
+						</button>
+						<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
+						<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
+						<button type="button" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
+						<span class="status" role="status" class:failed={saveNote?.failed}>
+							{#if editMode && editLane !== null}
+								<span class="lane">Editing {laneName(editLane)}</span> ·
+							{/if}
+							{#if dirty}
+								<strong>{editCount(edits)} unsaved {editCount(edits) === 1 ? 'edit' : 'edits'}</strong>
+							{:else}
+								No changes
+							{/if}
+							{#if unreadable.length}
+								· <span class="outside" title="The schema's contain rules number {unreadable.map((i) => i + 1).join(', ')}">
+									{unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read
+								</span>
+							{/if}
+							{#if outside.length}
+								·
+								<span
+									class="outside"
+									title={outside
+										.slice(0, 8)
+										.map((v) => `${v.lane} "${v.item.label}" at ${(v.item.start * 1000).toFixed(0)} ms ${v.reason}`)
+										.join('\n')}
+								>
+									{outside.length} outside {outside.length === 1 ? 'its' : 'their'} parent lane
+								</span>
+							{/if}
+							{#if saveNote}· <span class="note">{saveNote.text}</span>{/if}
+						</span>
+					</div>
+				{/if}
+
 				<!-- One scroller for both kinds, sized against the viewport.
 				     An arbitrary number of tiers cannot all be on screen at
 				     once, and the waveform, the spectrogram and the spectrum
@@ -1257,6 +1558,9 @@
 									activeTier = tier.name;
 									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 									selectedRef = { item: tier.item, id: iv.id };
+									selectedPoint = null;
+									editingPoint = false;
+									if (editMode) chooseEditLane(tier.item);
 									seek(iv.start_sample);
 								}}
 								onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
@@ -1265,12 +1569,16 @@
 									activeTier = tier.name;
 									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 									selectedRef = { item: tier.item, id: iv.id };
-									editInterval(iv.id);
+									requestEdit(tier.item, iv.id);
 								}}
 								onEditCommit={(iv, text) => commitLabel(iv.id, text)}
 								onEditCancel={() => (editingId = null)}
-								boundaries={tier.boundaries}
+								boundaries={shownBoundaries(tier)}
+								roomFor={roomOfBoundary(tier.item)}
+								onBoundaryDrag={(bd, sample) => dragBoundary(tier.item, bd, sample)}
 								locked={saving || editingId !== null}
+								editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
+								onChooseEdit={() => chooseEditLane(tier.item)}
 								onBoundaryMove={(bd, sample) => moveTierBoundary(tier.item, bd.bound, sample)}
 							/>
 						{/each}
@@ -1301,27 +1609,23 @@
 								onStep={(d) => stepTier(tier.name, d)}
 								onSelect={(sample) => {
 									activeTier = tier.name;
+									selectLandmark(tier, sample);
 									seek(sample);
 								}}
 								onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}
+								editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
+								onChooseEdit={() => chooseEditLane(tier.item)}
+								selection={editLane === tier.item ? landmarkSelection(tier) : null}
+								editingLabel={editingPoint && selectedPoint?.item === tier.item}
+								onPointMove={(sample) => selectedPoint && moveLandmark(selectedPoint.item, selectedPoint.index, sample)}
+								onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
+								onEditCancel={() => (editingPoint = false)}
 							/>
 						{/each}
 					</div>
 				{/if}
 
 				</div>
-
-				{#if dirty || saveNote}
-					<p class="hint edits" class:failed={saveNote?.failed} role="status">
-						{#if dirty}
-							<strong>{editCount(edits)} unsaved {editCount(edits) === 1 ? 'edit' : 'edits'}</strong> ·
-							<button type="button" onclick={() => void saveEdits()} disabled={saving}>Save</button>
-							<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)}>Undo</button>
-							<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)}>Redo</button>
-						{/if}
-						{#if saveNote}<span class="note">{saveNote.text}</span>{/if}
-					</p>
-				{/if}
 
 				{#if tierSets.length > 1}
 					<p class="hint">
@@ -1435,6 +1739,22 @@
 		}
 	}}
 	onClose={() => (askWhere = null)}
+/>
+<ChoiceDialog
+	open={askClose}
+	title="Close with unsaved edits?"
+	body={`${editCount(edits)} ${editCount(edits) === 1 ? 'edit is' : 'edits are'} not saved. Closing the window drops ${editCount(edits) === 1 ? 'it' : 'them'}.`}
+	choices={[
+		{ value: 'keep', label: 'Keep editing', hint: 'The window stays open.', primary: true },
+		{ value: 'save', label: 'Save first', hint: 'Then close the window again.' },
+		{ value: 'discard', label: 'Close without saving' }
+	]}
+	onChoose={(v) => {
+		askClose = false;
+		if (v === 'save') void saveEdits();
+		else if (v === 'discard') tellShell('/__shell/close');
+	}}
+	onClose={() => (askClose = false)}
 />
 <ChoiceDialog
 	open={askDiscard !== null}
@@ -1577,17 +1897,21 @@
 		color: var(--muted);
 		font-size: 0.85rem;
 	}
-	.hint.edits {
+	/* Above the lanes: the mode, undo and redo, save, and what is unsaved and which lane is being edited. */
+	.toolbar {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem;
+		margin-bottom: 0.4rem;
+		color: var(--muted);
+		font-size: 0.85rem;
 	}
-	.hint.edits strong {
+	.toolbar strong {
 		color: var(--text);
 	}
-	.hint.edits button {
-		padding: 0.1rem 0.6rem;
+	.toolbar button {
+		padding: 0.1rem 0.7rem;
 		border: 1px solid var(--border);
 		border-radius: 4px;
 		background: var(--surface);
@@ -1595,11 +1919,26 @@
 		font: inherit;
 		cursor: pointer;
 	}
-	.hint.edits button:disabled {
+	.toolbar button:disabled {
 		color: var(--faint);
 		cursor: default;
 	}
-	.hint.edits.failed .note {
+	.toolbar button.mode[aria-pressed='true'] {
+		border: 2px solid var(--edited);
+		color: var(--edited);
+		font-weight: 700;
+		padding: calc(0.1rem - 1px) calc(0.7rem - 1px);
+	}
+	.toolbar .lane {
+		color: var(--edited);
+		font-weight: 700;
+	}
+	.toolbar .outside {
+		color: var(--danger);
+		text-decoration: underline dotted;
+		cursor: help;
+	}
+	.toolbar .status.failed .note {
 		color: var(--danger);
 	}
 	.hint kbd {

@@ -29,14 +29,21 @@ E2
 python3 -I - "$tmp/data/corpus/tone.TextGrid" <<'E2'
 import sys
 tiers = [("ipa", ["ʃ", "ɛ", "tʰɪŋ", "b̥ɐ̃ʲ", "ɑ", "a", "ˈfɔːnətɪk", "kʷa˥˩"]),
-         ("xsampa", ["S", "E", "t_hIN", "b_06~_j", "A", "a", "\"fO:n@tIk", "k_wa_T"])]
-out = ['File type = "ooTextFile"', 'Object class = "TextGrid"', '', 'xmin = 0 ', 'xmax = 4 ', 'tiers? <exists> ', 'size = %d ' % len(tiers), 'item []: ']
+         ("xsampa", ["S", "E", "t_hIN", "b_06~_j", "A", "a", "\"fO:n@tIk", "k_wa_T"]),
+         ("loose", ["1", "2", "3", "4", "5", "6", "7", "8"])]
+out = ['File type = "ooTextFile"', 'Object class = "TextGrid"', '', 'xmin = 0 ', 'xmax = 4 ', 'tiers? <exists> ', 'size = %d ' % (len(tiers) + 1), 'item []: ']
 for i, (name, labels) in enumerate(tiers, 1):
+    off = 0.05 if name == "loose" else 0  # this lane's boundaries are 50 ms off the others': not the same instant
     out += ['    item [%d]:' % i, '        class = "IntervalTier" ', '        name = "%s" ' % name, '        xmin = 0 ', '        xmax = 4 ', '        intervals: size = %d ' % len(labels)]
     for j, lab in enumerate(labels, 1):
-        out += ['        intervals [%d]:' % j, '            xmin = %s ' % ((j - 1) * 0.5), '            xmax = %s ' % (j * 0.5), '            text = "%s" ' % lab.replace('"', '""')]
+        out += ['        intervals [%d]:' % j, '            xmin = %s ' % (0 if j == 1 else (j - 1) * 0.5 + off), '            xmax = %s ' % (4 if j == len(labels) else j * 0.5 + off), '            text = "%s" ' % lab.replace('"', '""')]
+# a landmark lane (a TextTier), item 4: three points, each inside a labelled ipa interval
+out += ['    item [4]:', '        class = "TextTier" ', '        name = "LM" ', '        xmin = 0 ', '        xmax = 4 ', '        points: size = 3 ']
+for j, (t, lab) in enumerate([(0.25, "V"), (1.4, "G"), (2.75, "Sc")], 1):
+    out += ['        points [%d]:' % j, '            number = %s ' % t, '            mark = "%s" ' % lab]
 open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(out) + '\n')
 E2
+printf 'schema: 1\ncontain:\n  - {child: loose, parent: ipa}\n  - {child: LM, parent: ipa}\n' > "$tmp/data/corpus/schema.yaml"  # the "loose" lane is 50 ms off the ipa lane: none of it is inside
 cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zebra.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra.TextGrid"
 timeout 120 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
@@ -61,7 +68,7 @@ try:
 except OSError:
     saved_ok = False
     again = False
-extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone")) or ".bak" in n or "_edited_edited" in n]
+extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone", "schema.yaml")) or ".bak" in n or "_edited_edited" in n]
 import re
 try:
     tip = int(re.match(r"(\d+)", d0.get("drag_tip") or "").group(1))
@@ -69,7 +76,7 @@ except AttributeError:
     tip = None
 nudge_ok = tip is not None and abs((d0.get("nudge_ms") or 0) - (tip + 1)) <= 1.01
 ms_, me_, oe_ = d0.get("moved_start"), d0.get("moved_end"), d0.get("other_lane_end")
-bound_ok = ms_ is not None and ms_ == me_ and me_ > 1.05 and tip is not None and abs(me_ * 1000 - (tip + 1)) <= 1.01 and oe_ == 1
+bound_ok = ms_ is not None and ms_ == me_ and me_ > 1.05 and tip is not None and abs(me_ * 1000 - (tip + 1)) <= 1.01 and oe_ == me_ and d0.get("loose_end") == 1.05
 checks = [
   ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
   ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
@@ -111,13 +118,23 @@ checks = [
   ("choosing another recording with nothing unsaved asks nothing", d.get("switch_asked") is False),
   ("edits in two files: the page counts both, a copy over an earlier copy asks first", "2 unsaved edits" in (d.get("multi_status") or "") and d.get("overwrite_title") == "Replace the earlier copy?"),
   ("...and after the answer both are saved, the page has nothing unsaved, and the files read back with the edits", d.get("multi_left") is False and "ɛ!" in (d.get("multi_copy_texts") or []) and "b̥ɐ̃ʲY" in (d.get("multi_copy_texts") or []) and "ɛ" in (d.get("multi_orig_texts") or []) and "ɛ!" not in (d.get("multi_orig_texts") or []) and "ɛ#" not in (d.get("multi_copy_texts") or [])),
+  ("it opens in View mode with no boundary handles, and F2 changes nothing but says to switch to Edit mode", d.get("view_default") is True and d.get("view_f2") is True),
+  ("Edit mode marks ONE lane (the selected label's) as being edited, says so, and only it has handles", d.get("edit_lane_marked") is True),
+  ("a containment rule in the corpus's schema.yaml is checked: 7 of the 8 labels of the lane 50 ms off (the last one ends with its parent) are said to be outside their parent lane", "7 outside their parent lane" in (d.get("contain_note") or "")),
   ("a boundary has a handle each: 7 on the 8-interval tier", d.get("drag_handles") == 7),
-  ("dragging one shows its time and changes nothing until it is let go; then it is one unsaved edit, marked", bool(re.match(r"^\d+ ms$", d.get("drag_tip") or "")) and d.get("drag_before_release") is False and "1 unsaved edit" in (d.get("drag_status") or "") and d.get("drag_marked") is True),
+  ("dragging one shows its time and changes nothing until it is let go; then its boundary is marked unsaved", bool(re.match(r"^\d+ ms$", d.get("drag_tip") or "")) and d.get("drag_before_release") is False and "2 unsaved edits" in (d.get("drag_status") or "") and d.get("drag_marked") is True),
+  ("a boundary of another lane at that instant goes with the drag, shown at the same place, and is marked once let go; one 50 ms off does not", d.get("drag_linked_preview") is True and d.get("drag_loose_preview") is False and d.get("drag_linked_marked") is True),
   ("moving the selected interval's start keeps it selected: F2 still finds it and its end is still marked", d.get("follow_f2") is True and d.get("follow_end_marked") is True),
-  ("with a label field open, a boundary in another lane cannot be dragged, and nothing else changed", d.get("lock_other_lane") is True and d.get("lock_unchanged") is True),
+  ("with a label field open, no boundary can be dragged in the lane being edited either, and nothing else changed", d.get("lock_other_lane") is True and d.get("lock_unchanged") is True),
   ("Ctrl+Z puts the boundary back and Ctrl+Shift+Z moves it again", d.get("drag_undone") is True and d.get("drag_redone") is True),
   ("an arrow key on a focused handle moves it 1 ms, and the page's own arrow is not used", d.get("nudge_prevented") is True and nudge_ok),
-  ("saved, both sides of the boundary are the same new time, and the other lane's boundary there did not move", bound_ok),
+  ("saved, both sides of the boundary are the same new time, and the twin lane's boundary there moved to it while the one 50 ms off stayed", bound_ok),
+  ("closing the window with an edit unsaved asks: keep editing, save first, close without saving (and Cancel)", d.get("close_dirty") is True and d.get("close_title") == "Close with unsaved edits?" and d.get("close_choices") == ["keep", "save", "discard", "cancel"]),
+  ("...\"Keep editing\" leaves the window and the edit as they are (past the shell's time limit)", d.get("close_kept") is True),
+  ("...and \"Close without saving\" closes the window, through the guard", d.get("window_closed_by_guard") is True),
+  ("a landmark: clicking its tick in Edit mode makes its lane the one edited, and the selected landmark has a handle where it is", d.get("lm_lane_marked") is True and d.get("lm_handle") is True),
+  ("...dragging it past its phone's end stops at the end (the containment rule), and the move and a new label are two unsaved edits", d.get("lm_drag_clamped") is True and d.get("lm_status_edits") is True),
+  ("...saved, the landmark is at the phone's end with the new label, and the other landmarks are where they were", d.get("lm_saved") is True),
   ("nothing timed out",                              not timed),
 ]
 bad = 0

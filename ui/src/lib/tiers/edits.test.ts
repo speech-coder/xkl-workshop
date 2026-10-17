@@ -16,6 +16,10 @@ import {
 	saveModeFor,
 	copyName,
 	moveBoundary,
+	moveBoundaries,
+	movePoint,
+	pointOf,
+	isPointMoved,
 	boundOf,
 	isMoved,
 	labelProblem,
@@ -196,5 +200,73 @@ describe('label edits', () => {
 		expect(labelProblem('a\nb')).not.toBeNull();
 		expect(labelProblem('a\u2028b')).not.toBeNull();
 		expect(labelProblem('ʃ ɛ "x"')).toBeNull();
+	});
+});
+
+describe('boundaries moved together', () => {
+	const moves = [
+		{ ref: a, original: 1.25, t: 1.3 },
+		{ ref: b, original: 1.251, t: 1.3 }
+	];
+	it('are one step: one undo puts both back, one redo moves both', () => {
+		const e = moveBoundaries(noEdits(), moves);
+		expect(boundOf(e, a, 1.25)).toBe(1.3);
+		expect(boundOf(e, b, 1.251)).toBe(1.3);
+		const u = undo(e);
+		expect(editCount(u)).toBe(0);
+		expect(canUndo(u)).toBe(false);
+		expect(editCount(redo(u))).toBe(2);
+	});
+	it('put back on the file\'s own places leave no edit', () => {
+		const e = moveBoundaries(noEdits(), moves);
+		const back = moveBoundaries(e, [
+			{ ref: a, original: 1.25, t: 1.25 },
+			{ ref: b, original: 1.251, t: 1.251 }
+		]);
+		expect(editCount(back)).toBe(0);
+		expect(undo(back).current).toEqual(e.current); // that was one more step, undone in one
+	});
+	it('move one that has moved before, and leave one that is already there', () => {
+		const e = moveBoundary(noEdits(), a, 1.25, 1.3);
+		const f = moveBoundaries(e, moves);
+		expect(f.undone.length).toBe(2); // the first move, then this one
+		expect(boundOf(f, b, 1.251)).toBe(1.3);
+	});
+	it('are no step when nothing changes', () => {
+		const e = moveBoundaries(noEdits(), moves);
+		expect(moveBoundaries(e, moves)).toBe(e);
+		const same = moveBoundaries(noEdits(), [{ ref: a, original: 1.25, t: 1.25 }]);
+		expect(canUndo(same)).toBe(false);
+	});
+});
+
+describe('landmarks', () => {
+	const lm: Ref = { source: 'a_LEXI.TextGrid', item: 4, index: 7 };
+	it('a moved landmark is one change to one time, with its label if that was edited too', () => {
+		let e = movePoint(noEdits(), lm, 1.25, 1.3);
+		expect(pointOf(e, lm, 1.25)).toBe(1.3);
+		expect(isPointMoved(e, lm)).toBe(true);
+		e = setLabel(e, lm, 'V', 'G');
+		expect(editsFor(e, 'a_LEXI.TextGrid')).toEqual([{ item: 4, index: 7, text: 'G', t_s: 1.3 }]);
+		expect(editCount(e)).toBe(2);
+	});
+	it('put back on the file\'s own time it is no edit, and each move is a step to undo', () => {
+		const e = movePoint(noEdits(), lm, 1.25, 1.3);
+		const back = movePoint(e, lm, 1.25, 1.25);
+		expect(editCount(back)).toBe(0);
+		expect(canUndo(back)).toBe(true);
+		expect(editCount(undo(back))).toBe(1);
+		expect(editCount(undo(e))).toBe(0);
+		expect(movePoint(e, lm, 1.25, 1.3)).toBe(e);
+	});
+	it('does not touch a boundary of an interval tier with the same numbers', () => {
+		const e = movePoint(noEdits(), lm, 1.25, 1.3);
+		expect(isMoved(e, lm)).toBe(false);
+		expect(boundOf(e, lm, 9)).toBe(9);
+	});
+	it('is dropped with its file when that is saved', () => {
+		const e = movePoint(noEdits(), lm, 1.25, 1.3);
+		expect(editCount(dropSource(e, 'a_LEXI.TextGrid'))).toBe(0);
+		expect(editCount(dropSource(e, 'other.TextGrid'))).toBe(1);
 	});
 });

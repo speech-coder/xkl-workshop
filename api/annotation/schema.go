@@ -35,6 +35,7 @@ type Schema struct {
 	Infer    *Infer     `yaml:"infer"`
 	Nests    []Nest     `yaml:"nests"`
 	Siblings [][]string `yaml:"siblings"`
+	Contain  []Contain  `yaml:"contain"`
 }
 
 // Infer says how a nesting nobody declared is found.
@@ -47,6 +48,24 @@ type Infer struct {
 type Nest struct {
 	Parent string `yaml:"parent"`
 	Child  string `yaml:"child"`
+}
+
+// Contain declares that what is in the Child lane (a point, or an interval) lies inside an interval of the Parent
+// lane: every landmark inside a phone, every phone inside a word. It is separate from tolerance (same_instant_ms
+// says when two boundaries are one instant; this says what must be inside what) and from Nests (which says which
+// boundaries are the same boundary).
+//
+// Child and Parent are lane patterns, as in Nests. Slack widens the parent by that many ms either side (0: a point
+// on the parent's edge is inside it, and no more). ChildLabel and ParentLabel are given together or not at all:
+// ChildLabel is a regular expression run on the child's label, and an item it does not match is not covered by
+// the rule; ParentLabel is the label the parent interval must have, with $1..$9 replaced by what the groups of
+// ChildLabel captured. So {child_label: '^(.+)_onset$', parent_label: '$1'} says a "p_onset" lies in a "p" interval.
+type Contain struct {
+	Child       string   `yaml:"child"`
+	Parent      string   `yaml:"parent"`
+	SlackMs     *float64 `yaml:"slack_ms"`
+	ChildLabel  *string  `yaml:"child_label"`
+	ParentLabel *string  `yaml:"parent_label"`
 }
 
 // Error says which file and which key was wrong, so the person who wrote it can find it.
@@ -196,6 +215,11 @@ func (s *Schema) Validate() error {
 			}
 		}
 	}
+	for i, c := range s.Contain {
+		if err := c.validate(fmt.Sprintf("contain[%d]", i)); err != nil {
+			return err
+		}
+	}
 	for i, g := range s.Siblings {
 		key := fmt.Sprintf("siblings[%d]", i)
 		if len(g) < 2 {
@@ -208,6 +232,36 @@ func (s *Schema) Validate() error {
 			if _, err := path.Match(v, ""); err != nil {
 				return bad(fmt.Sprintf("%s[%d]", key, j), "%q is not a lane pattern: %v", v, err)
 			}
+		}
+	}
+	return nil
+}
+
+func (c Contain) validate(key string) error {
+	for _, f := range []struct{ k, v string }{{"parent", c.Parent}, {"child", c.Child}} {
+		if f.v == "" {
+			return bad(key+"."+f.k, "is empty")
+		}
+		if _, err := path.Match(f.v, ""); err != nil {
+			return bad(key+"."+f.k, "%q is not a lane pattern: %v", f.v, err)
+		}
+	}
+	if v := c.SlackMs; v != nil && (math.IsNaN(*v) || *v < 0 || *v > MaxSameInstantMs) {
+		return bad(key+".slack_ms", "is %v; it must be from 0 to %d", *v, MaxSameInstantMs)
+	}
+	if (c.ChildLabel == nil) != (c.ParentLabel == nil) {
+		return bad(key, "child_label and parent_label go together: one says what to capture, the other what the parent must be called")
+	}
+	if c.ChildLabel == nil {
+		return nil
+	}
+	re, err := compileLabel(*c.ChildLabel)
+	if err != nil {
+		return bad(key+".child_label", "%v", err)
+	}
+	for _, n := range groupsUsed(*c.ParentLabel) {
+		if n > re.NumSubexp() {
+			return bad(key+".parent_label", "uses $%d, but child_label has %d group(s)", n, re.NumSubexp())
 		}
 	}
 	return nil

@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML) and W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) decided 2026-11-18; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1282,8 +1282,63 @@ A boundary of an interval tier can be moved, in the lane it is in. **Decided 202
 
 - **A handle on every boundary in view,** the ones beside empty intervals included (the silence after a word has no drawn edge of its own, and that boundary is the one moved most). Drag it: the time shows beside it and nothing changes until it is let go; Esc drops the drag. It snaps onto the time cursor within 6 pixels (so a boundary is put exactly where the reader has listened), and cannot go past its neighbours: each interval keeps at least a sample. A handle that has been clicked moves with the arrow keys, 1 ms, 10 ms with Shift; those keys are not passed on to the page's own cursor and zoom.
 - **A boundary is edited as one thing** (`tiers/edits.ts`), named by the interval it ends, and counted once. Saving writes the two places the file holds it, the end of one interval and the start of the next, to the same time. Back on the file's own sample is no edit and takes the file's own time, not a rounding of it. One move is one undo step; a boundary next to an edited label, or to another moved boundary, merges into the same interval's edit.
-- **One lane.** The boundary at the same instant in another lane does not move (the real-window check has a second lane with a boundary at that instant and finds it where it was). Linking lanes by the rules of `docs/annotation-schema-defaults.md` is the next step and needs those rules on the page (an API route).
-- **Not done:** linking; moving a tier's first or last boundary (they are the file's); landmarks; reaching a handle with the keyboard alone (a handle is focused by clicking it; there is no tab stop on each of hundreds of boundaries, and a way to select the boundary of the selected interval is not built); touch.
+- **One lane** — until W59, which links the lanes.
+- **Not done:** moving a tier's first or last boundary (they are the file's); landmarks; reaching a handle with the keyboard alone (a handle is focused by clicking it; there is no tab stop on each of hundreds of boundaries, and a way to select the boundary of the selected interval is not built); touch.
+
+#### W59 — Boundaries that are one instant move together
+
+A word's end and the end of its last phone are one instant written in two lanes; moving one and not the other leaves the file saying two things. **Decided 2026-11-17**, from the user's design (Praat's parent/child convention; the tolerance is the schema's, not the code's).
+
+- **What moves with a boundary:** in every other interval lane of the same file, the boundary nearest to it and within `same_instant_ms` of the annotation schema (W55: 2 ms by default, `schema.yaml` and the user's file may change it). All of them go to the one time the reader chose, so a boundary 1 ms off ends up exactly with the others. Two equally near in one lane: that lane is left alone (the numbers do not say which belongs). An overflow lane of the dragged lane's own base (`words 2` of `words`) is left alone. Landmark points never move.
+- **Where the rules come from:** `GET /api/tiers/{id}` carries `rules` (`same_instant_ms`, and each lane's base lane), loaded with `annotation.Load` for the recording: defaults, then `~/.config/mxklab/schema.yaml`, then each `schema.yaml` from the corpus root down. A schema that does not load gives `rules: null` and `rules_error`, and the page says so and moves boundaries one lane at a time; it does not guess rules.
+- **On screen:** while a boundary is dragged, those that go with it are drawn at the dragged place, in the accent colour. The drag is held inside the room of all of them together. Arrow keys move the group the same way. One move, however many lanes, is one undo step (`moveBoundaries`).
+- **The count of unsaved edits is boundaries changed,** so a word end with its phone end reads "2 unsaved edits": two places in the file change.
+- **Not done:** the schema's declared `nests`/`siblings` and nesting inference are read but not used here, only the tolerance (a lane that merely has a boundary at that instant is linked, whether or not the schema says it nests); a way to move one lane's boundary alone while the lanes are linked (a modifier key); linking across files of one recording (the `_LEXI` files are alternatives, not parts of one annotation).
+
+#### W60 — View and Edit modes, one lane at a time
+
+Annotations open for viewing; changing them is a mode the reader enters. **Decided 2026-11-17**, at the user's request.
+
+- **Viewing is the default,** and again for each recording opened. In it no boundary has a handle and F2 or Enter on a label changes nothing but says to switch to Edit mode. Undo, Redo, Save and their keys work in both modes (they act on what is unsaved).
+- **A toolbar above the lanes:** Viewing/Editing (a toggle button, `aria-pressed`), Undo, Redo, Save, and a status: the lane being edited, and the unsaved count or "No changes", then the last save's note.
+- **One lane is edited at a time,** marked by a heavier outline and its name in the edit colour (`--edited`, the colour of what has changed; the accent stays the lane stepping goes along) and "(being edited)" for a screen reader. Entering Edit mode picks the selected label's lane. Clicking another lane's name (a button in Edit mode) or a label in it, or F2/Enter on one, makes that lane the one. Only the edited lane has handles and label editing.
+- **Other lanes still show what changed:** a moved boundary is drawn (not handleable, hidden from assistive technology), and boundaries that go along with a drag (W59) follow it, in any lane.
+- **Keyboard:** in Edit mode the two boundaries of the selected label are tab stops (all of a lane's would make Tab useless), and the arrow keys move them as before. There is no key for the mode itself (`e` is taken); the button is it.
+- **Saving is explicit** (the Save button, Ctrl+S). Autosave is a later, opt-in setting (O6): it would save a short while after the last change, and only where the destination is already settled (an `_edited` copy, or replace chosen earlier), never opening a question the reader cannot see.
+
+---
+
+#### W61 — Closing the desktop window with unsaved edits
+
+The window's X (or Alt+F4) used to drop unsaved edits without a word: the page's `beforeunload` warning is not run by the shell's window. **Decided 2026-11-18.**
+
+- **The shell does not close on the first request.** It refuses it and tells the page (`desktop/closeguard.go`); the page is the one that knows whether edits would be lost. Nothing unsaved: the page says to close at once. Otherwise a dialog asks: *Keep editing* (the safe, focused answer; also Escape and Cancel), *Save first* (the save flow, then close again) or *Close without saving*.
+- **A page that does not answer does not trap the window:** a request the page has not taken up within 3 s is closed anyway. Once it has taken it up (the dialog is open) there is no limit.
+- **How the page is told:** it keeps a request open to `GET /__shell/wait` and the shell answers it. Not by running script in the page: Wails' `ExecJS` queues until a runtime the page may never load, and in the real window it never ran. In a browser there is no such route and the page stops asking.
+- **Checked in the real window** (`desktop/check.sh`): the close is asked about, *Keep editing* leaves the window and the edit as they are past the 3 s limit, and *Close without saving* closes it. **Not checked there:** closing with nothing unsaved (it would end the run); only the page's two lines for it.
+
+---
+
+#### W62 — Containment rules in the annotation schema
+
+What must be inside what is its own schema option, separate from the tolerance that says when two boundaries are one instant. **Decided 2026-11-18**, from the user's design.
+
+- **`contain:`** a list of `{child, parent, slack_ms, child_label, parent_label}` (`api/annotation/contain.go`). `child` and `parent` are lane patterns as in `nests`. A child item is satisfied when some parent lane has a **labelled** interval that holds it (a point on its edge is inside; `slack_ms`, default 0, widens it). An unlabelled stretch holds nothing: it is "not a phone". An interval child must lie wholly inside, not overlap. A lane is never its own parent; an overflow lane counts as its base. Empty by default: one corpus's lanes are not another's.
+- **Label patterns:** `child_label` is a regular expression run on the child's label (an item it does not match is not covered); `parent_label` is the label the parent must have, with `$1`..`$9` for what the groups captured. `{child_label: '^(.+)_onset$', parent_label: '$1'}` says a `p_onset` lies in a `p` interval: "a {x} onset must be contained in the {x} label above it". Go and the page run the same pattern, so a `child_label` is accepted only if written in the small part both engines read alike (`jsSafe`: literals, `\d \w \b`, groups, counts, sets, escaped syntax characters; **not** `\p`, `\s`, `\x{..}`, flags, named groups, lookaround, a lone `]` `{` `}`) and not by listing what is known to differ. Both run the same cases (`api/annotation/testdata/`: `contain-cases.json`, `label-patterns.json`, `glob-cases.json`), and a rule the page still cannot run is named in the toolbar, not skipped.
+- **Checked, not enforced:** the page says "N outside their parent lane" in the toolbar (details on hover), edits included. A person mid-edit passes through states that are wrong. Making a rule block an edit, or move landmarks with their phone, is for the landmark editing step.
+- **The data:** in `MGDB_001_v1`, every one of the 271 landmark points (`LM`, `pred_*`, `LMmods`) lies inside a labelled phone and word at tolerance 0, so "all landmarks contained in phones and words" holds there as a rule. That is one recording; no label pattern is needed, since LaMIT's landmark labels are acoustic classes (`V`, `Sc`, `<m_low>`), not phone names. The label rule is for corpora that name them.
+- **Not done:** the default `contain` for known corpora; nesting inference from containment; blocking or carrying edits.
+
+#### W63 — Editing landmarks
+
+Point tiers (landmarks) are edited in Edit mode like the interval lanes (W60): **move** a landmark, **retype** its label. **Decided 2026-11-18.**
+
+- **Selecting:** click its tick; in Edit mode that also makes its lane the one edited (a landmark lane is a lane like any other: outlined, its name a button when it is not the one). The selected landmark in the edited lane has a handle over its tick: drag it (snaps to the time cursor within 6 px, shows its time, moves on release), or the arrow keys on it, 1 ms, 10 ms with Shift. F2 types over its label (same field rules as an interval's: not empty, one line).
+- **How far it may go** (`tiers/landmarks.ts`): not past its neighbours in its lane (a TextGrid's points must increase, a sample apart), not outside the file, and **by the containment rules (W62), not out of the parent that holds it**: with `{child: LM, parent: phones}` a landmark dragged past the end of its phone stops at the end. With a label rule, only a parent interval with the expected label counts, so a `p_onset` cannot leave its `p`. A landmark on the edge of two parents may go anywhere in either. A landmark that already breaks its rule is not held (it must be free to be moved in), and if the rules and its neighbours leave it no room at all it stays on its sample. Moving a **boundary** does not move landmarks (the user's decision) and does not stop at them: the toolbar's "N outside their parent lane" (W62) says so.
+- **Edits:** a landmark's place and label are entries beside the intervals' (`tiers/edits.ts`): counted once each, undone in one step, saved as `t_s` and `text` to the point (the server's patch already took them, and keeps the file's bytes). Back on the file's own time is no edit. An edited landmark is drawn in the edit colour.
+- **Not done:** inserting or deleting a landmark; editing empty intervals (an empty interval is "no label", W62 notes; they are not drawn and not editable yet); moving several landmarks together; carrying landmarks with a boundary; blocking a boundary move that would strand a landmark.
+
+---
 
 ---
 
@@ -1298,6 +1353,7 @@ Decide before the code that depends on them, not before v1 starts.
 | ~~**O3**~~ | ~~Full-text search engine for W11.~~ **Resolved by W35 and W40:** no SQL; `tiny-finder-ws` keeps a bbolt trigram index. | — |
 | ~~**O4**~~ | ~~Whether the hosted deployment is private or public.~~ **Resolved by W44:** sign-up is by allow-list; public open sign-up remains a later decision. | — |
 | **O5** | `nb-ws-collaboration.md` §3 (v2 sharing and merge) remains open in full. W8 is what keeps it *possible*; none of it is scheduled. | v2 |
+| **O6** | **A user settings file** (`~/.config/mxklab/config.yaml`, YAML, read into a struct like the annotation schema, W55): **the UI zoom and the UI font size must be settable there**, so a person on a screen that does not scale can choose what suits them instead of the automatic zoom (`desktop/windowsize.go`, `-zoom`) and so the choice is kept between runs. The command-line flags `-zoom` and `-size` stay and win over the file; the file wins over the automatic value. Also candidates for it: **autosave** (opt-in, W60), the default save choice (replace or copy, now remembered per recording in the page's local storage), the same-instant tolerance of W55 (as a preference, with the schema able to override it), the title bar's size (follows the zoom now). Adjusting the zoom while the window is open (Ctrl + and -) goes with it. | the zoom/size flags becoming a lasting choice; the settings page |
 
 ## 4. Deferred, deliberately
 

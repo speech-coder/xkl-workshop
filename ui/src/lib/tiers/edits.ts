@@ -27,7 +27,13 @@ export interface BoundEdit extends Ref {
 	t: number;
 }
 
-export type Edit = LabelEdit | BoundEdit;
+export interface PointEdit extends Ref {
+	kind: 'point';
+	/** Where the landmark is now, seconds. `index` is its number in its point tier. */
+	t: number;
+}
+
+export type Edit = LabelEdit | BoundEdit | PointEdit;
 
 type Entries = Record<string, Edit>;
 
@@ -40,6 +46,8 @@ export interface Edits {
 
 export const labelKey = (r: Ref) => `L\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
 export const boundKey = (r: Ref) => `B\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
+
+export const pointKey = (r: Ref) => `P\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
 
 export const noEdits = (): Edits => ({ current: {}, undone: [], redone: [] });
 
@@ -63,6 +71,25 @@ export function isMoved(e: Edits, ref: Ref): boolean {
 	return boundKey(ref) in e.current;
 }
 
+/** Where a landmark is: the moved place, or the file's (`original`, seconds). */
+export function pointOf(e: Edits, ref: Ref, original: number): number {
+	const x = e.current[pointKey(ref)];
+	return x?.kind === 'point' ? x.t : original;
+}
+
+export function isPointMoved(e: Edits, ref: Ref): boolean {
+	return pointKey(ref) in e.current;
+}
+
+/** Moves a landmark to `t` seconds. Where it already is changes nothing; the file's own place is no edit. */
+export function movePoint(e: Edits, ref: Ref, original: number, t: number): Edits {
+	if (pointOf(e, ref, original) === t) return e;
+	const next = { ...e.current };
+	if (t === original) delete next[pointKey(ref)];
+	else next[pointKey(ref)] = { kind: 'point', ...ref, t };
+	return { current: next, undone: [...e.undone, e.current], redone: [] };
+}
+
 /** Sets a label. The same text as now changes nothing (and leaves no step to undo). */
 export function setLabel(e: Edits, ref: Ref, original: string, text: string): Edits {
 	if (labelOf(e, ref, original) === text) return e;
@@ -79,6 +106,22 @@ export function moveBoundary(e: Edits, ref: Ref, original: number, t: number): E
 	if (t === original) delete next[boundKey(ref)];
 	else next[boundKey(ref)] = { kind: 'bound', ...ref, t };
 	return { current: next, undone: [...e.undone, e.current], redone: [] };
+}
+
+/**
+ * Boundaries moved together, as ONE step to undo: a word's end and its last phone's end are one move to the
+ * reader. Each is as in moveBoundary; the ones already there change nothing, and if none changes there is no step.
+ */
+export function moveBoundaries(e: Edits, moves: { ref: Ref; original: number; t: number }[]): Edits {
+	const next = { ...e.current };
+	let changed = false;
+	for (const { ref, original, t } of moves) {
+		if (boundOf({ ...e, current: next }, ref, original) === t) continue;
+		changed = true;
+		if (t === original) delete next[boundKey(ref)];
+		else next[boundKey(ref)] = { kind: 'bound', ...ref, t };
+	}
+	return changed ? { current: next, undone: [...e.undone, e.current], redone: [] } : e;
 }
 
 export const canUndo = (e: Edits) => e.undone.length > 0;
@@ -132,6 +175,8 @@ export interface SaveEdit {
 	text?: string;
 	t0_s?: number;
 	t1_s?: number;
+	/** A landmark's time, seconds: for an item of a point tier, where the others have t0_s and t1_s. */
+	t_s?: number;
 }
 
 /**
@@ -149,6 +194,7 @@ export function editsFor(e: Edits, source: string): SaveEdit[] {
 	for (const x of Object.values(e.current)) {
 		if (x.source !== source) continue;
 		if (x.kind === 'label') at(x.item, x.index).text = x.text;
+		else if (x.kind === 'point') at(x.item, x.index).t_s = x.t;
 		else {
 			at(x.item, x.index).t1_s = x.t;
 			at(x.item, x.index + 1).t0_s = x.t;

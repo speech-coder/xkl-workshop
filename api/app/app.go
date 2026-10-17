@@ -12,9 +12,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/speech-coder/xkl-workshop/api/annotation"
 	"github.com/speech-coder/xkl-workshop/api/blob"
+	"github.com/speech-coder/xkl-workshop/api/brand"
 	"github.com/speech-coder/xkl-workshop/api/catalog"
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
@@ -107,6 +110,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	go reg.Poll(ctx, cfg.CapabilitiesRefresh)
 
 	api := server.New(cfg, c, reg, log, a.policy)
+	if dir, err := os.UserConfigDir(); err == nil {
+		api.WithSchemaFile(filepath.Join(dir, brand.AppName, annotation.FileName))
+	}
 	if cfg.Objects.Enabled() {
 		objs, err := openObjectStore(ctx, cfg, getenv, log)
 		if err != nil {
