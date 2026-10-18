@@ -74,8 +74,8 @@
 		locked = false,
 		editState = 'off',
 		onChooseEdit = () => {},
-		onBoundaryMove = (_boundary: Boundary, _sample: number) => {},
-		onBoundaryDrag = (_boundary: Boundary | null, _sample: number) => {},
+		onBoundaryMove = (_boundary: Boundary, _sample: number, _alone: boolean) => {},
+		onBoundaryDrag = (_boundary: Boundary | null, _sample: number, _alone: boolean) => {},
 		roomFor = (b: Boundary): Room => b,
 		editingId = null,
 		onEdit = (_interval: Interval) => {},
@@ -114,7 +114,7 @@
 		/** Nothing is moved or edited now: a save is under way. */
 		locked?: boolean;
 		/** The reader put a boundary at `sample`. The owner applies it; the lane keeps what it is given. */
-		onBoundaryMove?: (boundary: Boundary, sample: number) => void;
+		onBoundaryMove?: (boundary: Boundary, sample: number, alone: boolean) => void;
 		/**
 		 * 'off' in View mode; 'choose' in Edit mode for a lane that is not the one being edited (its name is a
 		 * button that makes it so); 'editing' for the one lane whose labels and boundaries can be changed.
@@ -122,7 +122,7 @@
 		editState?: 'off' | 'choose' | 'editing';
 		onChooseEdit?: () => void;
 		/** Where a drag is now, so the page can show what goes with it; null when it has ended or been given up. */
-		onBoundaryDrag?: (boundary: Boundary | null, sample: number) => void;
+		onBoundaryDrag?: (boundary: Boundary | null, sample: number, alone: boolean) => void;
 		/** How far the boundary may go. Its own room, unless others go with it and have less (tiers/links.ts). */
 		roomFor?: (boundary: Boundary) => Room;
 		/** The interval whose label is being typed over, if it is one of this lane's. */
@@ -316,12 +316,16 @@
 	// time, and the move is made on release, so a half-made drag changes nothing. The arrow keys nudge a
 	// handle that has the focus: 1 ms, 10 ms with Shift.
 	let trackW = $state(0);
-	let drag = $state<{ bd: Boundary; sample: number; room: Room } | null>(null);
-	function setDrag(next: { bd: Boundary; sample: number; room: Room } | null) {
+	// With Ctrl (Cmd) held the boundary goes alone: the boundaries of other lanes at the same instant stay put.
+	const aloneKey = (e: { ctrlKey: boolean; metaKey: boolean }) => e.ctrlKey || e.metaKey;
+	let drag = $state<{ bd: Boundary; sample: number; room: Room; alone: boolean; snap: number | null } | null>(null);
+	function setDrag(next: { bd: Boundary; sample: number; room: Room; alone: boolean; snap: number | null } | null) {
 		drag = next;
-		if (next) onBoundaryDrag(next.bd, next.sample);
-		else onBoundaryDrag(null, 0);
+		if (next) onBoundaryDrag(next.bd, next.sample, next.alone);
+		else onBoundaryDrag(null, 0, false);
 	}
+	/** The room a boundary has: its own when it goes alone, else the whole group's. */
+	const roomWith = (bd: Boundary, alone: boolean): Room => (alone ? bd : roomFor(bd));
 
 	let handles = $derived(
 		trackW === 0
@@ -351,20 +355,29 @@
 		el.focus();
 		hover = null;
 		pointerOn = null;
-		setDrag({ bd, sample: bd.sample, room: roomFor(bd) });
+		const alone = aloneKey(event);
+		// It snaps to where the cursor was when the handle was taken: the cursor then goes with the boundary.
+		setDrag({ bd, sample: bd.sample, room: roomWith(bd, alone), alone, snap: cursorSample });
 	}
 
 	function dragBoundary(event: PointerEvent) {
 		if (!drag || !trackEl) return;
 		const left = trackEl.getBoundingClientRect().left;
-		setDrag({ ...drag, sample: dragSample(timeline, event.clientX - left, cursorSample, drag.room) });
+		const alone = aloneKey(event);
+		const room = roomWith(drag.bd, alone);
+		setDrag({ ...drag, alone, room, sample: dragSample(timeline, event.clientX - left, drag.snap, room) });
 	}
 
-	function releaseBoundary() {
+	function releaseBoundary(event: PointerEvent) {
 		if (!drag) return;
 		const d = drag;
 		setDrag(null);
-		if (d.sample !== d.bd.sample) onBoundaryMove(d.bd, d.sample);
+		// The key as it is on release decides; the preview followed it as it changed.
+		const alone = aloneKey(event);
+		// The sample was found with the room as of the last move; the key may have changed since, so keep it in this one.
+		const room = roomWith(d.bd, alone);
+		const sample = Math.min(Math.max(d.sample, room.lo), room.hi);
+		if (sample !== d.bd.sample) onBoundaryMove(d.bd, sample, alone);
 	}
 
 	function boundaryKey(event: KeyboardEvent, bd: Boundary) {
@@ -382,8 +395,9 @@
 		event.stopPropagation();
 		if (locked) return;
 		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
-		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, roomFor(bd));
-		if (sample !== bd.sample) onBoundaryMove(bd, sample);
+		const alone = aloneKey(event);
+		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, roomWith(bd, alone));
+		if (sample !== bd.sample) onBoundaryMove(bd, sample, alone);
 	}
 
 	function isActive(iv: Interval): boolean {
@@ -406,7 +420,17 @@
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
 >
-	<div class="name" style="flex-basis: {gutter}">
+	<!-- Edit mode: the whole side column of another lane chooses it, not only its small name. The keyboard has the
+	     name button inside; a click on a button here (the step arrows) is theirs. -->
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div
+		class="name"
+		class:choosable={editState === 'choose'}
+		style="flex-basis: {gutter}"
+		onclick={(e) => {
+			if (editState === 'choose' && !(e.target as Element).closest('button')) onChooseEdit();
+		}}
+	>
 		{#if editState === 'choose'}
 			<button type="button" class="tier-name choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
 		{:else if editState === 'editing'}
@@ -593,6 +617,12 @@
 	button.tier-name.choose:hover,
 	button.tier-name.choose:focus-visible {
 		color: var(--edited);
+	}
+	.name.choosable {
+		cursor: pointer;
+	}
+	.name.choosable:hover {
+		background: var(--surface-hover);
 	}
 	.sr-only {
 		position: absolute;

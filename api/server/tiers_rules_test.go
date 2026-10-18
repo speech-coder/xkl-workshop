@@ -151,3 +151,44 @@ func TestAnOverflowLandmarkLaneNamesItsBaseToo(t *testing.T) {
 		t.Fatalf("the page cannot match a rule for LM* to the lane LM 2 without it: %+v", got)
 	}
 }
+
+func TestSettingsRouteGivesTheDefaultsWithoutAFileAndTheFileWhenThereIsOne(t *testing.T) {
+	_, srv := saveSetup(t)
+	type reply struct {
+		Settings struct {
+			Autosave struct {
+				Enabled bool `json:"enabled"`
+				Seconds int  `json:"seconds"`
+			} `json:"autosave"`
+		} `json:"settings"`
+		Error string `json:"error"`
+	}
+	get := func() reply {
+		w := hit(srv.Routes(), "GET", "/api/settings", nil)
+		if w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		var r reply
+		if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := get(); r.Settings.Autosave.Enabled || r.Settings.Autosave.Seconds != 5 || r.Error != "" {
+		t.Fatalf("%+v", r)
+	}
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	srv.WithSettingsFile(file)
+	if err := os.WriteFile(file, []byte("autosave: {enabled: true, seconds: 3}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := get(); !r.Settings.Autosave.Enabled || r.Settings.Autosave.Seconds != 3 || r.Error != "" {
+		t.Fatalf("%+v", r)
+	}
+	if err := os.WriteFile(file, []byte("autosav: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := get(); r.Settings.Autosave.Enabled || !strings.Contains(r.Error, "config.yaml") {
+		t.Fatalf("%+v", r)
+	}
+}

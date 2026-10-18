@@ -4,7 +4,8 @@ import { createRawSnippet } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthClient } from 'tiny-auth-ui';
 import AuthGate from './AuthGate.svelte';
-import { session } from './session.svelte';
+import { session, expired } from './session.svelte';
+import { spectralSlice } from '$lib/api/client';
 
 let mounted: ReturnType<typeof mount>[] = [];
 const realFetch = globalThis.fetch;
@@ -130,6 +131,29 @@ describe('AuthGate', () => {
 		expect(q('.tiny-auth')).toBeNull();
 		expect(session.mode).toBe('signed_in');
 		expect(q('[role=alert]')?.textContent).toContain('Could not sign out');
+	});
+
+	it.each([
+		['signs out', () => { (q('.signout') as HTMLButtonElement).click(); }],
+		['has the session expire', () => { expired(); }]
+	] as const)('forgets the slices it had when someone %s, so the next person is not shown them', async (_n, leave) => {
+		let slices = 0;
+		globalThis.fetch = (async (url: string) => {
+			if (String(url).startsWith('/api/spectral-slice')) {
+				slices++;
+				return new Response(JSON.stringify({ peaks: [], spectrum: [], f0_hz: 0, rms_db: 0, _manifest: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+			}
+			return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+		}) as unknown as typeof fetch;
+		await show(fakeClient());
+		await spectralSlice('shared/name', 10);
+		await spectralSlice('shared/name', 10);
+		expect(slices).toBe(1);
+		leave();
+		await settle();
+		expect(session.mode).toBe('signed_out');
+		await spectralSlice('shared/name', 10);
+		expect(slices).toBe(2);
 	});
 
 	it('treats a 401 on sign-out as already signed out', async () => {

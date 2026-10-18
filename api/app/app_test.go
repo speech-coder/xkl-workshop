@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -197,5 +198,42 @@ func TestWarningsThatSayTheRoutesAreReachableAreOnlyForAServerThatListens(t *tes
 	}
 	if !strings.Contains(local, "no port is opened") {
 		t.Errorf("the fact was not logged at all:\n%s", local)
+	}
+}
+
+func TestTheDesktopReadsTheUsersSettingsFileAndTheHostedServiceDoesNot(t *testing.T) {
+	dir := t.TempDir()
+	desktop := desktopConfig(t) // a folder for objects, like the desktop's
+	want := filepath.Join(dir, "mxklab", "config.yaml")
+	if got := settingsFileFor(desktop, dir); got != want {
+		t.Errorf("desktop: %q, want %q", got, want)
+	}
+	hosted := desktopConfig(t)
+	hosted.Objects.S3.Bucket = "b"
+	if !hosted.Objects.Cloud() {
+		t.Fatal("the test's hosted config is not one")
+	}
+	if got := settingsFileFor(hosted, dir); got != "" {
+		t.Errorf("hosted: %q, want none", got)
+	}
+}
+
+func TestAnAppOnTheDesktopServesTheSettingsFile(t *testing.T) {
+	cfgHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cfgHome, "mxklab"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgHome, "mxklab", "config.yaml"), []byte("autosave: {enabled: true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(context.Background(), desktopConfig(t), Options{Log: quiet(), Getenv: env(nil), ConfigDir: cfgHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	rec := httptest.NewRecorder()
+	a.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/settings", nil))
+	if !strings.Contains(rec.Body.String(), `"enabled":true`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

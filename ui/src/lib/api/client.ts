@@ -9,6 +9,7 @@
  */
 
 import { apiFetch } from './http';
+import { Memo } from './memo';
 import type { LinkRules } from '../tiers/links';
 
 export interface CorpusItem {
@@ -154,17 +155,45 @@ export interface SliceResult {
 	spectrum: number[];
 }
 
-export async function spectralSlice(
+/**
+ * Slices already asked for. A slice (and with it the formants, which are its peaks) is a pure function of the
+ * recording, the time, the window, the representation and the LPC order, so one that has been had is not asked for
+ * again: stepping back over a place, nudging a boundary and back, undo and redo, scrubbing over what was seen.
+ * About a hundred positions' worth (three curves each) at some kilobytes a slice. Emptied by `clearSliceCache`.
+ *
+ * The audio of a recording is not changed by anything the page does (only its annotations are), so nothing it
+ * does makes an entry stale; a file replaced on disk while the page is open is seen again on reload.
+ */
+const SLICE_MEMORY = 300;
+const slices = new Memo<SliceResult>(SLICE_MEMORY);
+
+export function clearSliceCache(): void {
+	slices.clear();
+}
+
+export function sliceKey(
+	item: string,
+	t0_ms: number,
+	opts: { window_ms?: number; representation?: string; lpc_coefficients?: number } = {}
+): string {
+	// Every option the request carries, by name and in a fixed order: none left out (a different window or order
+	// is a different slice) and none added (an option the caller did not give is not one it gave as undefined).
+	return JSON.stringify([item, t0_ms, opts.window_ms ?? null, opts.representation ?? null, opts.lpc_coefficients ?? null]);
+}
+
+export function spectralSlice(
 	item: string,
 	t0_ms: number,
 	opts: { window_ms?: number; representation?: string; lpc_coefficients?: number } = {}
 ): Promise<SliceResult> {
-	const res = await apiFetch('/api/spectral-slice', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ item, t0_ms, ...opts })
+	return slices.get(sliceKey(item, t0_ms, opts), async () => {
+		const res = await apiFetch('/api/spectral-slice', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ item, t0_ms, ...opts })
+		});
+		return json<SliceResult>(res);
 	});
-	return json<SliceResult>(res);
 }
 
 export interface GramResult {
@@ -264,6 +293,23 @@ export async function tiersFor(item: string): Promise<TierSet[]> {
 	const body = await json<{ sets: TierSet[]; rules?: LinkRules | null; rules_error?: string }>(res);
 	// The rules are the recording's, one for all its files; each set carries them to where it is used.
 	return (body.sets ?? []).map((s) => withLists({ ...s, rules: body.rules ?? null, rules_error: body.rules_error }));
+}
+
+/** The user's preferences (the settings file); `error` says why a file that is wrong was not used. */
+export interface UserSettings {
+	autosave: { enabled: boolean; seconds: number };
+}
+
+/** The preferences, or null when the server cannot say (an older server, or none: the defaults then). */
+export async function userSettings(): Promise<{ settings: UserSettings; error?: string } | null> {
+	try {
+		const res = await apiFetch('/api/settings');
+		if (!res.ok) return null;
+		const body = (await res.json()) as { settings?: UserSettings; error?: string };
+		return body.settings ? { settings: body.settings, error: body.error } : null;
+	} catch {
+		return null;
+	}
 }
 
 export type SaveMode = 'replace' | 'copy';

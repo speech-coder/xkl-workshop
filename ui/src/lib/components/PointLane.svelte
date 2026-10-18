@@ -54,6 +54,7 @@
 		selection = null,
 		editingLabel = false,
 		onPointMove = (_sample: number) => {},
+		onPointDrag = (_sample: number | null) => {},
 		onEditCommit = (_text: string) => {},
 		onEditCancel = () => {}
 	}: {
@@ -84,6 +85,8 @@
 		/** Its label is being typed over. */
 		editingLabel?: boolean;
 		onPointMove?: (sample: number) => void;
+		/** Where the landmark is while it is held, and null when it is let go or the drag is dropped. */
+		onPointDrag?: (sample: number | null) => void;
 		onEditCommit?: (text: string) => void;
 		onEditCancel?: () => void;
 	} = $props();
@@ -202,6 +205,11 @@
 	// a boundary (TierLane.svelte); the room it may go in is the page's (tiers/landmarks.ts).
 	let trackEl = $state<HTMLDivElement | null>(null);
 	let drag = $state<number | null>(null);
+	/** Where the cursor was when the handle was taken: the drag snaps to that, not to the cursor that then follows it. */
+	let snapTo: number | null = null;
+	$effect(() => {
+		onPointDrag(drag);
+	});
 
 	function pressHandle(event: PointerEvent) {
 		if (event.button !== 0 || !selection || editingLabel) return;
@@ -214,6 +222,7 @@
 			/* the move events then come from where the pointer is */
 		}
 		el.focus();
+		snapTo = cursorSample;
 		drag = selection.sample;
 	}
 
@@ -221,7 +230,7 @@
 		if (drag === null || !selection || !trackEl) return;
 		const left = trackEl.getBoundingClientRect().left;
 		const raw = Math.round(timeline.viewStartSample + (event.clientX - left) * timeline.samplesPerPixel);
-		const snapped = cursorSample !== null && Math.abs(raw - cursorSample) / timeline.samplesPerPixel <= 6 ? cursorSample : raw;
+		const snapped = snapTo !== null && Math.abs(raw - snapTo) / timeline.samplesPerPixel <= 6 ? snapTo : raw;
 		drag = Math.min(Math.max(snapped, selection.lo), selection.hi);
 	}
 
@@ -350,7 +359,17 @@
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
 >
-	<div class="name" style="flex-basis: {gutter}">
+	<!-- Edit mode: the whole side column of another lane chooses it, not only its small name. The keyboard has the
+	     name button inside; a click on a button here (the step arrows) is theirs. -->
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div
+		class="name"
+		class:choosable={editState === 'choose'}
+		style="flex-basis: {gutter}"
+		onclick={(e) => {
+			if (editState === 'choose' && !(e.target as Element).closest('button')) onChooseEdit();
+		}}
+	>
 		{#if editState === 'choose'}
 			<button type="button" class="label choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
 		{:else if editState === 'editing'}
@@ -481,6 +500,12 @@
 	button.label.choose:hover,
 	button.label.choose:focus-visible {
 		color: var(--edited);
+	}
+	.name.choosable {
+		cursor: pointer;
+	}
+	.name.choosable:hover {
+		background: var(--surface-hover);
 	}
 	.sr-only {
 		position: absolute;

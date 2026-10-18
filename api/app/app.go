@@ -9,6 +9,7 @@ package app
 
 import (
 	"context"
+	"github.com/speech-coder/xkl-workshop/api/settings"
 	"log/slog"
 	"net/http"
 	"os"
@@ -43,6 +44,11 @@ type Options struct {
 	// reach the object routes through localhost are then untrue, and are not logged; the
 	// one-line fact of what is served is logged at Info instead.
 	NoPort bool
+
+	// ConfigDir is the user's config folder (the settings and the annotation schema live under it). "" is
+	// os.UserConfigDir, which is where a person has it; a test names its own so it does not depend on the platform's
+	// variable (XDG_CONFIG_HOME, APPDATA, ...).
+	ConfigDir string
 }
 
 // App is a running orchestrator: serve Handler, and Close it when done. The background
@@ -110,8 +116,13 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	go reg.Poll(ctx, cfg.CapabilitiesRefresh)
 
 	api := server.New(cfg, c, reg, log, a.policy)
-	if dir, err := os.UserConfigDir(); err == nil {
+	dir, cfgErr := opts.ConfigDir, error(nil)
+	if dir == "" {
+		dir, cfgErr = os.UserConfigDir()
+	}
+	if cfgErr == nil {
 		api.WithSchemaFile(filepath.Join(dir, brand.AppName, annotation.FileName))
+		api.WithSettingsFile(settingsFileFor(cfg, dir))
 	}
 	if cfg.Objects.Enabled() {
 		objs, err := openObjectStore(ctx, cfg, getenv, log)
@@ -207,4 +218,14 @@ func (a *App) Close() error {
 	}
 	a.closers = nil
 	return first
+}
+
+// settingsFileFor is where the user's settings are, or "" for none. The settings are one person's own, on their
+// own machine: the desktop, which keeps its objects in a folder. The hosted service (a bucket) has many users and
+// one config folder, so it gives none of them a settings file: they would all read the operator's.
+func settingsFileFor(cfg config.Config, userConfigDir string) string {
+	if cfg.Objects.Cloud() {
+		return ""
+	}
+	return filepath.Join(userConfigDir, brand.AppName, settings.FileName)
 }

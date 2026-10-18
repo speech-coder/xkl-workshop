@@ -515,6 +515,25 @@ describe('TierLane boundaries', () => {
 		expect(moves).toEqual([[1, 22300]]);
 	});
 
+	it('snaps to where the cursor was when the handle was taken, not to the cursor that goes with it', () => {
+		// The page moves the cursor onto the boundary being held; snapping to that would stick the boundary to its last place.
+		const props = $state({ name: 'text', intervals: ivs, timeline: zoomed, boundaries: bds, cursorSample: 22300 as number | null, onBoundaryMove: (_b: unknown, _s: number, _a: boolean) => {} });
+		const moves: number[] = [];
+		props.onBoundaryMove = (_b, s) => moves.push(s);
+		mounted.push(mount(TierLane, { target: document.body, props }));
+		flushSync();
+		const [h] = handles();
+		ptr(h, 'pointerdown', 200);
+		props.cursorSample = 22500; // the page's cursor follows the held boundary
+		flushSync();
+		ptr(h, 'pointermove', 250); // 22500 is x = 250: the cursor is right there, but it is not what was snapped to at the press
+		props.cursorSample = 22520;
+		flushSync();
+		ptr(h, 'pointermove', 251); // 1 px from the cursor, 51 px from where it was at the press
+		ptr(h, 'pointerup', 251);
+		expect(moves).toEqual([22510]);
+	});
+
 	it('reports nothing for a drag that ends where it began, or is cancelled', () => {
 		const moves = withBoundaries();
 		const [h] = handles();
@@ -539,6 +558,72 @@ describe('TierLane boundaries', () => {
 		flushSync();
 		ptr(h, 'pointerup', 260);
 		expect(moves).toEqual([]);
+	});
+
+	describe('going alone (Ctrl or Cmd held)', () => {
+		// the group's room (roomFor) is narrower than the boundary's own: 22400..22600 against 21001..22999
+		const narrow = () => ({ lo: 22400, hi: 22600 });
+		function alone() {
+			const seen: [number, number, boolean][] = [];
+			const previews: boolean[] = [];
+			lane(zoomed, ivs, {
+				boundaries: bds,
+				roomFor: narrow,
+				onBoundaryMove: (b: { bound: number }, s: number, a: boolean) => seen.push([b.bound, s, a]),
+				onBoundaryDrag: (b: unknown, _s: number, a: boolean) => b && previews.push(a)
+			});
+			return { seen, previews };
+		}
+
+		it('a plain drag is held to the group room and says it is not alone', () => {
+			const { seen, previews } = alone();
+			const [h] = handles();
+			ptr(h, 'pointerdown', 200);
+			ptr(h, 'pointermove', 400);
+			ptr(h, 'pointerup', 400);
+			expect(seen).toEqual([[1, 22600, false]]);
+			expect(previews.every((a) => !a)).toBe(true);
+		});
+
+		it('with Ctrl the drag has the boundary\'s own room and says it is alone, in preview and on release', () => {
+			const { seen, previews } = alone();
+			const [h] = handles();
+			ptr(h, 'pointerdown', 200, { ctrlKey: true });
+			ptr(h, 'pointermove', 400, { ctrlKey: true });
+			expect(previews.at(-1)).toBe(true);
+			ptr(h, 'pointerup', 400, { ctrlKey: true });
+			expect(seen).toEqual([[1, 22999, true]]);
+		});
+
+		it('Cmd does the same, and the key as it is let go decides', () => {
+			const { seen } = alone();
+			const [h] = handles();
+			ptr(h, 'pointerdown', 200, { metaKey: true });
+			ptr(h, 'pointermove', 250, { metaKey: true });
+			ptr(h, 'pointerup', 250); // let go without it
+			expect(seen[0][2]).toBe(false);
+			ptr(h, 'pointerdown', 250, { metaKey: true });
+			ptr(h, 'pointermove', 260, { metaKey: true });
+			ptr(h, 'pointerup', 260, { metaKey: true });
+			expect(seen[1][2]).toBe(true);
+		});
+
+		it('letting Ctrl go before the button puts the sample back inside the group room', () => {
+			const { seen } = alone();
+			const [h] = handles();
+			ptr(h, 'pointerdown', 200, { ctrlKey: true });
+			ptr(h, 'pointermove', 400, { ctrlKey: true }); // 22999, the boundary's own room
+			ptr(h, 'pointerup', 400); // released without Ctrl: the group's room is 22400..22600
+			expect(seen).toEqual([[1, 22600, false]]);
+		});
+
+		it('Ctrl with an arrow key moves alone', () => {
+			const { seen } = alone();
+			const [h] = handles();
+			h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true }));
+			h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+			expect(seen).toEqual([[1, 22016, true], [1, 22400, false]]);
+		});
 	});
 
 	it('moves with the arrow keys, a millisecond at a time and ten with Shift, and keeps them from the page', () => {
@@ -642,6 +727,32 @@ describe('TierLane edit state', () => {
 		b.click();
 		expect(chosen).toBe(1);
 		expect(tier().classList.contains('editing')).toBe(false);
+	});
+
+	it('in Edit mode a click anywhere in another lane\'s side column chooses it, except on the step arrows', () => {
+		let chosen = 0;
+		lane(zoomed, ivs, { editState: 'choose', onChooseEdit: () => chosen++ });
+		const col = document.querySelector<HTMLElement>('.name')!;
+		col.click();
+		expect(chosen).toBe(1);
+		col.querySelector<HTMLElement>('.tier-value')!.click();
+		expect(chosen).toBe(2);
+		col.querySelector<HTMLElement>('button.choose')!.click(); // its own button: once, not twice
+		expect(chosen).toBe(3);
+		col.querySelector<HTMLElement>('.steps button')!.click();
+		expect(chosen).toBe(3);
+		expect(col.classList.contains('choosable')).toBe(true);
+	});
+
+	it('the side column of a lane that is being edited, or in View mode, chooses nothing', () => {
+		for (const editState of ['editing', 'off'] as const) {
+			document.body.innerHTML = '';
+			let chosen = 0;
+			lane(zoomed, ivs, { editState, onChooseEdit: () => chosen++ });
+			document.querySelector<HTMLElement>('.name')!.click();
+			expect(chosen).toBe(0);
+			expect(document.querySelector('.name')!.classList.contains('choosable')).toBe(false);
+		}
 	});
 
 	it('a passive boundary is drawn, marked, and cannot be taken hold of', () => {

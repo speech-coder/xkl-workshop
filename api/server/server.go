@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/speech-coder/xkl-workshop/api/settings"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,6 +42,14 @@ type Server struct {
 	// schemaFile is the user's own annotation schema, the layer under a corpus's schema.yaml files; empty
 	// for none (annotation.Load).
 	schemaFile string
+	// settingsFile is the user's preferences (settings.Load); empty for the defaults.
+	settingsFile string
+}
+
+// WithSettingsFile names the user's settings file.
+func (s *Server) WithSettingsFile(path string) *Server {
+	s.settingsFile = path
+	return s
 }
 
 // WithSchemaFile names the user's annotation schema file (annotation.Load's userFile).
@@ -125,6 +134,7 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/services", s.services)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("GET /api/corpus", s.listCorpus)
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
@@ -225,6 +235,17 @@ func writeError(w http.ResponseWriter, code int, msg, detail string) {
 }
 
 // --- routes ---------------------------------------------------------------
+
+// getSettings reads the file on each request, so a change is there at the next reload with no restart. A file
+// that is wrong gives the defaults and says why, so the page can show it rather than quietly ignore it.
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	st, err := settings.Load(s.settingsFile)
+	out := map[string]any{"settings": st}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	// Own health only. Whether a DSP service is up is /api/services - a

@@ -12,6 +12,7 @@ import (
 	"embed"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/speech-coder/xkl-workshop/api/app"
 	"github.com/speech-coder/xkl-workshop/api/brand"
 	"github.com/speech-coder/xkl-workshop/api/config"
+	"github.com/speech-coder/xkl-workshop/api/settings"
 	"github.com/speech-coder/xkl-workshop/desktop/sidecar"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -156,6 +158,17 @@ func run() error {
 	if *check != "" {
 		opts.JS = selfCheckScript
 		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }, &closedByGuard))
+		// The settings file as a person would edit it while the app runs (the page reads it again when it is focused).
+		mux.HandleFunc("POST /__check/settings", func(w http.ResponseWriter, r *http.Request) {
+			dir, err := os.UserConfigDir()
+			body, rerr := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			if err != nil || rerr != nil || os.MkdirAll(filepath.Join(dir, brand.AppName), 0o700) != nil ||
+				os.WriteFile(filepath.Join(dir, brand.AppName, settings.FileName), body, 0o600) != nil {
+				http.Error(w, "could not write the settings", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
 		// The page asks for the window to be closed the way the X does, to see the question and what comes of the answer.
 		mux.HandleFunc("POST /__check/close", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
@@ -165,6 +178,7 @@ func run() error {
 	wails := application.New(application.Options{
 		Name:   brand.AppName,
 		Assets: application.AssetOptions{Handler: mux},
+		Linux:  application.LinuxOptions{ApplicationID: appID},
 	})
 	quit = wails.Quit
 	// Once GTK is up, on the thread that owns it: the window's size, and a title bar with minimize and maximize, not only close.

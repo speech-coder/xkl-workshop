@@ -416,7 +416,7 @@ describe('the annotation levels are all drawn', () => {
 		for (const lane of ['WaveformLane', 'SpectrogramLane', 'TimeLane', 'TraceLane', 'TierLane', 'PointLane']) {
 			const uses = [...route.matchAll(new RegExp('<' + lane + '\\b[\\s\\S]*?/>', 'g'))].map((m) => m[0]);
 			expect(uses.length, lane).toBeGreaterThan(0);
-			for (const u of uses) expect(u, lane).toContain('endSample={intervalEnd?.end ?? null}');
+			for (const u of uses) expect(u, lane).toContain('endSample={intervalEnd ? otherOf(intervalEnd) : null}');
 		}
 	});
 

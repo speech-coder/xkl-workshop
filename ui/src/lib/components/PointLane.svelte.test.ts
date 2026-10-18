@@ -131,6 +131,64 @@ describe('PointLane editing', () => {
 		expect(handle()).toBeNull();
 	});
 
+	it('in Edit mode a click anywhere in another lane\'s side column chooses it, except on the step arrows', () => {
+		let chosen = 0;
+		edit({ editState: 'choose', selection: null, onChooseEdit: () => chosen++ });
+		const col = document.querySelector<HTMLElement>('.name')!;
+		col.click();
+		expect(chosen).toBe(1);
+		col.querySelector<HTMLElement>('.value')!.click();
+		expect(chosen).toBe(2);
+		col.querySelector<HTMLElement>('button.choose')!.click();
+		expect(chosen).toBe(3);
+		col.querySelector<HTMLElement>('.steps button')!.click();
+		expect(chosen).toBe(3);
+	});
+
+	it('the side column of the lane being edited chooses nothing', () => {
+		let chosen = 0;
+		edit({ onChooseEdit: () => chosen++ });
+		document.querySelector<HTMLElement>('.name')!.click();
+		expect(chosen).toBe(0);
+	});
+
+	it('reports where the landmark is while it is held, and null when it is let go or dropped', () => {
+		const held: (number | null)[] = [];
+		const log = edit({ onPointDrag: (s: number | null) => held.push(s) });
+		held.length = 0;
+		const h = handle()!;
+		ptr(h, 'pointerdown', 200); // 4000 samples at 20 per pixel
+		ptr(h, 'pointermove', 220);
+		ptr(h, 'pointermove', 230);
+		expect(held.filter((s) => s !== null)).toEqual([4000, 4400, 4600]);
+		ptr(h, 'pointerup', 230);
+		expect(held.at(-1)).toBeNull();
+		expect(log.moves).toEqual([4600]);
+		held.length = 0;
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 220);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(held.at(-1)).toBeNull();
+		expect(log.moves).toEqual([4600]);
+	});
+
+	it('snaps to where the cursor was when the handle was taken, not to the cursor that follows it', () => {
+		const props = $state({ name: 'LM', points, timeline: view, width: 800, editState: 'editing' as 'editing' | 'off' | 'choose', selection: sel, cursorSample: 4600 as number | null, onPointMove: (_s: number) => {} });
+		const moves: number[] = [];
+		props.onPointMove = (s) => moves.push(s);
+		mounted.push(mount(PointLane, { target: document.body, props }));
+		flushSync();
+		const h = handle()!;
+		ptr(h, 'pointerdown', 200);
+		props.cursorSample = 4400; // the page's cursor goes with the held landmark
+		flushSync();
+		ptr(h, 'pointermove', 220); // 4400: on the cursor now
+		ptr(h, 'pointermove', 222); // 4440, 2 px from the cursor, 12 px from where it was at the press: not snapped
+		ptr(h, 'pointerup', 222);
+		expect(moves).toEqual([4440]);
+	});
+
 	it('only the lane being edited has a handle, on the selected landmark, where it is', () => {
 		edit();
 		expect(handle()).not.toBeNull();

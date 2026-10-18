@@ -2,6 +2,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { LoginFlow, createAuthClient } from 'tiny-auth-ui';
 	import { BRAND_NAME } from '$lib/brand';
+	import { clearSliceCache } from '$lib/api/client';
 	import { probe, session, signedIn, signedOut } from './session.svelte';
 
 	/**
@@ -14,6 +15,13 @@
 
 	onMount(() => {
 		void probe();
+	});
+
+	// Whatever the cause of a change of session (sign-in, sign-out, expiry), what was fetched as the previous
+	// person is not kept for the next: the slice cache is keyed by item name, which two people can share.
+	$effect(() => {
+		void session.mode;
+		clearSliceCache();
 	});
 
 	let signOutFailed = $state(false);

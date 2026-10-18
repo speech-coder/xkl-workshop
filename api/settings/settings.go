@@ -1,0 +1,104 @@
+// Package settings reads the user's own preferences, one YAML file (`~/.config/mxklab/config.yaml`).
+//
+// Like the annotation schema (W55) it is read into a struct with strict keys: a key nobody knows is an error that
+// names the file and the line, never skipped, because a typo ("autosav") would otherwise be a preference silently
+// not kept. A file that does not exist is not an error: every preference has a default, and the default is the
+// behaviour before there was a file.
+package settings
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+// FileName is the settings file in the user's config folder for the app.
+const FileName = "config.yaml"
+
+// Limits on the delay, so a typo is not a behaviour: 0 would save on every keystroke, a day would be no autosave.
+const (
+	MinAutosaveSeconds = 1
+	MaxAutosaveSeconds = 3600
+)
+
+// DefaultAutosaveSeconds is how long after the last change an autosave waits.
+const DefaultAutosaveSeconds = 5
+
+// Settings is what the page and the shell read. Add a preference here with its default in Defaults.
+type Settings struct {
+	Autosave Autosave `yaml:"autosave" json:"autosave"`
+}
+
+// Autosave is off unless the file turns it on. It saves only where the destination is already settled (the page
+// decides: a copy that is already an `_edited` file, or the choice made earlier for the recording), and never opens
+// a question the reader cannot see.
+type Autosave struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Seconds is how long after the last change it waits, so a run of edits is one save.
+	Seconds int `yaml:"seconds" json:"seconds"`
+}
+
+// Defaults is what a person who has no file has.
+func Defaults() Settings {
+	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}}
+}
+
+// Error names the file a problem is in.
+type Error struct {
+	Source string
+	Err    error
+}
+
+func (e *Error) Error() string { return e.Source + ": " + e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
+// Parse reads one file's content over the defaults: a key left out keeps its default.
+func Parse(data []byte, source string) (Settings, error) {
+	s := Defaults()
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&s); err != nil && !errors.Is(err, io.EOF) {
+		return Defaults(), &Error{Source: source, Err: err}
+	}
+	// One document: a second would be read by nobody, and its settings silently not kept.
+	var more yaml.Node
+	switch err := dec.Decode(&more); {
+	case errors.Is(err, io.EOF):
+	case err != nil:
+		return Defaults(), &Error{Source: source, Err: err}
+	default:
+		return Defaults(), &Error{Source: source, Err: errors.New("more than one YAML document; the settings file is one")}
+	}
+	if err := s.validate(); err != nil {
+		return Defaults(), &Error{Source: source, Err: err}
+	}
+	return s, nil
+}
+
+func (s Settings) validate() error {
+	if a := s.Autosave; a.Seconds < MinAutosaveSeconds || a.Seconds > MaxAutosaveSeconds {
+		return fmt.Errorf("autosave.seconds is %d: it must be %d to %d", a.Seconds, MinAutosaveSeconds, MaxAutosaveSeconds)
+	}
+	return nil
+}
+
+// Load reads the file. No file (or an empty path) is the defaults; a file that is there and wrong is an error,
+// and the defaults come back with it so that the caller can go on and say so.
+func Load(file string) (Settings, error) {
+	if file == "" {
+		return Defaults(), nil
+	}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Defaults(), nil
+	}
+	if err != nil {
+		return Defaults(), &Error{Source: file, Err: err}
+	}
+	return Parse(data, file)
+}

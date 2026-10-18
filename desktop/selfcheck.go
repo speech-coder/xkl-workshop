@@ -66,6 +66,45 @@ const selfCheckScript = `
       res.goto_open_after = !!document.querySelector('dialog[open]');
       res.cursor_label = (document.querySelector('.timelane .value') || {}).textContent;
     }
+    // A slice already had is not asked for again: the cursor to another place (new requests), and back and there
+    // again (none). The requests are counted by wrapping fetch; the cursor moves by the arrow keys.
+    {
+      let count = 0;
+      const realFetch = window.fetch;
+      window.fetch = function (input, init) { if (String(input && input.url || input).includes('/api/spectral-slice')) count++; return realFetch.apply(this, arguments); };
+      const asked = () => count;
+      const key = async (k) => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); await new Promise(r => setTimeout(r, 700)); };
+      // From 1 s: two steps of 50 ms are two new places; back one and forward again are places already had.
+      const goto = async (sec) => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+        const d = await until('goto_dialog2', () => document.querySelector('dialog[open]'), 5000);
+        const inp = d.querySelector('input'); inp.value = sec; inp.dispatchEvent(new Event('input', { bubbles: true }));
+        d.querySelector('form').requestSubmit();
+        await until('goto_closed2', () => !document.querySelector('dialog[open]'), 5000);
+        await new Promise(r => setTimeout(r, 700));
+      };
+      await goto('1.000');
+      const n0 = asked();
+      await key('F');
+      await key('F');
+      const n1 = asked();
+      await key('B');
+      const n2 = asked();
+      await key('F');
+      const n3 = asked();
+      res.slice_new_place_asked = n1 - n0;
+      res.slice_back_asked = n2 - n1;
+      res.slice_again_asked = n3 - n2;
+      // Not asserted: what one slice costs the service from the page (a round trip through the shell, the orchestrator and xkl-ws), in ms.
+      const lat = [];
+      for (let k = 0; k < 6; k++) {
+        const t = performance.now();
+        await realFetch('/api/spectral-slice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: document.querySelector('header select').value, t0_ms: 2000 + k * 7.3, window_ms: 25.6, representation: 'smoothed' }) }).then(r => r.text());
+        lat.push(Math.round((performance.now() - t) * 10) / 10);
+      }
+      res.slice_round_trip_ms = lat;
+      window.fetch = realFetch;
+    }
     // A double-click on a label zooms to that interval and half its length either side: the third label
     // (1.0 to 1.5 s of the 4 s recording) fills the middle half of the lane, and the view is a quarter
     // of the recording wide.
@@ -162,6 +201,13 @@ const selfCheckScript = `
     const ensureEdit = async () => { if (modeBtn().getAttribute('aria-pressed') !== 'true') { modeBtn().click(); await sleep(300); } };
     await ensureEdit();
     res.edit_lane_marked = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing') && /Editing ipa/.test((document.querySelector('.toolbar .status') || {}).textContent || '') && lane('ipa').querySelectorAll('.boundary').length > 0 && lane('xsampa').querySelectorAll('.boundary').length === 0;
+    // The whole side column of another lane chooses it (not only its small name): click its readout, then come back.
+    lane('xsampa').querySelector('.name .tier-value').click();
+    await sleep(300);
+    res.column_chooses = lane('xsampa').classList.contains('editing') && !lane('ipa').classList.contains('editing') && /Editing xsampa/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+    lane('ipa').querySelector('.name').click();
+    await sleep(300);
+    res.column_back = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing');
     res.contain_note = ((document.querySelector('.toolbar .outside') || {}).textContent || '').trim();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(400);
@@ -284,9 +330,15 @@ const selfCheckScript = `
     const xsB = lane('xsampa').querySelector('.boundary.linked');
     res.drag_linked_preview = !!xsB && lane('xsampa').querySelectorAll('.boundary').length === 1 && Math.abs(xsB.getBoundingClientRect().left - h2.getBoundingClientRect().left) < 1.5;
     res.drag_loose_preview = lane('loose').querySelectorAll('.boundary').length > 0;
+    // The purple cursor goes with the boundary held (so the spectrum and formants are those at it), and the white mark is the interval's other edge.
+    const mid = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+    const cur = () => document.querySelector('.timelane .cursor'), wend = () => document.querySelector('.timelane .end-cursor');
+    res.follow_cursor_start = !!cur() && Math.abs(cur().getBoundingClientRect().left - mid(h2)) < 2.5;
+    res.follow_white_end = !!wend() && Math.abs(wend().getBoundingClientRect().left - mid(hs()[2])) < 2.5;
     res.drag_before_release = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     fire(h2, 'pointerup', x0 + 40);
     await sleep(500);
+    res.follow_cursor_kept = !!cur() && Math.abs(cur().getBoundingClientRect().left - mid(hs()[1])) < 2.5 && !!wend() && Math.abs(wend().getBoundingClientRect().left - mid(hs()[2])) < 2.5;
     res.drag_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     res.drag_marked = hs()[1].classList.contains('moved');
     res.drag_linked_marked = !!lane('xsampa').querySelector('.boundary.moved') && lane('loose').querySelectorAll('.boundary').length === 0;
@@ -306,6 +358,32 @@ const selfCheckScript = `
     if (fl) fl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await sleep(300);
     res.lock_unchanged = /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+    // The end boundary of the selected interval: the cursor goes with it, the white mark is the start; dropped with Escape, both are back.
+    {
+      const startX = mid(hs()[1]), endH = hs()[2], endX = mid(endH);
+      fire(endH, 'pointerdown', endX); fire(endH, 'pointermove', endX + 30);
+      await sleep(300);
+      res.follow_end_cursor = !!cur() && Math.abs(cur().getBoundingClientRect().left - mid(endH)) < 2.5 && mid(endH) > endX + 20;
+      res.follow_end_white = !!wend() && Math.abs(wend().getBoundingClientRect().left - startX) < 2.5;
+      endH.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(400);
+      res.follow_dropped = !!cur() && Math.abs(cur().getBoundingClientRect().left - startX) < 2.5 && !!wend() && Math.abs(wend().getBoundingClientRect().left - endX) < 2.5;
+    }
+    // Ctrl held: the boundary goes alone, the twin lane's stays (no linked preview, nothing more marked there); one undo
+    const firedC = (el, type, x) => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0, pointerId: 8, ctrlKey: true })); };
+    const xsMovedBefore = lane('xsampa').querySelector('.boundary.moved') ? lane('xsampa').querySelector('.boundary.moved').getBoundingClientRect().left : null;
+    const h2c = hs()[1], rc = h2c.getBoundingClientRect(), xc = rc.left + rc.width / 2;
+    firedC(h2c, 'pointerdown', xc); firedC(h2c, 'pointermove', xc + 30);
+    await sleep(300);
+    res.alone_no_preview = !lane('xsampa').querySelector('.boundary.linked');
+    firedC(h2c, 'pointerup', xc + 30);
+    await sleep(500);
+    const xsMovedAfter = lane('xsampa').querySelector('.boundary.moved') ? lane('xsampa').querySelector('.boundary.moved').getBoundingClientRect().left : null;
+    res.alone_twin_stayed = xsMovedBefore !== null && Math.abs(xsMovedAfter - xsMovedBefore) < 1.5 && Math.abs(hs()[1].getBoundingClientRect().left - rc.left) > 20;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(400);
+    // one undo took back only the lone move: the linked move before it is still there, at its own place
+    res.alone_one_undo = hs()[1].classList.contains('moved') && Math.abs(hs()[1].getBoundingClientRect().left - rc.left) < 1.5 && /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
     await sleep(400);
     res.drag_undone = !hs()[1].classList.contains('moved') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
@@ -347,6 +425,7 @@ const selfCheckScript = `
         fire(lh, 'pointerdown', hx); fire(lh, 'pointermove', xAt(1.6));
         await sleep(300);
         res.lm_drag_clamped = Math.abs(parseFloat(lh.getAttribute('aria-valuetext')) - 1500) < 1.5;
+        res.lm_cursor_follows = !!cur() && Math.abs(cur().getBoundingClientRect().left - mid(lh)) < 2.5 && /^1500/.test(((document.querySelector('.timelane .value') || {}).textContent || '').trim());
         fire(lh, 'pointerup', xAt(1.6));
         await sleep(500);
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
@@ -367,6 +446,31 @@ const selfCheckScript = `
         res.lm_points = pts;
         res.lm_saved = pts.length === 3 && Math.abs(pts[1].t_s - 1.5) < 0.0006 && pts[1].text === 'V2' && pts[0].t_s === 0.25 && pts[0].text === 'V' && pts[2].t_s === 2.75 && pts[2].text === 'Sc';
       }
+    }
+    // Autosave, opt-in in the settings file: written while the app runs, found when the window is focused. A landmark
+    // moved is saved on its own a second after, to the working copy (its destination is settled); with it off again
+    // the same edit stays unsaved.
+    {
+      const setting = async (yaml) => { await fetch('/__check/settings', { method: 'POST', body: yaml }); window.dispatchEvent(new Event('focus')); };
+      const stat = () => (document.querySelector('.toolbar .status') || {}).textContent || '';
+      await setting('autosave: {enabled: true, seconds: 1}\n');
+      await until('autosave_on', () => /autosave on/.test(stat()), 6000);
+      res.autosave_shown = /autosave on/.test(stat());
+      const lh2 = document.querySelector('.pointlane[data-tier=LM] .handle'); lh2.focus();
+      lh2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      await sleep(300);
+      res.autosave_edit_pending = /1 unsaved edit/.test(stat());
+      await until('autosaved', () => /No changes/.test(stat()) && /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 10000);
+      res.autosaved = /No changes/.test(stat());
+      const served3 = await (await fetch('/api/tiers/' + secondRec)).json();
+      const lm3 = ((served3.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { point_tiers: [] }).point_tiers || []).find(t => t.name === 'LM') || { points: [] };
+      res.autosave_point = lm3.points[1] ? lm3.points[1].t_s : null;
+      await setting('autosave: {enabled: false, seconds: 1}\n');
+      await until('autosave_off', () => !/autosave on/.test(stat()), 6000);
+      const lh3 = document.querySelector('.pointlane[data-tier=LM] .handle'); lh3.focus();
+      lh3.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      await sleep(2500);
+      res.autosave_off_holds = /unsaved/.test(stat()) && !/No changes/.test(stat());
     }
     // Closing the window with an edit not saved: the shell refuses, the page asks; "Keep editing" leaves the
     // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window

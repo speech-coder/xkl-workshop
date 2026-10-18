@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { followInterval, endMarkAfterMove, type EndMark } from './endmark';
+import { followInterval, endMarkAfterMove, cursorOf, otherOf, type EndMark } from './endmark';
 
 const mark: EndMark = { start: 4000, end: 9000 };
 
@@ -51,5 +51,30 @@ describe('followInterval', () => {
 
 	it('drops the mark when the interval is gone', () => {
 		expect(followInterval(mark, 4000, null)).toEqual({ mark: null, cursor: 4000 });
+	});
+});
+
+describe('a mark whose cursor is on the end (the end boundary is being moved)', () => {
+	const endMark: EndMark = { start: 4000, end: 9000, edge: 'end' };
+
+	it('puts the cursor at the end and draws the mark at the start', () => {
+		expect(cursorOf(endMark)).toBe(9000);
+		expect(otherOf(endMark)).toBe(4000);
+		expect(cursorOf(mark)).toBe(4000);
+		expect(otherOf(mark)).toBe(9000);
+	});
+
+	it('is kept while the cursor is on the end, dropped when it is at the start or anywhere else', () => {
+		expect(endMarkAfterMove(endMark, 9000)).toBe(endMark);
+		expect(endMarkAfterMove(endMark, 4000)).toBeNull();
+		expect(endMarkAfterMove(endMark, 9001)).toBeNull();
+	});
+
+	it('follows the interval with the cursor on the end, and keeps the edge', () => {
+		expect(followInterval(endMark, 9000, { start: 4000, end: 9300 })).toEqual({
+			mark: { start: 4000, end: 9300, edge: 'end' },
+			cursor: 9300
+		});
+		expect(followInterval(endMark, 4000, { start: 4000, end: 9300 }).cursor).toBe(4000); // a cursor elsewhere stays
 	});
 });

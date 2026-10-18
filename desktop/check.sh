@@ -45,7 +45,7 @@ open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(out) + '\n')
 E2
 printf 'schema: 1\ncontain:\n  - {child: loose, parent: ipa}\n  - {child: LM, parent: ipa}\n' > "$tmp/data/corpus/schema.yaml"  # the "loose" lane is 50 ms off the ipa lane: none of it is inside
 cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zebra.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra.TextGrid"
-timeout 120 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
+XDG_CONFIG_HOME="$tmp/config" timeout 120 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
@@ -100,6 +100,7 @@ checks = [
   ("...with the keyboard focus in its field",        d.get("goto_input_focused") is True),
   ("...showing how long the recording is (4.000 s)",  "4.000 s" in (d.get("goto_length") or "")),
   ("...and confirming 1.500 (seconds) moves the cursor to 1500 ms and closes it", d.get("goto_open_after") is False and "1500" in (d.get("cursor_label") or "")),
+  ("a slice already had is not asked for again: a new place asks the service, going back to the place just left and again to the new one ask it nothing", (d.get("slice_new_place_asked") or 0) >= 1 and d.get("slice_back_asked") == 0 and d.get("slice_again_asked") == 0),
   ("a double-click on a label zooms in 4x (its length and half either side)", abs((d.get("dbl_zoom_ratio") or 0) - 4) < 0.2),
   ("...with the label in the middle half of the lane", abs((d.get("dbl_left") or 0) - 0.25) < 0.01 and abs((d.get("dbl_right") or 0) - 0.75) < 0.01),
   ("zoomed in, no two labels overlap and the first starts at the lane's left edge", (d.get("lane_boxes") or 0) >= 3 and d.get("lane_overlaps") == 0 and abs(d.get("lane_first_left") if d.get("lane_first_left") is not None else 999) <= 1),
@@ -120,10 +121,14 @@ checks = [
   ("...and after the answer both are saved, the page has nothing unsaved, and the files read back with the edits", d.get("multi_left") is False and "ɛ!" in (d.get("multi_copy_texts") or []) and "b̥ɐ̃ʲY" in (d.get("multi_copy_texts") or []) and "ɛ" in (d.get("multi_orig_texts") or []) and "ɛ!" not in (d.get("multi_orig_texts") or []) and "ɛ#" not in (d.get("multi_copy_texts") or [])),
   ("it opens in View mode with no boundary handles, and F2 changes nothing but says to switch to Edit mode", d.get("view_default") is True and d.get("view_f2") is True),
   ("Edit mode marks ONE lane (the selected label's) as being edited, says so, and only it has handles", d.get("edit_lane_marked") is True),
+  ("clicking anywhere in another lane's side column (its readout, not the name) makes it the lane being edited, and the column of that lane clicks back", d.get("column_chooses") is True and d.get("column_back") is True),
   ("a containment rule in the corpus's schema.yaml is checked: 7 of the 8 labels of the lane 50 ms off (the last one ends with its parent) are said to be outside their parent lane", "7 outside their parent lane" in (d.get("contain_note") or "")),
   ("a boundary has a handle each: 7 on the 8-interval tier", d.get("drag_handles") == 7),
   ("dragging one shows its time and changes nothing until it is let go; then its boundary is marked unsaved", bool(re.match(r"^\d+ ms$", d.get("drag_tip") or "")) and d.get("drag_before_release") is False and "2 unsaved edits" in (d.get("drag_status") or "") and d.get("drag_marked") is True),
+  ("with Ctrl held a boundary goes alone: no linked preview, and the twin lane's boundary stays where it was", d.get("alone_no_preview") is True and d.get("alone_twin_stayed") is True and d.get("alone_one_undo") is True),
   ("a boundary of another lane at that instant goes with the drag, shown at the same place, and is marked once let go; one 50 ms off does not", d.get("drag_linked_preview") is True and d.get("drag_loose_preview") is False and d.get("drag_linked_marked") is True),
+  ("while a boundary is dragged the purple cursor is on it and the white mark is the interval's other edge; let go, they stay there", d.get("follow_cursor_start") is True and d.get("follow_white_end") is True and d.get("follow_cursor_kept") is True),
+  ("dragging the interval's end: the cursor goes with the end and the white mark is at the start; Escape puts both back", d.get("follow_end_cursor") is True and d.get("follow_end_white") is True and d.get("follow_dropped") is True),
   ("moving the selected interval's start keeps it selected: F2 still finds it and its end is still marked", d.get("follow_f2") is True and d.get("follow_end_marked") is True),
   ("with a label field open, no boundary can be dragged in the lane being edited either, and nothing else changed", d.get("lock_other_lane") is True and d.get("lock_unchanged") is True),
   ("Ctrl+Z puts the boundary back and Ctrl+Shift+Z moves it again", d.get("drag_undone") is True and d.get("drag_redone") is True),
@@ -134,12 +139,16 @@ checks = [
   ("...and \"Close without saving\" closes the window, through the guard", d.get("window_closed_by_guard") is True),
   ("a landmark: clicking its tick in Edit mode makes its lane the one edited, and the selected landmark has a handle where it is", d.get("lm_lane_marked") is True and d.get("lm_handle") is True),
   ("...dragging it past its phone's end stops at the end (the containment rule), and the move and a new label are two unsaved edits", d.get("lm_drag_clamped") is True and d.get("lm_status_edits") is True),
+  ("...and the purple cursor goes with the landmark while it is held, the time readout saying where", d.get("lm_cursor_follows") is True),
   ("...saved, the landmark is at the phone's end with the new label, and the other landmarks are where they were", d.get("lm_saved") is True),
+  ("autosave, turned on in the settings file while the app runs: the status says so, and a moved landmark is saved on its own, to the working copy, with nothing left unsaved", d.get("autosave_shown") is True and d.get("autosave_edit_pending") is True and d.get("autosaved") is True and abs((d.get("autosave_point") or 0) - 1.501) < 0.0006),
+  ("...and turned off again, the same kind of edit stays unsaved", d.get("autosave_off_holds") is True),
   ("nothing timed out",                              not timed),
 ]
 bad = 0
 for name, ok in checks:
     print(("ok    " if ok else "FAIL  ") + name); bad += not ok
+print("info  one slice from the page to the service and back, six asks, ms:", d.get("slice_round_trip_ms"))
 if bad: print(json.dumps(d, indent=1))
 sys.exit(1 if bad else 0)
 E2

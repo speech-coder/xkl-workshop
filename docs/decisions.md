@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) decided 2026-11-18; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) and W64 (moving one boundary alone) and W65 (autosave, and the settings file begins) decided 2026-11-18; W66 (the app's icon in the task bar) and W67 (the cursor goes with what is moved) decided 2026-11-19; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1338,6 +1338,59 @@ Point tiers (landmarks) are edited in Edit mode like the interval lanes (W60): *
 - **Edits:** a landmark's place and label are entries beside the intervals' (`tiers/edits.ts`): counted once each, undone in one step, saved as `t_s` and `text` to the point (the server's patch already took them, and keeps the file's bytes). Back on the file's own time is no edit. An edited landmark is drawn in the edit colour.
 - **Not done:** inserting or deleting a landmark; editing empty intervals (an empty interval is "no label", W62 notes; they are not drawn and not editable yet); moving several landmarks together; carrying landmarks with a boundary; blocking a boundary move that would strand a landmark.
 
+
+#### W64 — Moving one boundary alone
+
+By default a boundary moves with the other lanes' boundaries at the same instant (W59). **Holding Ctrl (Cmd on a Mac) moves just that one.** **Decided 2026-11-18.**
+
+- **Why Ctrl, not Alt:** Alt+drag moves the window in many Linux window managers, and the shell is a desktop app. Shift already means 10 ms with the arrows.
+- **Where it applies:** a pointer drag (the key as it is when the button is let go decides; the preview follows it as it is pressed and let go mid-drag) and the arrow keys. Alone, the boundary has its own room (its neighbours in its lane), not the group's; the others stay where they are and nothing more is marked.
+- **One step to undo,** as any move. A lone move can pull a boundary off the instant it shared: it is then no longer linked to that lane's boundary (links are found from where the boundaries are now).
+- **Not done:** a way to say so without a key (a toggle), and nothing is shown on screen before the drag that Ctrl is the way (it is in the help list).
+
+
+#### W65 — Autosave, and the user settings file begins
+
+The user's preferences live in one YAML file, `~/.config/mxklab/config.yaml` (`api/settings`), read like the annotation schema (W55): strict keys (a typo is an error naming the file, shown in the toolbar as "settings file not used", the defaults then apply), every key optional with a default, no file is the defaults. **Decided 2026-11-18.**
+
+- **First key:** `autosave: {enabled: false, seconds: 5}`. Off unless the file turns it on; `seconds` 1–3600.
+- **Served** by `GET /api/settings`, read on each request; the page reads it at the start and whenever the window is focused, so a change needs no restart.
+- **When it saves** (`tiers/autosave.ts`, the page): `seconds` after the last change (each change restarts the wait), and only where the destination is already settled: an `_edited` working copy (written in place), or the replace/copy choice the reader made earlier for the recording. If nothing was chosen yet, the first save is the reader's. A copy that would overwrite an earlier `_edited` file is a question, so not autosaved.
+- **When it does not:** while a label is being typed, a boundary is dragged, a dialog is open, or a save is under way. A save that failed is not tried again until something changes (else it would fail every few seconds); the failure shows in the toolbar as for a manual save.
+- **Not in this step:** UI zoom and font size, the default save choice and the tolerance as preferences (O6 stays open for them); a settings screen (the file is edited by hand); an "autosave on/off" button.
+
+
+#### W66 — The app's icon in the task bar
+
+A window is matched to its icon by its **app id**: the GTK application id, which GTK also uses as the Wayland app id, naming a `.desktop` file. Without one the task bar (on WSLg, the Windows task bar) shows the generic Linux penguin. **Decided 2026-11-19.**
+
+- The app id is pinned in `desktop/appid.go` (`org.wails.mxklab`, the id Wails would derive from the name) and passed as `Linux.ApplicationID`, so it cannot change with the library.
+- `desktop/packaging/org.wails.mxklab.desktop` (named for the id, with `StartupWMClass`) and the icon (`ui/static/xklab-icon.png` and `.svg`, copied to `packaging/`); `desktop/install-desktop.sh` installs them for the current user under `~/.local/share` with the binary's path (`--remove` undoes it). A test holds the file to the id.
+- **Not done:** a window icon inside the title bar (GTK4 takes it from the same files); other platforms (macOS and Windows icons are bundle and resource matters for packaging, not this); a release package that installs the files itself.
+
+
+#### W67 — The cursor goes with what is being moved
+
+The purple cursor is what the spectral slice and the formants are read at. While a boundary or a landmark is being moved it goes with it, so the readouts are those at exactly the time being decided. **Decided 2026-11-19.**
+
+- **A boundary** (dragged or nudged): the cursor is on the boundary held, **start or end**. The white mark is the selected interval's **other** edge, so its extent stays in view (`EndMark.edge`, `tiers/endmark.ts`). A boundary that is not one of the selected interval's edges takes the cursor but no mark. The zoom and the view do not change.
+- **A landmark** (dragged or nudged): the cursor is on it.
+- **Letting go** leaves the cursor there. A drag that is dropped (Escape, or no change) puts the cursor and the mark back where they were.
+- **The drag snaps** to where the cursor was when the handle was taken, not to the cursor that then follows the handle (that would hold the handle to its last place).
+- **The readouts follow at most every 100 ms** while held, and always end on the last place (a leading and trailing throttle); a plain cursor move still waits 120 ms for the cursor to rest.
+- **Not done:** a client cache of slices (its own step); the cursor going to a landmark when it is only selected; the audio.
+
+#### W68 — Slices are remembered by the page
+
+A spectral slice, and the formants, which are its peaks, are a pure function of the recording, the time, the window, the representation and the LPC order. The page (`api/client.ts` `spectralSlice`) keeps the answers in a bounded least-recently-used memory (`api/memo.ts`) and does not ask the service again for one it has had. **Decided 2026-11-19.**
+
+- **Key:** all of item, time, window, representation, LPC order, in a fixed order; a different window or order is a different slice. Holds the promise, so two asks at once share one request; a failed ask (including "the window runs off the signal") is forgotten.
+- **Size:** 300 answers (about a hundred positions at three curves each).
+- **Emptied** whenever the session changes (sign-in, sign-out, expiry), so the next person in a cloud page never sees the last one's slices.
+- **No invalidation:** the audio of a recording is not changed by anything the page does (only annotations are). A file replaced on disk under an open page is seen again on reload.
+- **Where it was not:** the Go orchestrator forwards the request unchanged; `xkl-ws` caches the decoded audio and layer results, not slices, and hashes the file on each slice request (not changed here).
+- **Measured** (the desktop check, a 4 s file, through the shell, orchestrator and `xkl-ws`): 3 to 9 ms a slice. So the gain on a short file is small; it grows with the file (the hash and the analysis) and with the number of curves asked for at once. The 100 ms refresh limit of W67 stands.
+
 ---
 
 ---
@@ -1353,7 +1406,7 @@ Decide before the code that depends on them, not before v1 starts.
 | ~~**O3**~~ | ~~Full-text search engine for W11.~~ **Resolved by W35 and W40:** no SQL; `tiny-finder-ws` keeps a bbolt trigram index. | — |
 | ~~**O4**~~ | ~~Whether the hosted deployment is private or public.~~ **Resolved by W44:** sign-up is by allow-list; public open sign-up remains a later decision. | — |
 | **O5** | `nb-ws-collaboration.md` §3 (v2 sharing and merge) remains open in full. W8 is what keeps it *possible*; none of it is scheduled. | v2 |
-| **O6** | **A user settings file** (`~/.config/mxklab/config.yaml`, YAML, read into a struct like the annotation schema, W55): **the UI zoom and the UI font size must be settable there**, so a person on a screen that does not scale can choose what suits them instead of the automatic zoom (`desktop/windowsize.go`, `-zoom`) and so the choice is kept between runs. The command-line flags `-zoom` and `-size` stay and win over the file; the file wins over the automatic value. Also candidates for it: **autosave** (opt-in, W60), the default save choice (replace or copy, now remembered per recording in the page's local storage), the same-instant tolerance of W55 (as a preference, with the schema able to override it), the title bar's size (follows the zoom now). Adjusting the zoom while the window is open (Ctrl + and -) goes with it. | the zoom/size flags becoming a lasting choice; the settings page |
+| **O6** | **A user settings file** (`~/.config/mxklab/config.yaml`, YAML, read into a struct like the annotation schema, W55): **the UI zoom and the UI font size must be settable there**, so a person on a screen that does not scale can choose what suits them instead of the automatic zoom (`desktop/windowsize.go`, `-zoom`) and so the choice is kept between runs. The command-line flags `-zoom` and `-size` stay and win over the file; the file wins over the automatic value. Also candidates for it: **autosave** (opt-in; done in W65, the file now exists with that one key), the default save choice (replace or copy, now remembered per recording in the page's local storage), the same-instant tolerance of W55 (as a preference, with the schema able to override it), the title bar's size (follows the zoom now). Adjusting the zoom while the window is open (Ctrl + and -) goes with it. | the zoom/size flags becoming a lasting choice; the settings page |
 
 ## 4. Deferred, deliberately
 

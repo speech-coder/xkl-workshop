@@ -5,6 +5,7 @@
 	import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
 	import { checkContain, unreadableRules, type CLane } from '$lib/tiers/contain';
 	import { landmarkRoom } from '$lib/tiers/landmarks';
+	import { autosaveTarget, NO_AUTOSAVE } from '$lib/tiers/autosave';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
 	import { resolveTierName } from '$lib/tiers/names';
@@ -44,7 +45,7 @@
 		type Ref
 	} from '$lib/tiers/edits';
 	import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
-	import { endMarkAfterMove, followInterval, type EndMark } from '$lib/tiers/endmark';
+	import { endMarkAfterMove, followInterval, otherOf, type EndMark } from '$lib/tiers/endmark';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
 	import { envelopeFlags, envelopeMode, type EnvelopeMode } from '$lib/spectrum/plot';
 	import SpectrogramLane from '$lib/components/SpectrogramLane.svelte';
@@ -77,6 +78,7 @@
 		ApiError,
 		audioUrl,
 		listCorpus,
+		userSettings,
 		sliceWindowFits,
 		spectralSlice,
 		tiersFor,
@@ -501,11 +503,45 @@
 
 	/** A boundary being dragged, and the boundaries of other lanes that go with it, shown where they will be. */
 	let dragging = $state<{ item: number; bound: number; sample: number; links: Link[] } | null>(null);
-	function dragBoundary(item: number, bd: Boundary | null, sample: number) {
-		if (!bd) dragging = null;
-		else if (dragging && dragging.item === item && dragging.bound === bd.bound) dragging = { ...dragging, sample };
-		else dragging = { item, bound: bd.bound, sample, links: linksFor(item, bd.bound) };
+	function dragBoundary(item: number, bd: Boundary | null, sample: number, alone = false) {
+		const links = alone || !bd ? [] : linksFor(item, bd.bound);
+		if (!bd) {
+			dragging = null;
+			restoreCursor();
+		} else {
+			dragging = { item, bound: bd.bound, sample, links };
+			holdCursor();
+			followBoundary(item, bd.bound, sample, true);
+		}
 	}
+	// The purple cursor goes with what is being moved, so the spectral slice and the formants are those at the
+	// boundary (or landmark) as it moves; the white mark shows the interval's other edge. Letting go keeps them
+	// there; a drag that is dropped puts the cursor and the mark back.
+	let beforeHold: { cursor: number | null; mark: EndMark | null } | null = null;
+	function holdCursor() {
+		beforeHold ??= { cursor: cursorSample, mark: intervalEnd };
+	}
+	function restoreCursor() {
+		const b = beforeHold;
+		beforeHold = null;
+		if (!b) return;
+		intervalEnd = b.mark;
+		if (b.cursor !== null) seek(b.cursor);
+	}
+	/** The cursor to `sample`, where boundary `bound` of lane `item` is; the mark too if it is an edge of the selected interval. */
+	function followBoundary(item: number, bound: number, sample: number, live: boolean) {
+		const ref = selectedRef;
+		let mark: EndMark | null = null;
+		if (ref && ref.item === item) {
+			const at = Number(ref.id.split(':').pop());
+			const iv = labelTiers.find((t) => t.item === item)?.intervals.find((x) => x.id === ref.id);
+			if (iv && bound === at - 1) mark = { start: sample, end: iv.end_sample };
+			else if (iv && bound === at) mark = { start: iv.start_sample, end: sample, edge: 'end' };
+		}
+		intervalEnd = mark;
+		seek(sample, live);
+	}
+
 	/** The lane's boundaries, with those that go with a drag in another lane at the dragged place. */
 	function shownBoundaries(tier: { item: number; boundaries: Boundary[] }): Boundary[] {
 		if (editLane === tier.item) {
@@ -528,11 +564,11 @@
 	 * A boundary put at `sample` in a tier of the level on screen, and with it the boundaries of other lanes
 	 * that are at the same instant (tiers/links.ts): all to the one time, as one step to undo.
 	 */
-	function moveTierBoundary(item: number, bound: number, sample: number) {
+	function moveTierBoundary(item: number, bound: number, sample: number, alone = false) {
 		const set = tierSets[tierSetIndex];
 		if (!set || saving || !timeline.sampleRate) return;
 		const rate = timeline.sampleRate;
-		const group = [{ item, bound }, ...linksFor(item, bound)];
+		const group = [{ item, bound }, ...(alone ? [] : linksFor(item, bound))];
 		const moves = group.flatMap((g) => {
 			const original = set.tiers.find((t) => t.item === g.item)?.intervals[g.bound - 1]?.t1_s;
 			if (original === undefined) return [];
@@ -542,6 +578,8 @@
 		});
 		if (moves.length === 0) return;
 		edits = moveBoundaries(edits, moves);
+		beforeHold = null; // the move is made: the cursor stays where it went
+		followBoundary(item, bound, sample, false);
 	}
 
 	// Landmarks. One is selected by clicking its tick; in the lane being edited it then has a handle, and F2 types over
@@ -579,6 +617,8 @@
 		const rate = timeline.sampleRate;
 		const t = sample === Math.round(original * rate) ? original : sample / rate;
 		edits = movePoint(edits, { source: set.source, item, index }, original, t);
+		beforeHold = null;
+		seek(sample);
 	}
 
 	function commitLandmarkLabel(item: number, index: number, text: string) {
@@ -621,7 +661,7 @@
 		askWhere = source;
 	}
 
-	async function saveTo(source: string, mode: SaveMode, overwriteOk = false) {
+	async function saveTo(source: string, mode: SaveMode, overwriteOk = false, andTheRest = true) {
 		const item = selected;
 		if (!item || saving) return;
 		// A copy is written over an earlier copy of the same file. The lanes may be showing the original, not
@@ -652,8 +692,55 @@
 			saving = false;
 		}
 		// Edits in another file wait their turn: after `saving` is cleared, which the next save needs.
-		if (saved && dirty) await saveEdits();
+		// (An autosave leaves it: the next file is the effect's to take if its destination is settled, never a question.)
+		if (saved && dirty && andTheRest) await saveEdits();
 	}
+
+	// Autosave (the settings file, opt-in): a while after the last change, and only where the destination is already
+	// settled (tiers/autosave.ts), never while something is half done or a question is open. A save that failed is not
+	// tried again until something changes, or it would fail every few seconds for ever.
+	let autosave = $state(NO_AUTOSAVE);
+	let settingsError = $state<string | null>(null);
+	let autosaveFailedFor: unknown = null;
+	// Read at the start and whenever the window is come back to, so a change to the file needs no restart.
+	function loadSettings() {
+		void userSettings().then((r) => {
+			if (!r) return;
+			autosave = r.settings.autosave;
+			settingsError = r.error ?? null;
+		});
+	}
+	$effect(() => {
+		loadSettings();
+		window.addEventListener('focus', loadSettings);
+		return () => window.removeEventListener('focus', loadSettings);
+	});
+	$effect(() => {
+		const cfg = autosave;
+		const e = edits;
+		const item = selected;
+		const busy =
+			saving ||
+			editingId !== null ||
+			editingPoint ||
+			dragging !== null ||
+			askWhere !== null ||
+			askDiscard !== null ||
+			askOverwrite !== null ||
+			askClose;
+		if (!cfg.enabled || !item || !dirty || busy || e === autosaveFailedFor) return;
+		const target = autosaveTarget(
+			sourcesEdited(e),
+			rememberedMode(item),
+			tierSets.map((x) => x.source)
+		);
+		if (!target) return;
+		const timer = setTimeout(async () => {
+			await saveTo(target.source, target.mode, false, false);
+			if (saveNote?.failed) autosaveFailedFor = edits;
+		}, cfg.seconds * 1000);
+		return () => clearTimeout(timer);
+	});
 
 	/** Choosing another recording with edits unsaved asks first; the list is put back where it was. */
 	function chooseRecording(next: string, select: HTMLSelectElement) {
@@ -1294,7 +1381,11 @@
 	let sliceTimer: ReturnType<typeof setTimeout> | null = null;
 	let sliceToken = 0;
 
-	function seek(sample: number) {
+	/** While a boundary or landmark is being held, the readouts follow at most this often (and always end on the last place). */
+	const LIVE_SLICE_MS = 100;
+	let lastSliceAt = 0;
+
+	function seek(sample: number, live = false) {
 		cursorSample = sample;
 		if (!selected) return;
 
@@ -1313,7 +1404,8 @@
 		}
 
 		if (sliceTimer !== null) clearTimeout(sliceTimer);
-		sliceTimer = setTimeout(() => requestSlice(sample), 120);
+		const wait = live ? Math.max(0, LIVE_SLICE_MS - (performance.now() - lastSliceAt)) : 120;
+		sliceTimer = setTimeout(() => requestSlice(sample), wait);
 	}
 
 	async function requestSlice(sample: number) {
@@ -1322,6 +1414,7 @@
 		// a slow early request would overwrite a fast later one and the
 		// readout would disagree with the cursor.
 		const token = ++sliceToken;
+		lastSliceAt = performance.now();
 		const ms = sampleToMs(timeline, sample);
 		const want = (representation: string, extra: Record<string, unknown> = {}) =>
 			spectralSlice(selected!, ms, {
@@ -1425,7 +1518,7 @@
 					onTrackWidth={setLaneWidth}
 					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
 					{cursorSample}
-					endSample={intervalEnd?.end ?? null}
+					endSample={intervalEnd ? otherOf(intervalEnd) : null}
 					{selectionStart}
 					{selectionEnd}
 				/>
@@ -1435,7 +1528,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
-					endSample={intervalEnd?.end ?? null}
+					endSample={intervalEnd ? otherOf(intervalEnd) : null}
 					gutter="{GUTTER_PX}px"
 					themeKey={drawKey}
 					rangeDb={gramRangeDb}
@@ -1446,7 +1539,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
-					endSample={intervalEnd?.end ?? null}
+					endSample={intervalEnd ? otherOf(intervalEnd) : null}
 					gutter="{GUTTER_PX}px"
 				/>
 
@@ -1456,7 +1549,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
-					endSample={intervalEnd?.end ?? null}
+					endSample={intervalEnd ? otherOf(intervalEnd) : null}
 					gutter="{GUTTER_PX}px"
 					unit="dB"
 					themeKey={drawKey}
@@ -1474,7 +1567,7 @@
 					{timeline}
 					width={laneWidth}
 					{cursorSample}
-					endSample={intervalEnd?.end ?? null}
+					endSample={intervalEnd ? otherOf(intervalEnd) : null}
 					gutter="{GUTTER_PX}px"
 					unit="Hz"
 					gapBelow={0}
@@ -1509,6 +1602,12 @@
 								<strong>{editCount(edits)} unsaved {editCount(edits) === 1 ? 'edit' : 'edits'}</strong>
 							{:else}
 								No changes
+							{/if}
+							{#if autosave.enabled}
+								· <span title="Saves {autosave.seconds} s after the last change, where it was already settled how to save this recording">autosave on</span>
+							{/if}
+							{#if settingsError}
+								· <span class="outside" title={settingsError}>settings file not used</span>
 							{/if}
 							{#if unreadable.length}
 								· <span class="outside" title="The schema's contain rules number {unreadable.map((i) => i + 1).join(', ')}">
@@ -1546,7 +1645,7 @@
 								intervals={tier.intervals}
 								{timeline}
 								{cursorSample}
-								endSample={intervalEnd?.end ?? null}
+								endSample={intervalEnd ? otherOf(intervalEnd) : null}
 								gutter="{GUTTER_PX}px"
 								flushTop={i > 0}
 								flushBottom={i < labelTiers.length - 1}
@@ -1575,11 +1674,11 @@
 								onEditCancel={() => (editingId = null)}
 								boundaries={shownBoundaries(tier)}
 								roomFor={roomOfBoundary(tier.item)}
-								onBoundaryDrag={(bd, sample) => dragBoundary(tier.item, bd, sample)}
+								onBoundaryDrag={(bd, sample, alone) => dragBoundary(tier.item, bd, sample, alone)}
 								locked={saving || editingId !== null}
 								editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
 								onChooseEdit={() => chooseEditLane(tier.item)}
-								onBoundaryMove={(bd, sample) => moveTierBoundary(tier.item, bd.bound, sample)}
+								onBoundaryMove={(bd, sample, alone) => moveTierBoundary(tier.item, bd.bound, sample, alone)}
 							/>
 						{/each}
 					</div>
@@ -1598,7 +1697,7 @@
 								{timeline}
 								width={laneWidth}
 								{cursorSample}
-								endSample={intervalEnd?.end ?? null}
+								endSample={intervalEnd ? otherOf(intervalEnd) : null}
 								gutter="{GUTTER_PX}px"
 								themeKey={drawKey}
 								flushTop={i > 0}
@@ -1618,6 +1717,11 @@
 								selection={editLane === tier.item ? landmarkSelection(tier) : null}
 								editingLabel={editingPoint && selectedPoint?.item === tier.item}
 								onPointMove={(sample) => selectedPoint && moveLandmark(selectedPoint.item, selectedPoint.index, sample)}
+								onPointDrag={(sample) => {
+									if (sample === null) return restoreCursor();
+									holdCursor();
+									seek(sample, true);
+								}}
 								onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
 								onEditCancel={() => (editingPoint = false)}
 							/>

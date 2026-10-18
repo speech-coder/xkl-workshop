@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { frameIndexAt, sliceWindowFits, withLists, saveTiers, type TierSet } from './client';
+import { frameIndexAt, sliceWindowFits, withLists, saveTiers, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -129,5 +129,76 @@ describe('saveTiers', () => {
 		await expect(saveTiers('a', 'a.TextGrid', 'replace', [{ item: 1, index: 9, text: 'x' }])).rejects.toThrow(
 			/422.*not saved.*no interval 9/
 		);
+	});
+});
+
+describe('spectralSlice memory', () => {
+	const answer = (n: number) =>
+		new Response(JSON.stringify({ _manifest: { pcm_sample_rate: 16000, t0_samples: n, representation: 'smoothed' }, f0_hz: 0, rms_db: 0, peaks: [], spectrum: [n] }), {
+			status: 200
+		});
+	function serve() {
+		let n = 0;
+		const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(answer(++n)));
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	}
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		clearSliceCache();
+	});
+
+	it('asks the service once for the same slice, and sends what it always sent', async () => {
+		const f = serve();
+		const a = await spectralSlice('spk/a', 1400.25, { window_ms: 25.6, representation: 'smoothed' });
+		const b = await spectralSlice('spk/a', 1400.25, { window_ms: 25.6, representation: 'smoothed' });
+		expect(f).toHaveBeenCalledTimes(1);
+		expect(b).toBe(a);
+		const [url, init] = f.mock.calls[0];
+		expect(url).toBe('/api/spectral-slice');
+		expect(JSON.parse(init.body)).toEqual({ item: 'spk/a', t0_ms: 1400.25, window_ms: 25.6, representation: 'smoothed' });
+	});
+
+	it('asks again when anything the slice depends on differs', async () => {
+		const f = serve();
+		const base = { window_ms: 25.6, representation: 'lpc', lpc_coefficients: 14 };
+		await spectralSlice('spk/a', 100, base);
+		for (const [item, t, o] of [
+			['spk/b', 100, base],
+			['spk/a', 100.001, base],
+			['spk/a', 100, { ...base, window_ms: 12.8 }],
+			['spk/a', 100, { ...base, representation: 'dft' }],
+			['spk/a', 100, { ...base, lpc_coefficients: 12 }]
+		] as const) {
+			const before = f.mock.calls.length;
+			await spectralSlice(item, t, o);
+			expect(f.mock.calls.length, JSON.stringify([item, t, o])).toBe(before + 1);
+		}
+	});
+
+	it('does not keep a refusal: the same ask is made again', async () => {
+		const f = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'window runs off the signal' }), { status: 400 }))
+			.mockResolvedValue(answer(1));
+		vi.stubGlobal('fetch', f);
+		await expect(spectralSlice('a', 5)).rejects.toThrow(/400/);
+		await Promise.resolve();
+		await expect(spectralSlice('a', 5)).resolves.toBeTruthy();
+		expect(f).toHaveBeenCalledTimes(2);
+	});
+
+	it('can be emptied', async () => {
+		const f = serve();
+		await spectralSlice('a', 5);
+		clearSliceCache();
+		await spectralSlice('a', 5);
+		expect(f).toHaveBeenCalledTimes(2);
+	});
+
+	it('keys on every option, in a fixed order, and a missing one is not a given one', () => {
+		expect(sliceKey('a', 1, { representation: 'x', window_ms: 2 })).toBe(sliceKey('a', 1, { window_ms: 2, representation: 'x' }));
+		expect(sliceKey('a', 1, {})).toBe(sliceKey('a', 1, { window_ms: undefined }));
+		expect(sliceKey('a', 1, {})).not.toBe(sliceKey('a', 1, { window_ms: 0 }));
 	});
 });

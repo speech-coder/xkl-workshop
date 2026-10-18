@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=mxklab
+GenericName=Speech analysis
+Comment=Annotate and analyse speech recordings
+Exec=@EXEC@
+Icon=mxklab
+Terminal=false
+Categories=AudioVideo;Audio;Science;
+StartupWMClass=org.wails.mxklab
