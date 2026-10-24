@@ -21,6 +21,7 @@
 		body = '',
 		choices,
 		note = '',
+		cancelPrimary = false,
 		onChoose = (_value: string) => {},
 		onClose = () => {}
 	}: {
@@ -30,6 +31,8 @@
 		choices: Choice[];
 		/** Small print under the buttons. */
 		note?: string;
+		/** The built-in Cancel is the answer with the focus and the accent, for a question whose safe answer is to do nothing. */
+		cancelPrimary?: boolean;
 		onChoose?: (value: string) => void;
 		onClose?: () => void;
 	} = $props();
@@ -64,7 +67,7 @@
 				{#if c.hint}<span class="hint">{c.hint}</span>{/if}
 			</button>
 		{/each}
-		<button type="button" class="cancel" data-choice="cancel" onclick={onClose}>Cancel</button>
+		<button type="button" class="cancel" class:primary={cancelPrimary} data-choice="cancel" onclick={onClose}>Cancel</button>
 	</div>
 	{#if note}<p class="note">{note}</p>{/if}
 </dialog>

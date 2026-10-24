@@ -72,3 +72,30 @@ describe('ChoiceDialog', () => {
 		expect(dialog.querySelector('button.primary')!.getAttribute('data-choice')).toBe('copy');
 	});
 });
+
+describe('ChoiceDialog cancelPrimary', () => {
+	const open = (cancelPrimary: boolean) => {
+		document.body.innerHTML = '';
+		mounted.push(
+			mount(ChoiceDialog, {
+				target: document.body,
+				props: { open: true, title: 'Replace?', choices: [{ value: 'go', label: 'Go' }], cancelPrimary, onChoose: () => {}, onClose: () => {} }
+			})
+		);
+		flushSync();
+		return document.querySelector('dialog') as HTMLDialogElement;
+	};
+
+	it('makes the built-in Cancel the focused, accented answer, and is still the only Cancel', () => {
+		const dialog = open(true);
+		expect(dialog.querySelectorAll('[data-choice=cancel]').length).toBe(1);
+		const cancel = dialog.querySelector('[data-choice=cancel]') as HTMLElement;
+		expect(cancel.classList.contains('primary')).toBe(true);
+		expect(document.activeElement).toBe(cancel);
+	});
+
+	it('is off by default: Cancel is not the accented one', () => {
+		const cancel = open(false).querySelector('[data-choice=cancel]') as HTMLElement;
+		expect(cancel.classList.contains('primary')).toBe(false);
+	});
+});

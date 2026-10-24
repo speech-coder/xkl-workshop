@@ -429,7 +429,10 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	if rerr != nil {
 		out.RulesError = rerr.Error()
 	} else {
-		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}}
+		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}, EmptyMeans: []emptyMean{}}
+		for _, m := range rules.EmptyMeans {
+			lr.EmptyMeans = append(lr.EmptyMeans, emptyMean{Lane: m.Lane, Means: m.Means})
+		}
 		for _, c := range rules.Contains {
 			cr := containRule{Child: c.Child, Parent: c.Parent, ChildLabel: c.ChildLabel, ParentLabel: c.ParentLabel}
 			if c.SlackMs != nil {
@@ -460,6 +463,13 @@ type linkRules struct {
 	Bases         map[string]string `json:"bases"`
 	// Contain is what must be inside what (annotation.Contain), for the page to check as edits are made.
 	Contain []containRule `json:"contain"`
+	// EmptyMeans names what an empty interval is in a lane (annotation.EmptyMeans), the first match winning.
+	EmptyMeans []emptyMean `json:"empty_means"`
+}
+
+type emptyMean struct {
+	Lane  string `json:"lane"`
+	Means string `json:"means"`
 }
 
 type containRule struct {

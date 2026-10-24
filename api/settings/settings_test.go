@@ -81,3 +81,46 @@ func TestLoadReadsTheFileAndReportsOneThatIsWrong(t *testing.T) {
 		t.Fatal("a folder read as settings")
 	}
 }
+
+func TestUISizeIsNotChosenUntilTheFileSaysSo(t *testing.T) {
+	s, err := Parse(nil, "c.yaml")
+	if err != nil || s.UI.Zoom != 0 || s.UI.FontSize != 0 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	s, err = Parse([]byte("ui:\n  zoom: 1.5\n  font_size: 18\n"), "c.yaml")
+	if err != nil || s.UI.Zoom != 1.5 || s.UI.FontSize != 18 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	// each alone leaves the other not chosen
+	s, err = Parse([]byte("ui:\n  zoom: 2\n"), "c.yaml")
+	if err != nil || s.UI.Zoom != 2 || s.UI.FontSize != 0 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	s, err = Parse([]byte("ui:\n  font_size: 20\n"), "c.yaml")
+	if err != nil || s.UI.Zoom != 0 || s.UI.FontSize != 20 {
+		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+func TestUISizeOutOfRangeOrMisspeltIsAnError(t *testing.T) {
+	for in, want := range map[string]string{
+		"ui:\n  zoom: 0.4\n":      "ui.zoom",
+		"ui:\n  zoom: 4.5\n":      "ui.zoom",
+		"ui:\n  zoom: -1\n":       "ui.zoom",
+		"ui:\n  font_size: 7\n":   "ui.font_size",
+		"ui:\n  font_size: 33\n":  "ui.font_size",
+		"ui:\n  font_size: -12\n": "ui.font_size",
+		"ui:\n  fontsize: 12\n":   "fontsize",
+	} {
+		s, err := Parse([]byte(in), "c.yaml")
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "c.yaml") || s != Defaults() {
+			t.Errorf("%q: %+v %v", in, s, err)
+		}
+	}
+	// the limits themselves are allowed
+	for _, in := range []string{"ui:\n  zoom: 0.5\n", "ui:\n  zoom: 4\n", "ui:\n  font_size: 8\n", "ui:\n  font_size: 32\n"} {
+		if _, err := Parse([]byte(in), "c.yaml"); err != nil {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}

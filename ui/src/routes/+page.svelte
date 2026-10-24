@@ -4,7 +4,7 @@
 	import TierLane, { type Boundary } from '$lib/components/TierLane.svelte';
 	import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
 	import { checkContain, unreadableRules, type CLane } from '$lib/tiers/contain';
-	import { landmarkRoom } from '$lib/tiers/landmarks';
+	import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
 	import { autosaveTarget, NO_AUTOSAVE } from '$lib/tiers/autosave';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
@@ -19,17 +19,21 @@
 	import DetailLane from '$lib/components/DetailLane.svelte';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import GoToTime from '$lib/components/GoToTime.svelte';
+	import SearchBar from '$lib/components/SearchBar.svelte';
+	import { findMatches, compile, matchKey, noQuery, position, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
+	import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
+	import { applyDelete, linkedChoices, planDelete, promptFor, type DeleteContext, type DeletePick, type DeletePlan } from '$lib/tiers/remove';
 	import ChoiceDialog from '$lib/components/ChoiceDialog.svelte';
 	import {
 		noEdits,
 		setLabel,
+		setLabels,
 		undo as undoEdit,
 		redo as redoEdit,
 		canUndo,
 		canRedo,
 		labelOf,
 		isEdited,
-		boundOf,
 		isMoved,
 		moveBoundaries,
 		movePoint,
@@ -42,6 +46,15 @@
 		saveModeFor,
 		copyName,
 		isEditedCopy,
+		labelProblem,
+		liveIntervals,
+		insertPoint,
+		insertedPoints,
+		inTimeOrder,
+		nextInsertIndex,
+		nameInserted,
+		cancelInserted,
+		isDeleted,
 		type Ref
 	} from '$lib/tiers/edits';
 	import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
@@ -63,6 +76,9 @@
 	} from '$lib/timeline/keys';
 	import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
 	import { onFontsLoaded } from '$lib/theme/fonts';
+	import { latestOnly } from '$lib/api/latest';
+	import { emptyName, emptyWord } from '$lib/tiers/empty';
+	import { applyFontSize } from '$lib/theme/fontsize';
 	import {
 		clampScroll,
 		clampZoom,
@@ -223,6 +239,17 @@
 	/** The landmark selected in a point lane (the file's tier and point numbers), and whether its label is being typed over. */
 	let selectedPoint = $state<{ item: number; index: number } | null>(null);
 	let editingPoint = $state(false);
+	// A landmark added and not yet saved is selected by its number below zero. When the addition is gone (undone, or
+	// saved, which gives it a number of the file's), the selection is of nothing, and an F2 or Delete must not act on it.
+	$effect(() => {
+		const sel = selectedPoint;
+		if (!sel || sel.index >= 0) return;
+		const set = tierSets[tierSetIndex];
+		if (!set || !insertedPoints(edits, set.source, sel.item).some((a) => a.index === sel.index)) {
+			selectedPoint = null;
+			editingPoint = false;
+		}
+	});
 	// Which landmark is selected means something only in the level it was picked in: another level's file may
 	// have a point with the same tier and index.
 	$effect(() => {
@@ -436,7 +463,7 @@
 		}
 		const lane = labelTiers.find((t) => t.name === name);
 		const sel = intervalEnd;
-		const iv = lane && sel ? lane.intervals.find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined;
+		const iv = lane && sel ? [...lane.intervals, ...lane.empties].find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined;
 		if (!iv || !lane) {
 			saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
 			return;
@@ -533,22 +560,21 @@
 		const ref = selectedRef;
 		let mark: EndMark | null = null;
 		if (ref && ref.item === item) {
-			const at = Number(ref.id.split(':').pop());
-			const iv = labelTiers.find((t) => t.item === item)?.intervals.find((x) => x.id === ref.id);
-			if (iv && bound === at - 1) mark = { start: sample, end: iv.end_sample };
-			else if (iv && bound === at) mark = { start: iv.start_sample, end: sample, edge: 'end' };
+			const iv = shownIntervals(labelTiers.find((t) => t.item === item)).find((x) => x.id === ref.id);
+			if (iv && bound === iv.startBound) mark = { start: sample, end: iv.end_sample };
+			else if (iv && bound === iv.endBound) mark = { start: iv.start_sample, end: sample, edge: 'end' };
 		}
 		intervalEnd = mark;
 		seek(sample, live);
 	}
 
 	/** The lane's boundaries, with those that go with a drag in another lane at the dragged place. */
-	function shownBoundaries(tier: { item: number; boundaries: Boundary[] }): Boundary[] {
+	function shownBoundaries(tier: { item: number; boundaries: Boundary[]; intervals?: { id: string; startBound: number | null; endBound: number | null }[]; empties?: { id: string; startBound: number | null; endBound: number | null }[] }): Boundary[] {
 		if (editLane === tier.item) {
 			// Only the two boundaries of the selected interval are tab stops: hundreds of them would make the
 			// Tab key useless, and the interval the reader is at is where they want to be (select one by keys).
-			const at = selectedRef?.item === tier.item ? Number(selectedRef.id.split(':').pop()) : NaN;
-			return tier.boundaries.map((b) => (b.bound === at - 1 || b.bound === at ? { ...b, reachable: true } : b));
+			const sel = selectedRef?.item === tier.item ? [...(tier.intervals ?? []), ...(tier.empties ?? [])].find((x) => x.id === selectedRef!.id) : undefined;
+			return tier.boundaries.map((b) => (sel && (b.bound === sel.startBound || b.bound === sel.endBound) ? { ...b, reachable: true } : b));
 		}
 		// A lane that is not being edited has no handles, but shows what changed in it, and what goes with a drag.
 		const d = dragging;
@@ -584,18 +610,19 @@
 
 	// Landmarks. One is selected by clicking its tick; in the lane being edited it then has a handle, and F2 types over
 	// its label. How far it may go is its neighbours' and the containment rules' (tiers/landmarks.ts).
-	function selectLandmark(tier: { item: number; points: { t_s: number }[] }, sample: number) {
+	function selectLandmark(tier: { item: number; points: { index: number; t_s: number }[] }, sample: number) {
 		const rate = timeline.sampleRate;
-		const k = tier.points.findIndex((p) => Math.round(p.t_s * rate) === sample);
-		selectedPoint = k < 0 ? null : { item: tier.item, index: k + 1 };
+		const p = tier.points.find((x) => Math.round(x.t_s * rate) === sample);
+		selectedPoint = p ? { item: tier.item, index: p.index } : null;
 		selectedRef = null;
 		editingPoint = false;
 		if (editMode) chooseEditLane(tier.item);
 	}
 
-	function landmarkSelection(tier: { item: number; name: string; points: { t_s: number; text: string }[] }) {
+	function landmarkSelection(tier: { item: number; name: string; points: { index: number; t_s: number; text: string }[] }) {
 		const sel = selectedPoint;
-		const p = sel && sel.item === tier.item ? tier.points[sel.index - 1] : undefined;
+		const at = sel && sel.item === tier.item ? tier.points.findIndex((x) => x.index === sel.index) : -1;
+		const p = at >= 0 ? tier.points[at] : undefined;
 		const set = tierSets[tierSetIndex];
 		if (!sel || !p || !set || !timeline.sampleRate) return null;
 		const rate = timeline.sampleRate;
@@ -603,7 +630,7 @@
 			rules: linkRules,
 			lanes: containLanes,
 			lane: tier.name,
-			index: sel.index - 1,
+			index: at,
 			sampleRate: rate,
 			endSample: Math.round(set.xmax_s * rate)
 		});
@@ -612,10 +639,11 @@
 
 	function moveLandmark(item: number, index: number, sample: number) {
 		const set = tierSets[tierSetIndex];
-		const original = set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.t_s;
+		// a landmark that was added has no place in the file: its own is where it is now
+		const original = index < 0 ? 0 : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.t_s;
 		if (!set || original === undefined || saving || !timeline.sampleRate) return;
 		const rate = timeline.sampleRate;
-		const t = sample === Math.round(original * rate) ? original : sample / rate;
+		const t = index > 0 && sample === Math.round(original * rate) ? original : sample / rate;
 		edits = movePoint(edits, { source: set.source, item, index }, original, t);
 		beforeHold = null;
 		seek(sample);
@@ -623,9 +651,30 @@
 
 	function commitLandmarkLabel(item: number, index: number, text: string) {
 		const set = tierSets[tierSetIndex];
-		const original = set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.text;
+		const original = index < 0 ? '' : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.text;
 		editingPoint = false;
-		if (set && original !== undefined && !saving) edits = setLabel(edits, { source: set.source, item, index }, original, text);
+		if (!set || original === undefined || saving) return;
+		const ref = { source: set.source, item, index };
+		edits = index < 0 ? nameInserted(edits, ref, text) : setLabel(edits, ref, original, text);
+	}
+
+	/** The name could not be typed because the landmark is out of view: one just added stays, as "?", and the reader is told. */
+	function landmarkLabelUnshown() {
+		editingPoint = false;
+		if (selectedPoint && selectedPoint.index < 0) {
+			saveNote = { text: 'The landmark was added as "?", out of view: scroll to it, click it and press F2 to name it.', failed: false };
+		}
+	}
+
+	/** The name of a landmark just added is dropped (Escape): the landmark goes too. */
+	function cancelLandmarkLabel() {
+		editingPoint = false;
+		const sel = selectedPoint;
+		const set = tierSets[tierSetIndex];
+		if (sel && set && sel.index < 0 && !saving) {
+			edits = cancelInserted(edits, { source: set.source, item: sel.item, index: sel.index });
+			selectedPoint = null;
+		}
 	}
 
 	function undoLabel(redo: boolean) {
@@ -674,7 +723,7 @@
 		saveNote = null;
 		let saved = false;
 		try {
-			const res = await saveTiers(item, source, mode, editsFor(edits, source));
+			const res = await saveTiers(item, source, mode, editsFor(edits, source, tierSets.find((x) => x.source === source)?.tiers ?? []));
 			if (item !== selected) return;
 			const sets = await tiersFor(item);
 			if (item !== selected) return;
@@ -702,11 +751,15 @@
 	let autosave = $state(NO_AUTOSAVE);
 	let settingsError = $state<string | null>(null);
 	let autosaveFailedFor: unknown = null;
-	// Read at the start and whenever the window is come back to, so a change to the file needs no restart.
+	// Read at the start and whenever focus returns to the window, so a change to the file needs no restart.
+	const beginSettingsAsk = latestOnly();
 	function loadSettings() {
+		const current = beginSettingsAsk();
 		void userSettings().then((r) => {
-			if (!r) return;
+			// Focus can come twice in a moment: only the answer to the latest ask is the file as it is now.
+			if (!r || !current()) return;
 			autosave = r.settings.autosave;
+			applyFontSize(r.settings.ui?.font_size ?? 0);
 			settingsError = r.error ?? null;
 		});
 	}
@@ -802,6 +855,11 @@
 	function onKeydown(event: KeyboardEvent) {
 		// Never steal a keystroke aimed at a control. Without this, choosing a
 		// file with the keyboard would zoom the waveform instead.
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (labelTiers.length || pointTiers.length)) {
+			event.preventDefault();
+			openSearch();
+			return;
+		}
 		const el = event.target as HTMLElement | null;
 		if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
 			return;
@@ -821,6 +879,16 @@
 			return;
 		}
 		if (event.altKey) return;
+		if (event.key === 'Insert' && selected && editMode) {
+			event.preventDefault();
+			insertLandmark();
+			return;
+		}
+		if (event.key === 'Delete' && selected && editMode) {
+			event.preventDefault();
+			deleteSelected();
+			return;
+		}
 		if (event.key === 'F2' && selected) {
 			event.preventDefault();
 			editSelected();
@@ -1063,7 +1131,7 @@
 	$effect(() => {
 		const ref = selectedRef;
 		if (!ref) return;
-		const iv = labelTiers.find((t) => t.item === ref.item)?.intervals.find((x) => x.id === ref.id);
+		const iv = shownIntervals(labelTiers.find((t) => t.item === ref.item)).find((x) => x.id === ref.id);
 		const mark = untrack(() => intervalEnd);
 		const cursor = untrack(() => cursorSample);
 		const next = followInterval(mark, cursor, iv ? { start: iv.start_sample, end: iv.end_sample } : null);
@@ -1098,59 +1166,63 @@
 		if (!set || !timeline.sampleRate) return [];
 		const rate = timeline.sampleRate;
 		return set.tiers.map((tier) => {
-			const n = tier.intervals.length;
 			const ref = (index: number) => ({ source: set.source, item: tier.item, index });
-			// Boundary k is the end of interval k and the start of k + 1; where it is now, in seconds.
-			const at = (k: number) => boundOf(edits, ref(k), tier.intervals[k - 1].t1_s);
-			const startS = (i: number) => (i === 1 ? tier.intervals[0].t0_s : at(i - 1));
-			const endS = (i: number) => (i === n ? tier.intervals[n - 1].t1_s : at(i));
+			// The intervals that are left (some may be deleted), where each is now, with the label as edited.
+			const live = liveIntervals(edits, set.source, tier);
+			const shown = (iv: { text: string }) => (iv.text.trim() === '' ? emptyName(emptyWord(linkRules, tier.name)) : iv.text.trim());
+			const interval = (iv: (typeof live)[number], j: number) => {
+				const lref = ref(iv.index);
+				const was = tier.intervals[iv.index - 1];
+				return {
+					// The file's own numbers: which tier, which interval. A save names them, and unlike a
+					// position in this filtered list they do not move when the empty ones are left out.
+					id: `${set.source}:${tier.item}:${iv.index}`,
+					start_sample: Math.round(iv.t0 * rate),
+					end_sample: Math.round(iv.t1 * rate),
+					label: iv.text,
+					// Its label changed, or it was made longer by a deletion next to it.
+					edited: isEdited(edits, lref) || iv.t0 !== was.t0_s || iv.t1 !== was.t1_s,
+					// The boundaries at its two ends, by their numbers in the file; none at the tier's own ends.
+					startBound: j > 0 ? iv.index - 1 : null,
+					endBound: j < live.length - 1 ? live[j + 1].index - 1 : null
+				};
+			};
 			return {
 				name: tier.name,
 				item: tier.item,
-				intervals: tier.intervals.flatMap((iv, k) => {
-					const lref = ref(k + 1);
-					const label = labelOf(edits, lref, iv.text);
-					if (label.trim() === '') return [];
-					return [
-						{
-							// The file's own numbers: which tier, which interval. A save names them, and unlike a
-							// position in this filtered list they do not move when the empty ones are left out.
-							id: `${set.source}:${tier.item}:${k + 1}`,
-							start_sample: Math.round(startS(k + 1) * rate),
-							end_sample: Math.round(endS(k + 1) * rate),
-							label,
-							edited: isEdited(edits, lref)
-						}
-					];
-				}),
-				// Every boundary, the empty intervals' included: how far each may go is up to the intervals
-				// either side of it, drawn or not.
-				boundaries: Array.from({ length: Math.max(n - 1, 0) }, (_, j) => {
-					const k = j + 1;
-					const shown = (i: number) => {
-						const l = labelOf(edits, ref(i), tier.intervals[i - 1].text).trim();
-						return l === '' ? '(empty)' : l;
-					};
+				intervals: live.flatMap((iv, j) => (iv.text.trim() === '' ? [] : [interval(iv, j)])),
+				// The ones with no label: not drawn, except in the lane being edited, where they can be named,
+				// deleted, or have their boundaries moved. They are not annotations, and no rule counts them.
+				empties: live.flatMap((iv, j) => (iv.text.trim() === '' ? [{ ...interval(iv, j), empty: emptyWord(linkRules, tier.name) }] : [])),
+				// Every boundary that is left, the empty intervals' included: how far each may go is up to the
+				// intervals either side of it, drawn or not.
+				boundaries: live.slice(1).map((next, j) => {
+					const prev = live[j];
+					const k = next.index - 1;
 					return {
 						id: `${set.source}:${tier.item}:b${k}`,
 						bound: k,
-						sample: Math.round(at(k) * rate),
-						lo: Math.round(startS(k) * rate) + 1,
-						hi: Math.round(endS(k + 1) * rate) - 1,
+						sample: Math.round(prev.t1 * rate),
+						lo: Math.round(prev.t0 * rate) + 1,
+						hi: Math.round(next.t1 * rate) - 1,
 						moved: isMoved(edits, ref(k)),
-						label: `${shown(k)} and ${shown(k + 1)}`
+						label: `${shown(prev)} and ${shown(next)}`
 					};
 				})
 			};
 		});
 	});
 
-	/** Where every lane's boundaries are now, for finding which ones go together (tiers/links.ts). */
 	/**
-	 * Annotations that break the schema's containment rules (contain.ts) as they stand now, edits included: a
-	 * landmark outside its phone, a phone sticking out of its word. Said in the toolbar, not forbidden: a person
-	 * mid-edit passes through states that are wrong.
+	 * The intervals a lane draws: its labelled ones, and, in Edit mode in the lane being edited, those with no label too, so
+	 * they can be named, deleted, or have their boundaries taken hold of. Nothing else (stepping, search, the rules) sees them.
 	 */
+	function shownIntervals(tier: (typeof labelTiers)[number] | undefined): (typeof labelTiers)[number]['intervals'][number][] {
+		if (!tier) return [];
+		// editLane is null outside Edit mode
+		return editLane === tier.item ? [...tier.intervals, ...tier.empties] : tier.intervals;
+	}
+
 	/** Every lane as the containment rules see it (contain.ts), with the edits made. */
 	let containLanes = $derived.by((): CLane[] => {
 		const rate = timeline.sampleRate;
@@ -1169,6 +1241,11 @@
 			}))
 		];
 	});
+	/**
+	 * Annotations that break the schema's containment rules (contain.ts) as they stand now, edits included: a
+	 * landmark outside its phone, a phone sticking out of its word. Said in the toolbar, not forbidden: a person
+	 * mid-edit passes through states that are wrong.
+	 */
 	let outside = $derived.by(() => {
 		const rules = linkRules;
 		if (!rules?.contain?.length || !timeline.sampleRate) return [];
@@ -1183,6 +1260,7 @@
 		return known ? editLaneRaw : (labelTiers[0]?.item ?? pointTiers[0]?.item ?? null);
 	});
 	const laneName = (item: number | null) => labelTiers.find((t) => t.item === item)?.name ?? pointTiers.find((t) => t.item === item)?.name;
+	/** Where every lane's boundaries are now, for finding which ones go together (tiers/links.ts). */
 	let laneBounds = $derived<LaneBounds[]>(labelTiers.map((t) => ({ name: t.name, item: t.item, bounds: t.boundaries })));
 
 	/**
@@ -1220,16 +1298,331 @@
 			.map((t) => ({
 				...t,
 				// With the edits: where a landmark is now and what it is called, and which are not yet saved.
-				points: t.points.map((p, k) => {
-					const ref = { source: set.source, item: t.item, index: k + 1 };
-					return {
-						t_s: pointOf(edits, ref, p.t_s),
-						text: labelOf(edits, ref, p.text),
-						edited: isEdited(edits, ref) || isPointMoved(edits, ref)
-					};
-				})
+				// The landmarks that are left, each with its number in the file (a deleted one is not here, so the
+				// position in this list is not that number).
+				points: inTimeOrder([
+					...t.points.flatMap((p, k) => {
+						const ref = { source: set.source, item: t.item, index: k + 1 };
+						if (isDeleted(edits, ref)) return [];
+						return [
+							{
+								index: k + 1,
+								t_s: pointOf(edits, ref, p.t_s),
+								text: labelOf(edits, ref, p.text),
+								edited: isEdited(edits, ref) || isPointMoved(edits, ref)
+							}
+						];
+					}),
+					// landmarks added and not yet saved: they have a number of their own, below zero
+					...insertedPoints(edits, set.source, t.item).map((a) => ({ index: a.index, t_s: a.t, text: a.text, edited: true }))
+				])
 			}));
 	});
+
+	// Find in the labels. The query, matches and current place are the page's; SearchBar only shows them.
+	let searchOpen = $state(false);
+	let searchBar = $state<{ focus: () => void } | null>(null);
+	let query = $state(noQuery());
+	let searchZoom = $state(false);
+	let searchNote = $state<string | null>(null);
+
+	/** The text lanes of the level on screen, with the labels as they now read (unsaved edits included). */
+	let searchLanes = $derived.by((): SearchLane[] => [
+		...labelTiers.map((t) => ({
+			name: t.name,
+			item: t.item,
+			kind: 'interval' as const,
+			entries: t.intervals.map((iv) => ({ id: iv.id, label: iv.label, start: iv.start_sample, end: iv.end_sample, index: 0 }))
+		})),
+		...pointTiers.map((t) => ({
+			name: t.name,
+			item: t.item,
+			kind: 'point' as const,
+			entries: t.points.map((p) => ({
+				id: String(p.index),
+				label: p.text,
+				start: Math.round(p.t_s * timeline.sampleRate),
+				end: null,
+				index: p.index
+			}))
+		}))
+	]);
+	// A lane the level on screen does not have is not one to search in.
+	$effect(() => {
+		if (query.lane !== null && !searchLanes.some((l) => l.name === query.lane)) query.lane = null;
+	});
+	let matches = $derived(findMatches(searchLanes, query));
+	let searchProblem = $derived.by(() => {
+		const c = compile(query);
+		return c && !c.ok ? c.error : null;
+	});
+	/** The match the selection is on, if the selected label is one. */
+	let currentKey = $derived(
+		selectedRef
+			? matchKey({ kind: 'interval', item: selectedRef.item, id: selectedRef.id })
+			: selectedPoint
+				? matchKey({ kind: 'point', item: selectedPoint.item, id: String(selectedPoint.index) })
+				: null
+	);
+	$effect(() => {
+		void query.text;
+		void query.caseSensitive;
+		void query.wholeLabel;
+		void query.regex;
+		void query.lane;
+		searchNote = null;
+	});
+
+	function openSearch() {
+		searchOpen = true;
+		queueMicrotask(() => searchBar?.focus());
+	}
+
+	function closeSearch() {
+		searchOpen = false;
+		searchNote = null;
+	}
+
+	/** Select a match as a click on it would, and show it: the cursor goes to its start, so the slice is read there. */
+	function goToMatch(m: Match) {
+		activeTier = m.lane;
+		if (m.kind === 'interval' && m.end !== null) {
+			intervalEnd = { start: m.start, end: m.end };
+			selectedRef = { item: m.item, id: m.id };
+			selectedPoint = null;
+		} else {
+			selectedPoint = { item: m.item, index: m.index };
+			selectedRef = null;
+			intervalEnd = null;
+		}
+		editingPoint = false;
+		if (editMode) chooseEditLane(m.item);
+		let tl = timeline;
+		if (searchZoom) tl = m.end !== null ? zoomToInterval(tl, m.start, m.end, laneWidth) : zoomAroundPoint(tl, m.start, laneWidth);
+		const before: NavState = { timeline, cursorSample: cursorSample ?? 0, selectionStart, selectionEnd };
+		// Not zoomed to it, the view only moves as far as it takes to show the match.
+		applyNav(moveCursorSamples({ ...before, timeline: tl, cursorSample: m.start }, 0, laneWidth), before.cursorSample);
+	}
+
+	// Replace. Only in Edit mode, and only in the lane being edited (the one-lane rule of Edit mode).
+	let replacement = $state('');
+	let askReplace = $state<ReplacePlan | null>(null);
+
+	/** The file's reference to a matched label, and what the file has there. */
+	function labelTarget(m: Match): { ref: Ref; original: string } | null {
+		if (m.kind === 'interval') return labelMeta[m.id] ?? null;
+		const set = tierSets[tierSetIndex];
+		const original = m.index < 0 ? m.label : set?.point_tiers.find((t) => t.item === m.item)?.points[m.index - 1]?.text;
+		return set && original !== undefined ? { ref: { source: set.source, item: m.item, index: m.index }, original } : null;
+	}
+
+	function canReplaceNow(): boolean {
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null;
+	}
+
+	/** Replace in the current match and go on to the next. With no match selected it only goes to the next one. */
+	function replaceOne() {
+		if (!canReplaceNow()) return;
+		const here = matches.find((m) => matchKey(m) === currentKey);
+		if (here) {
+			const text = replaceIn(here.label, query, replacement);
+			const target = labelTarget(here);
+			if (here.item !== editLane) {
+				saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+				return;
+			}
+			if (text !== null && text !== here.label && target) {
+				const problem = labelProblem(text);
+				if (problem) {
+					saveNote = { text: `Not replaced: ${problem}`, failed: true };
+					return;
+				}
+				edits = setLabels(edits, [{ ...target, text }]);
+				saveNote = null;
+			}
+		}
+		stepSearch(1);
+	}
+
+	function replaceAll() {
+		if (!canReplaceNow()) return;
+		const plan = planReplace(matches, query, replacement, editLane);
+		if (plan.changes.length === 0) {
+			const why = plan.invalid > 0 ? `${plan.invalid} would be left invalid: ${plan.invalidWhy}` : plan.otherLanes > 0 ? `the ${plan.otherLanes} ${plan.otherLanes === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it` : 'nothing matches';
+			saveNote = { text: `Nothing to replace in ${laneName(editLane) ?? 'this lane'}: ${why}.`, failed: false };
+			return;
+		}
+		saveNote = null;
+		askReplace = plan;
+	}
+
+	function doReplaceAll() {
+		const plan = askReplace;
+		askReplace = null;
+		if (!plan || saving) return;
+		const items = plan.changes.flatMap((c) => {
+			const t = labelTarget(c.match);
+			return t ? [{ ...t, text: c.text }] : [];
+		});
+		edits = setLabels(edits, items);
+	}
+
+	function replacePrompt(plan: ReplacePlan) {
+		const n = plan.changes.length;
+		const lane = laneName(editLane) ?? 'this lane';
+		const lines = [`In ${lane}, "${query.text}" becomes "${replacement}" in ${n} ${n === 1 ? 'label' : 'labels'}.`];
+		if (plan.otherLanes > 0) lines.push(`${plan.otherLanes} more ${plan.otherLanes === 1 ? 'match is' : 'matches are'} in other lanes and ${plan.otherLanes === 1 ? 'is' : 'are'} not changed: only the lane being edited can be.`);
+		if (plan.invalid > 0) lines.push(`${plan.invalid} would be left invalid (${plan.invalidWhy}) and ${plan.invalid === 1 ? 'is' : 'are'} not changed.`);
+		return lines.join(' ');
+	}
+
+	// Delete. Always asked first; only in Edit mode and only in the lane being edited. An interval goes and the one
+	// before it takes its place (the first: the next); other lanes' boundaries at the same instant are the reader's
+	// to decide on; landmarks inside what goes are named (tiers/remove.ts).
+	let askDelete = $state<{ plan: DeletePlan; otherLanes: number; step: { after: string | null } | null } | null>(null);
+
+	function deleteContext(): DeleteContext | null {
+		const set = tierSets[tierSetIndex];
+		if (!set) return null;
+		return {
+			source: set.source,
+			edits,
+			tiers: set.tiers,
+			emptyWord: (lane) => emptyWord(linkRules, lane),
+			landmarks: pointTiers.map((t) => ({ item: t.item, name: t.name, points: t.points })),
+			linked: (item, bound) => linksFor(item, bound).map((l) => ({ item: l.item, bound: l.bound }))
+		};
+	}
+
+	// Insert a landmark. In Edit mode, in the landmark lane being edited, at the cursor; its name is typed straight
+	// away (Escape drops the landmark again), and a place the rules forbid is refused with the reason.
+	function insertLandmark() {
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null) return;
+		const set = tierSets[tierSetIndex];
+		const lane = pointTiers.find((t) => t.item === editLane);
+		if (!set || !lane) {
+			saveNote = { text: 'Choose a landmark lane to edit first (click its name), then put the cursor where the landmark goes.', failed: false };
+			return;
+		}
+		if (cursorSample === null) {
+			saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+			return;
+		}
+		const rate = timeline.sampleRate;
+		const why = insertProblem({ rules: linkRules, lanes: containLanes, lane: lane.name, sample: cursorSample, sampleRate: rate, endSample: lastSampleInside(set.xmax_s, rate) });
+		if (why) {
+			saveNote = { text: `Not added: ${why}`, failed: true };
+			return;
+		}
+		saveNote = null;
+		const ref = { source: set.source, item: lane.item, index: nextInsertIndex(edits, set.source, lane.item) };
+		edits = insertPoint(edits, ref, cursorSample / rate, '?');
+		selectedRef = null;
+		intervalEnd = null;
+		selectedPoint = { item: lane.item, index: ref.index };
+		editingPoint = true;
+	}
+
+	function canDeleteNow(): boolean {
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null;
+	}
+
+	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
+	function requestDelete(picks: DeletePick[], otherLanes = 0, step: { after: string | null } | null = null) {
+		if (!canDeleteNow()) return;
+		const ctx = deleteContext();
+		if (!ctx) return;
+		const plan = planDelete(ctx, picks);
+		if (plan.targets.length === 0) {
+			saveNote = { text: plan.refused > 0 ? 'Nothing deleted: the last interval of a lane cannot be, nor one that is gone.' : 'Nothing to delete.', failed: false };
+			return;
+		}
+		saveNote = null;
+		askDelete = { plan, otherLanes, step };
+	}
+
+	function doDelete(withLinked: boolean) {
+		const ask = askDelete;
+		askDelete = null;
+		const ctx = deleteContext();
+		if (!ask || !ctx || saving) return;
+		edits = applyDelete(ctx, ask.plan, withLinked);
+		// what was selected may be gone: nothing is selected, and the cursor stays where it was
+		selectedRef = null;
+		selectedPoint = null;
+		intervalEnd = null;
+		editingPoint = false;
+		if (ask.step) stepFrom(ask.step.after);
+	}
+
+	/** The selected interval or landmark (Delete key). */
+	function deleteSelected() {
+		if (!canDeleteNow()) return;
+		const pick: DeletePick | null = selectedRef
+			? { item: selectedRef.item, kind: 'interval', index: Number(selectedRef.id.split(':').pop()) }
+			: selectedPoint
+				? { item: selectedPoint.item, kind: 'point', index: selectedPoint.index }
+				: null;
+		if (!pick) {
+			saveNote = { text: 'Click a label or a landmark first, then press Delete.', failed: false };
+			return;
+		}
+		if (pick.item !== editLane) {
+			saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		requestDelete([pick]);
+	}
+
+	const pickOf = (m: Match): DeletePick => ({ item: m.item, kind: m.kind, index: m.kind === 'interval' ? Number(m.id.split(':').pop()) : m.index });
+
+	/** The find bar's Delete: the current match, then on to the next. */
+	function deleteMatch() {
+		if (!canDeleteNow()) return;
+		const here = matches.find((m) => matchKey(m) === currentKey);
+		if (!here) {
+			saveNote = { text: 'Step to a match first.', failed: false };
+			return;
+		}
+		if (here.item !== editLane) {
+			saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		// on to the match after it, which is the one after the match before it once this one is gone (the cursor
+		// cannot say: the next match may begin at the same instant, in another lane)
+		const at = matches.findIndex((m) => matchKey(m) === currentKey);
+		requestDelete([pickOf(here)], 0, { after: at > 0 ? matchKey(matches[at - 1]) : null });
+	}
+
+	/** The find bar's Delete all: every match in the lane being edited. */
+	function deleteMatches() {
+		if (!canDeleteNow()) return;
+		const mine = matches.filter((m) => m.item === editLane);
+		if (mine.length === 0) {
+			saveNote = { text: matches.length > 0 ? `Nothing to delete in ${laneName(editLane) ?? 'this lane'}: the ${matches.length} ${matches.length === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it.` : 'Nothing matches.', failed: false };
+			return;
+		}
+		requestDelete(mine.map(pickOf), matches.length - mine.length);
+	}
+
+	/** Go to the match after the one with this key (null: the first match), as a step forward from it would. */
+	function stepFrom(after: string | null) {
+		const r = after === null ? (matches.length > 0 ? { match: matches[0], wrapped: false } : null) : stepMatch(matches, { key: after, sample: cursorSample ?? 0 }, 1);
+		if (!r) return;
+		searchNote = r.wrapped ? 'started again from the beginning' : null;
+		goToMatch(r.match);
+	}
+
+	function stepSearch(direction: 1 | -1) {
+		if (editingId !== null || editingPoint) {
+			saveNote = { text: 'Finish the label being edited first.', failed: false };
+			return;
+		}
+		const r = stepMatch(matches, { key: currentKey, sample: cursorSample ?? 0 }, direction);
+		if (!r) return;
+		searchNote = r.wrapped ? (direction === 1 ? 'started again from the beginning' : 'started again from the end') : null;
+		goToMatch(r.match);
+	}
 
 	/**
 	 * The tier the keyboard steps, named rather than indexed.
@@ -1579,7 +1972,7 @@
 				     display only. Nothing here mints an identifier - that is
 				     the importer's decision (O1), and W8 records that ids
 				     cannot be retrofitted. -->
-				{#if labelTiers.length}
+				{#if labelTiers.length || pointTiers.length}
 					<div class="toolbar" role="toolbar" aria-label="Editing annotations">
 						<button
 							type="button"
@@ -1594,6 +1987,8 @@
 						<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
 						<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
 						<button type="button" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
+						<button type="button" onclick={insertLandmark} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add landmark</button>
+						<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
 						<span class="status" role="status" class:failed={saveNote?.failed}>
 							{#if editMode && editLane !== null}
 								<span class="lane">Editing {laneName(editLane)}</span> ·
@@ -1629,6 +2024,24 @@
 							{#if saveNote}· <span class="note">{saveNote.text}</span>{/if}
 						</span>
 					</div>
+					{#if searchOpen}
+						<SearchBar
+							bind:this={searchBar}
+							bind:query
+							bind:zoom={searchZoom}
+							bind:replacement
+							editing={editMode}
+							onReplace={replaceOne}
+							onReplaceAll={replaceAll}
+							onDelete={deleteMatch}
+							onDeleteAll={deleteMatches}
+							lanes={searchLanes.map((l) => l.name)}
+							summary={position(matches, currentKey) + (searchNote ? ` · ${searchNote}` : '')}
+							problem={searchProblem}
+							onStep={stepSearch}
+							onClose={closeSearch}
+						/>
+					{/if}
 				{/if}
 
 				<!-- One scroller for both kinds, sized against the viewport.
@@ -1642,7 +2055,7 @@
 						{#each labelTiers as tier, i (tier.name)}
 							<TierLane
 								name={tier.name}
-								intervals={tier.intervals}
+								intervals={shownIntervals(tier)}
 								{timeline}
 								{cursorSample}
 								endSample={intervalEnd ? otherOf(intervalEnd) : null}
@@ -1663,7 +2076,7 @@
 									seek(iv.start_sample);
 								}}
 								onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
-								editingId={tier.intervals.some((x) => x.id === editingId) ? editingId : null}
+								editingId={shownIntervals(tier).some((x) => x.id === editingId) ? editingId : null}
 								onEdit={(iv) => {
 									activeTier = tier.name;
 									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
@@ -1723,7 +2136,9 @@
 									seek(sample, true);
 								}}
 								onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
-								onEditCancel={() => (editingPoint = false)}
+								onEditCancel={cancelLandmarkLabel}
+								onEditKeep={() => (editingPoint = false)}
+								onEditUnshown={landmarkLabelUnshown}
 							/>
 						{/each}
 					</div>
@@ -1843,6 +2258,44 @@
 		}
 	}}
 	onClose={() => (askWhere = null)}
+/>
+<ChoiceDialog
+	open={askReplace !== null}
+	title={askReplace ? `Replace in ${askReplace.changes.length} ${askReplace.changes.length === 1 ? 'label' : 'labels'}?` : ''}
+	body={askReplace ? replacePrompt(askReplace) : ''}
+	choices={askReplace
+		? [
+				{ value: 'replace', label: `Replace in ${askReplace.changes.length} ${askReplace.changes.length === 1 ? 'label' : 'labels'}`, hint: 'One step: Undo puts them all back.' }
+			]
+		: []}
+	cancelPrimary
+	note="Cancel changes nothing."
+	onChoose={(v) => {
+		if (v === 'replace') doReplaceAll();
+		else askReplace = null;
+	}}
+	onClose={() => (askReplace = null)}
+/>
+<ChoiceDialog
+	open={askDelete !== null}
+	title={askDelete ? promptFor(askDelete.plan, askDelete.otherLanes).title : ''}
+	body={askDelete ? promptFor(askDelete.plan, askDelete.otherLanes).body : ''}
+	choices={askDelete
+		? askDelete.plan.linked.length > 0
+			? [
+					{ value: 'linked', label: linkedChoices(askDelete.plan).withLinked.label, hint: linkedChoices(askDelete.plan).withLinked.hint },
+					{ value: 'here', label: linkedChoices(askDelete.plan).here.label, hint: linkedChoices(askDelete.plan).here.hint }
+				]
+			: [{ value: 'here', label: 'Delete', hint: 'One step: Undo puts it back.' }]
+		: []}
+	cancelPrimary
+	note="Cancel changes nothing."
+	onChoose={(v) => {
+		if (v === 'linked') doDelete(true);
+		else if (v === 'here') doDelete(false);
+		else askDelete = null;
+	}}
+	onClose={() => (askDelete = null)}
 />
 <ChoiceDialog
 	open={askClose}

@@ -22,7 +22,7 @@ afterEach(() => {
 
 function lane(
 	timeline: TimelineState,
-	intervals: { id: string; start_sample: number; end_sample: number; label: string }[],
+	intervals: { id: string; start_sample: number; end_sample: number; label: string; empty?: string }[],
 	extra: Record<string, unknown> = {}
 ) {
 	mounted.push(mount(TierLane, { target: document.body, props: { name: 'text', intervals, timeline, ...extra } }));
@@ -291,18 +291,36 @@ describe('TierLane label editing', () => {
 		expect(c.cancel).toBe(1);
 	});
 
-	it('refuses an empty label, says so, and keeps the field for another try', () => {
+	it('a label made empty with Enter is committed as empty: that is how a stretch is made unlabeled', () => {
 		const c = editing('a');
 		type('   ');
+		key('Enter');
+		expect(c.commit).toEqual([['a', '']]);
+		expect(c.cancel).toBe(0);
+		expect(document.querySelector('[role=alert]')).toBeNull();
+	});
+
+	it('a label of two lines is still refused, and the field stays for another try', () => {
+		const c = editing('a');
+		type('a\u2028b'); // a text field takes no newline, but a line separator can be pasted
 		key('Enter');
 		expect(c.commit).toEqual([]);
 		expect(c.cancel).toBe(0);
 		expect(field()!.getAttribute('aria-invalid')).toBe('true');
-		expect(document.querySelector('[role=alert]')!.textContent).toMatch(/empty/);
+		expect(document.querySelector('[role=alert]')!.textContent).toMatch(/one line/);
 		type('x');
 		expect(field()!.getAttribute('aria-invalid')).toBeNull();
 		key('Enter');
 		expect(c.commit).toEqual([['a', 'x']]);
+	});
+
+	it('clicking away from a field that has been emptied clears nothing: it takes Enter', () => {
+		const c = editing('a');
+		type('');
+		field()!.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(c.commit).toEqual([]);
+		expect(c.cancel).toBe(1);
 	});
 
 	it('leaving the field keeps a good label and drops a bad one, and never reports twice', () => {
@@ -802,5 +820,60 @@ describe('TierLane edit state', () => {
 		props.boundaries = [];
 		flushSync();
 		expect(seen).toEqual(['b1', null]);
+	});
+});
+
+
+describe('TierLane intervals with no label', () => {
+	const view: TimelineState = { sampleRate: 16000, totalSamples: 32000, viewStartSample: 0, samplesPerPixel: 10 };
+	const ivs = [
+		{ id: 'a', start_sample: 0, end_sample: 1000, label: 'dark' },
+		{ id: 'g', start_sample: 1000, end_sample: 2000, label: '', empty: 'silence' },
+		{ id: 'z', start_sample: 2000, end_sample: 3000, label: 'suit' }
+	];
+
+	it('are drawn with the word for what they are, in brackets, and marked as empty; labelled ones are not', () => {
+		const [a, g, z] = lane(view, ivs);
+		expect(g.textContent?.trim()).toBe('(silence)');
+		expect(g.classList.contains('empty')).toBe(true);
+		expect(a.classList.contains('empty')).toBe(false);
+		expect(z.classList.contains('empty')).toBe(false);
+		expect(a.textContent?.trim()).toBe('dark');
+	});
+
+	it('an interval whose word is empty text is still empty: only `empty` says so', () => {
+		const [g] = lane(view, [{ id: 'g', start_sample: 0, end_sample: 100, label: '', empty: 'unlabeled' }]);
+		expect(g.textContent?.trim()).toBe('(unlabeled)');
+	});
+
+	it('can be selected like any interval, and named: the field opens empty and Enter commits what was typed', () => {
+		const sel: string[] = [];
+		const commit: [string, string][] = [];
+		lane(view, ivs, { editingId: 'g', onSelect: (iv: { id: string }) => sel.push(iv.id), onEditCommit: (iv: { id: string }, t: string) => commit.push([iv.id, t]) });
+		const f = document.querySelector<HTMLInputElement>('input.label-field')!;
+		expect(f.value).toBe('');
+		f.value = 'sil';
+		f.dispatchEvent(new Event('input', { bubbles: true }));
+		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(commit).toEqual([['g', 'sil']]);
+		document.querySelector<HTMLButtonElement>('button.interval.empty')!.click();
+		expect(sel).toEqual(['g']);
+	});
+
+	it('Enter on the empty field of one with no label changes nothing', () => {
+		let cancels = 0;
+		const commit: string[] = [];
+		lane(view, ivs, { editingId: 'g', onEditCancel: () => cancels++, onEditCommit: (_i: unknown, t: string) => commit.push(t) });
+		document.querySelector<HTMLInputElement>('input.label-field')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect([commit.length, cancels]).toEqual([0, 1]);
+	});
+
+	it('the label shown on hover is the word in brackets', () => {
+		const [, g] = lane(view, ivs);
+		g.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+		flushSync();
+		expect(document.querySelector('.hover-label')?.textContent?.trim()).toBe('(silence)');
 	});
 });

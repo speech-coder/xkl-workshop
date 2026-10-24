@@ -494,3 +494,18 @@ describe('every time lane draws the cursor', () => {
 		expect(read('FormantLane.svelte')).not.toContain('class="cursor"');
 	});
 });
+
+describe('the toolbar and the find bar are there for a level of landmark lanes alone', () => {
+	it('their block is gated on either kind of lane, not on interval lanes only', () => {
+		const route = readFileSync(ROUTE, 'utf8');
+		const at = route.indexOf('class="toolbar"');
+		expect(at).toBeGreaterThan(0);
+		const gate = route.slice(route.lastIndexOf('{#if', at), at);
+		expect(gate).toContain('labelTiers.length');
+		expect(gate).toContain('pointTiers.length');
+		// and the search bar is inside that same block
+		const bar = route.indexOf('<SearchBar');
+		expect(bar).toBeGreaterThan(at);
+		expect(route.slice(at, bar)).not.toMatch(/\{\/if\}\s*\n\s*<!-- One scroller/);
+	});
+});

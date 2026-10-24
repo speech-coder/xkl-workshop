@@ -26,12 +26,30 @@ const (
 	MaxAutosaveSeconds = 3600
 )
 
+// Limits on the interface's size. Zoom is the desktop shell's page zoom (0 is automatic, from the screen); font size
+// is the root font size in pixels (0 is the page's own, 16): the page's text is in rem, so it scales with it.
+const (
+	MinZoom     = 0.5
+	MaxZoom     = 4.0
+	MinFontSize = 8
+	MaxFontSize = 32
+)
+
 // DefaultAutosaveSeconds is how long after the last change an autosave waits.
 const DefaultAutosaveSeconds = 5
 
 // Settings is what the page and the shell read. Add a preference here with its default in Defaults.
 type Settings struct {
 	Autosave Autosave `yaml:"autosave" json:"autosave"`
+	UI       UI       `yaml:"ui" json:"ui"`
+}
+
+// UI is how big the interface is drawn, for a screen that does not scale it for the person at it. Both default to
+// "not chosen": the zoom is then the shell's automatic one, the font size the page's own. The desktop's `-zoom`
+// flag wins over Zoom. Zoom is read when the app starts; FontSize when focus next returns to the window.
+type UI struct {
+	Zoom     float64 `yaml:"zoom" json:"zoom"`
+	FontSize float64 `yaml:"font_size" json:"font_size"`
 }
 
 // Autosave is off unless the file turns it on. It saves only where the destination is already settled (the page
@@ -83,6 +101,12 @@ func Parse(data []byte, source string) (Settings, error) {
 func (s Settings) validate() error {
 	if a := s.Autosave; a.Seconds < MinAutosaveSeconds || a.Seconds > MaxAutosaveSeconds {
 		return fmt.Errorf("autosave.seconds is %d: it must be %d to %d", a.Seconds, MinAutosaveSeconds, MaxAutosaveSeconds)
+	}
+	if z := s.UI.Zoom; z != 0 && (z < MinZoom || z > MaxZoom || z != z) {
+		return fmt.Errorf("ui.zoom is %v: leave it out for automatic, or give a factor from %v to %v", z, MinZoom, MaxZoom)
+	}
+	if f := s.UI.FontSize; f != 0 && (f < MinFontSize || f > MaxFontSize || f != f) {
+		return fmt.Errorf("ui.font_size is %v: leave it out for the default, or give pixels from %d to %d", f, MinFontSize, MaxFontSize)
 	}
 	return nil
 }

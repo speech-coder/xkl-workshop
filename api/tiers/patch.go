@@ -17,6 +17,16 @@ import (
 //
 // Moving a boundary between two intervals is two edits, the T1 of the first and the T0 of the second, to
 // the same time: the file holds the boundary twice, and an edit that left them apart would be refused.
+//
+// Delete removes the interval or the point altogether: its block of lines goes, the ones after it are numbered
+// down, and the tier's size is written again. Item and Index of every edit are as the file counts them BEFORE
+// any edit, whatever is deleted. Deleting an interval leaves a gap, so the caller also says where its neighbours
+// now meet: the T1 of the interval before it (or the T0 of the one after it, when it is the first) set to the
+// time the deleted interval ended (began). A deletion that leaves the neighbours apart is refused, as is one that
+// would leave a tier with no interval, or edit what is deleted.
+//
+// Insert adds a point: its block of lines is made from one of the tier's own (so layout and line endings are the
+// file's), put where its time says, and the ones after it are numbered up and the tier's size written again.
 type Edit struct {
 	Item  int      `json:"item"`
 	Index int      `json:"index"`
@@ -24,6 +34,19 @@ type Edit struct {
 	T0    *float64 `json:"t0_s,omitempty"` // an interval's start, seconds
 	T1    *float64 `json:"t1_s,omitempty"` // an interval's end, seconds
 	T     *float64 `json:"t_s,omitempty"`  // a point's time, seconds
+	// Delete removes this interval or point.
+	Delete bool `json:"delete,omitempty"`
+	// Insert adds a point to a point tier, at T with the mark Text (Index is not used: it has no number in the file
+	// yet). It goes in time order among the tier's points as they will be after the other edits.
+	Insert bool `json:"insert,omitempty"`
+}
+
+// splice is one change to the text: what is in the span becomes `to`.
+type splice struct {
+	span
+	to string
+	// ord is the order they were made in, which settles where two are at the same place: the later is written later.
+	ord int
 }
 
 // Patch applies edits to the bytes of a long-format TextGrid and returns the new bytes.
@@ -56,10 +79,6 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 		return nil, err
 	}
 
-	type splice struct {
-		span
-		to string
-	}
 	var splices []splice
 	seen := map[span]bool{}
 	put := func(sp span, to string) error {
@@ -67,15 +86,63 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 			return errors.New("the same value is edited twice")
 		}
 		seen[sp] = true
-		splices = append(splices, splice{sp, to})
+		splices = append(splices, splice{span: sp, to: to})
 		return nil
 	}
+	deleted := map[int]map[int]bool{} // item -> indexes removed
 	for n, e := range edits {
+		if !e.Delete {
+			continue
+		}
 		fail := func(f string, a ...any) error {
 			return fmt.Errorf("edit %d (item %d, index %d): %s", n+1, e.Item, e.Index, fmt.Sprintf(f, a...))
 		}
 		if e.Item < 1 || e.Item > len(idx) {
 			return nil, fail("there is no item %d (the file has %d)", e.Item, len(idx))
+		}
+		if e.Text != nil || e.T0 != nil || e.T1 != nil || e.T != nil {
+			return nil, fail("an edit that deletes says nothing else; what is deleted is not also changed")
+		}
+		it := idx[e.Item-1]
+		var count int
+		switch it.class {
+		case "IntervalTier":
+			count = len(it.ivs)
+		case "TextTier":
+			count = len(it.pts)
+		default:
+			return nil, fail("item %d is a %q, which is not edited", e.Item, it.class)
+		}
+		if e.Index < 1 || e.Index > count {
+			return nil, fail("there is nothing numbered %d to delete (the tier has %d)", e.Index, count)
+		}
+		if deleted[e.Item] == nil {
+			deleted[e.Item] = map[int]bool{}
+		}
+		if deleted[e.Item][e.Index] {
+			return nil, fail("deleted twice")
+		}
+		deleted[e.Item][e.Index] = true
+		if it.class == "IntervalTier" && len(deleted[e.Item]) >= count {
+			return nil, fail("a tier keeps at least one interval")
+		}
+	}
+	inserts, err := planInserts(text, idx, edits, deleted)
+	if err != nil {
+		return nil, err
+	}
+	for n, e := range edits {
+		if e.Delete || e.Insert {
+			continue
+		}
+		fail := func(f string, a ...any) error {
+			return fmt.Errorf("edit %d (item %d, index %d): %s", n+1, e.Item, e.Index, fmt.Sprintf(f, a...))
+		}
+		if e.Item < 1 || e.Item > len(idx) {
+			return nil, fail("there is no item %d (the file has %d)", e.Item, len(idx))
+		}
+		if deleted[e.Item][e.Index] {
+			return nil, fail("it is also deleted")
 		}
 		it := idx[e.Item-1]
 		switch it.class {
@@ -140,7 +207,35 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 		}
 	}
 
-	sort.Slice(splices, func(i, j int) bool { return splices[i].a > splices[j].a })
+	// Deleted blocks go, inserted ones come in, the ones after are numbered, and the tier's size follows.
+	items := map[int]bool{}
+	for item := range deleted {
+		items[item] = true
+	}
+	for item := range inserts {
+		items[item] = true
+	}
+	for item := range items {
+		sp, err := renumber(text, idx[item-1], item, deleted[item], inserts[item])
+		if err != nil {
+			return nil, err
+		}
+		splices = append(splices, sp...)
+	}
+
+	for i := range splices {
+		splices[i].ord = i
+	}
+	// Where two meet, the wider goes first, so that an insertion at the start of what is deleted is whole.
+	sort.Slice(splices, func(i, j int) bool {
+		if splices[i].a != splices[j].a {
+			return splices[i].a > splices[j].a
+		}
+		if splices[i].b != splices[j].b {
+			return splices[i].b > splices[j].b
+		}
+		return splices[i].ord > splices[j].ord
+	})
 	var b strings.Builder
 	b.Grow(len(text))
 	end := len(text)
@@ -155,7 +250,7 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 	}
 	out := b.String()
 
-	if err := checkEdited(text, out, edits); err != nil {
+	if err := checkEdited(text, out, edits, deleted, inserts); err != nil {
 		return nil, err
 	}
 	return append(enc.bom(), enc.encode(out)...), nil
@@ -188,7 +283,7 @@ func quote(s string) (string, error) {
 // checkEdited parses both versions and checks that the edit changed what was asked and left the rest alone,
 // and that the tiers it touched are still tiers: intervals in order, none empty or backwards, a boundary
 // the same on both sides, points increasing and inside the file.
-func checkEdited(before, after string, edits []Edit) error {
+func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]bool, inserts map[int][]newPoint) error {
 	a, err := Parse(strings.NewReader(before))
 	if err != nil {
 		return err
@@ -208,7 +303,7 @@ func checkEdited(before, after string, edits []Edit) error {
 			}
 			continue
 		}
-		if err := checkIntervals(b.Tiers[i], a.Tiers[i], edits); err != nil {
+		if err := checkIntervals(b.Tiers[i], a.Tiers[i], edits, deleted[a.Tiers[i].Item]); err != nil {
 			return err
 		}
 	}
@@ -216,7 +311,33 @@ func checkEdited(before, after string, edits []Edit) error {
 		if !touched[a.PointTiers[i].Item] {
 			continue
 		}
-		if err := checkPoints(b.PointTiers[i], b.XMin, b.XMax); err != nil {
+		if want := len(a.PointTiers[i].Points) - len(deleted[a.PointTiers[i].Item]) + len(inserts[a.PointTiers[i].Item]); len(b.PointTiers[i].Points) != want {
+			return fmt.Errorf("internal: tier %d has %d points after the edit, expected %d", a.PointTiers[i].Item, len(b.PointTiers[i].Points), want)
+		}
+		// Only a moved point is checked for order (and for being inside the file). A tier that was out of order in the
+		// file (the corpus has some) is not refused for what it already was, and a deletion cannot make an order worse:
+		// the two points it brings together were each in order with the one between them, unless the file was not.
+		at := newPlaces(len(a.PointTiers[i].Points), deleted[a.PointTiers[i].Item])
+		touchedPts := map[int]bool{}
+		for _, e := range edits {
+			if e.Item == a.PointTiers[i].Item && !e.Insert && e.T != nil {
+				touchedPts[at[e.Index-1]] = true
+			}
+		}
+		// an inserted point is where it was put, and is checked like a moved one
+		for _, np := range inserts[a.PointTiers[i].Item] {
+			found := false
+			for k, p := range b.PointTiers[i].Points {
+				if p.T == np.t && p.Text == np.mark {
+					touchedPts[k], found = true, true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("internal: the point inserted at %v in tier %d is not in the result", np.t, a.PointTiers[i].Item)
+			}
+		}
+		if err := checkPoints(b.PointTiers[i], b.XMin, b.XMax, touchedPts); err != nil {
 			return err
 		}
 	}
@@ -235,8 +356,28 @@ func sameIntervals(a, b Tier) bool {
 	return true
 }
 
-func checkIntervals(t, orig Tier, edits []Edit) error {
+// newPlaces says where each of the file's n items is once the deleted ones are gone (0-based), -1 for a deleted one.
+func newPlaces(n int, gone map[int]bool) []int {
+	at := make([]int, n)
+	kept := 0
+	for k := range at {
+		if gone[k+1] {
+			at[k] = -1
+			continue
+		}
+		at[k] = kept
+		kept++
+	}
+	return at
+}
+
+func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool) error {
 	where := func(i int) string { return fmt.Sprintf("tier %d (%q), interval %d", t.Item, t.Name, i+1) }
+	if want := len(orig.Intervals) - len(gone); len(t.Intervals) != want {
+		return fmt.Errorf("internal: tier %d has %d intervals after the edit, expected %d", t.Item, len(t.Intervals), want)
+	}
+	// Where each of the file's intervals is in the edited tier (0-based), or -1 where it was deleted.
+	at := newPlaces(len(orig.Intervals), gone)
 	// which ends of which intervals were edited: a boundary is edited if either side of it was
 	startEdited, endEdited := map[int]bool{}, map[int]bool{}
 	for _, e := range edits {
@@ -244,10 +385,33 @@ func checkIntervals(t, orig Tier, edits []Edit) error {
 			continue
 		}
 		if e.T0 != nil {
-			startEdited[e.Index-1] = true
+			startEdited[at[e.Index-1]] = true
 		}
 		if e.T1 != nil {
-			endEdited[e.Index-1] = true
+			endEdited[at[e.Index-1]] = true
+		}
+	}
+	// A deletion closes the gap: the boundary where the intervals either side now meet is edited, so it must be
+	// the same on both sides.
+	for k := range gone {
+		before, after := -1, -1
+		for j := k - 2; j >= 0; j-- {
+			if at[j] >= 0 {
+				before = at[j]
+				break
+			}
+		}
+		for j := k; j < len(at); j++ {
+			if at[j] >= 0 {
+				after = at[j]
+				break
+			}
+		}
+		if before >= 0 {
+			endEdited[before] = true
+		}
+		if after >= 0 {
+			startEdited[after] = true
 		}
 	}
 	n := len(t.Intervals)
@@ -263,21 +427,21 @@ func checkIntervals(t, orig Tier, edits []Edit) error {
 		}
 	}
 	// The ends of the tier are the file's: not moved here.
-	if startEdited[0] && t.Intervals[0].T0 != orig.Intervals[0].T0 {
+	if t.Intervals[0].T0 != orig.Intervals[0].T0 {
 		return fmt.Errorf("%s starts the tier; its start is the file's and is not moved", where(0))
 	}
-	if endEdited[n-1] && t.Intervals[n-1].T1 != orig.Intervals[n-1].T1 {
+	if t.Intervals[n-1].T1 != orig.Intervals[len(orig.Intervals)-1].T1 {
 		return fmt.Errorf("%s ends the tier; its end is the file's and is not moved", where(n-1))
 	}
 	return nil
 }
 
-func checkPoints(t PointTier, xmin, xmax float64) error {
+func checkPoints(t PointTier, xmin, xmax float64, touched map[int]bool) error {
 	for i, p := range t.Points {
-		if p.T < xmin || p.T > xmax {
+		if touched[i] && (p.T < xmin || p.T > xmax) {
 			return fmt.Errorf("tier %d (%q), point %d at %v is outside the file (%v to %v)", t.Item, t.Name, i+1, p.T, xmin, xmax)
 		}
-		if i > 0 && !(p.T > t.Points[i-1].T) {
+		if i > 0 && (touched[i] || touched[i-1]) && !(p.T > t.Points[i-1].T) {
 			return fmt.Errorf("tier %d (%q), point %d at %v is not after the one before it (%v)", t.Item, t.Name, i+1, p.T, t.Points[i-1].T)
 		}
 	}

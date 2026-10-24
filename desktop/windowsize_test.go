@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/speech-coder/xkl-workshop/api/brand"
+	"github.com/speech-coder/xkl-workshop/api/settings"
+)
 
 func TestFitWindow(t *testing.T) {
 	for _, tc := range []struct {
@@ -79,5 +86,60 @@ func TestParseZoom(t *testing.T) {
 		if _, err := parseZoom(in); err == nil {
 			t.Errorf("%q accepted", in)
 		}
+	}
+}
+
+func TestChooseZoomCommandLineThenFileThenAutomatic(t *testing.T) {
+	for _, c := range []struct {
+		given      bool
+		flag, file float64
+		want       float64
+	}{
+		{false, 0, 0, 0},     // nothing chosen: automatic
+		{false, 0, 1.5, 1.5}, // the file
+		{true, 2, 1.5, 2},    // the command line wins
+		{true, 0, 1.5, 0},    // "-zoom auto" is a choice too
+		{true, 2, 0, 2},
+	} {
+		if got := chooseZoom(c.given, c.flag, c.file); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
+
+func TestStartupZoomReadsTheSettingsFileInTheAppFolder(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) {
+		d := filepath.Join(dir, brand.AppName)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, settings.FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := startupZoom(false, 0, dir); got != 0 {
+		t.Errorf("no file: %v", got)
+	}
+	write("ui:\n  zoom: 1.75\n")
+	if got := startupZoom(false, 0, dir); got != 1.75 {
+		t.Errorf("file: %v", got)
+	}
+	if got := startupZoom(true, 2, dir); got != 2 {
+		t.Errorf("the flag wins: %v", got)
+	}
+	if got := startupZoom(true, 0, dir); got != 0 {
+		t.Errorf("-zoom auto wins: %v", got)
+	}
+	write("ui:\n  zoom: 9\n") // out of range: not used, and not fatal
+	if got := startupZoom(false, 0, dir); got != 0 {
+		t.Errorf("a wrong file: %v", got)
+	}
+	write("ui:\n  zoom: 1.5\n  zoon: 2\n")
+	if got := startupZoom(false, 0, dir); got != 0 {
+		t.Errorf("a misspelt key: %v", got)
+	}
+	if got := startupZoom(false, 0, ""); got != 0 {
+		t.Errorf("no config folder: %v", got)
 	}
 }

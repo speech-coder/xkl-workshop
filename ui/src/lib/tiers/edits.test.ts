@@ -22,7 +22,24 @@ import {
 	isPointMoved,
 	boundOf,
 	isMoved,
+	boundKey,
 	labelProblem,
+	intervalLabelProblem,
+	setLabels,
+	deleteInterval,
+	deletePoint,
+	isDeleted,
+	liveIntervals,
+	liveBoundaries,
+	canDeleteInterval,
+	insertPoint,
+	nextInsertIndex,
+	insertedPoints,
+	nameInserted,
+	cancelInserted,
+	insertKey,
+	inTimeOrder,
+	type FileTier,
 	type Ref
 } from './edits';
 
@@ -268,5 +285,333 @@ describe('landmarks', () => {
 		const e = movePoint(noEdits(), lm, 1.25, 1.3);
 		expect(editCount(dropSource(e, 'a_LEXI.TextGrid'))).toBe(0);
 		expect(editCount(dropSource(e, 'other.TextGrid'))).toBe(1);
+	});
+});
+
+describe('labels set together', () => {
+	const c: Ref = { source: 'a_LEXI.TextGrid', item: 1, index: 3 };
+
+	it('are one step to undo and redo, and all are edits', () => {
+		const e = setLabels(noEdits(), [
+			{ ref: a, original: 'x', text: 'X' },
+			{ ref: c, original: 'y', text: 'Y' }
+		]);
+		expect(labelOf(e, a, 'x')).toBe('X');
+		expect(labelOf(e, c, 'y')).toBe('Y');
+		expect(editCount(e)).toBe(2);
+		const u = undo(e);
+		expect(labelOf(u, a, 'x')).toBe('x');
+		expect(labelOf(u, c, 'y')).toBe('y');
+		expect(canUndo(u)).toBe(false);
+		const r = redo(u);
+		expect(labelOf(r, a, 'x')).toBe('X');
+		expect(labelOf(r, c, 'y')).toBe('Y');
+	});
+
+	it('leave no step when nothing changes, and skip the ones that read so already', () => {
+		const same = setLabels(noEdits(), [{ ref: a, original: 'x', text: 'x' }]);
+		expect(canUndo(same)).toBe(false);
+		const once = setLabel(noEdits(), a, 'x', 'X');
+		const e = setLabels(once, [
+			{ ref: a, original: 'x', text: 'X' },
+			{ ref: c, original: 'y', text: 'Y' }
+		]);
+		expect(editCount(e)).toBe(2);
+		expect(undo(e).current).toEqual(once.current);
+		expect(setLabels(once, [{ ref: a, original: 'x', text: 'X' }])).toBe(once);
+	});
+
+	it('a label put back to the file\'s own is no edit', () => {
+		const e = setLabels(setLabel(noEdits(), a, 'x', 'X'), [{ ref: a, original: 'x', text: 'x' }]);
+		expect(editCount(e)).toBe(0);
+	});
+
+	it('clears what could be redone, as any edit does', () => {
+		const e = setLabel(noEdits(), a, 'x', 'X');
+		const u = undo(e);
+		expect(canRedo(u)).toBe(true);
+		expect(canRedo(setLabels(u, [{ ref: c, original: 'y', text: 'Y' }]))).toBe(false);
+	});
+});
+
+describe('deleting intervals and landmarks', () => {
+	const src = 'a_LEXI.TextGrid';
+	const tier: FileTier = {
+		item: 1,
+		intervals: [
+			{ t0_s: 0, t1_s: 1, text: 'a' },
+			{ t0_s: 1, t1_s: 2, text: 'b' },
+			{ t0_s: 2, t1_s: 3, text: 'c' },
+			{ t0_s: 3, t1_s: 4, text: 'd' }
+		]
+	};
+	const r = (index: number, item = 1): Ref => ({ source: src, item, index });
+	const del = (e: ReturnType<typeof noEdits>, index: number) => deleteInterval(e, src, tier, index);
+	const live = (e: ReturnType<typeof noEdits>) => liveIntervals(e, src, tier).map((iv) => [iv.index, iv.t0, iv.t1, iv.text]);
+	const wire = (e: ReturnType<typeof noEdits>) => editsFor(e, src, [tier]);
+
+	it('an interval deleted is absorbed by the one before it, which runs to where it ended', () => {
+		const e = del(noEdits(), 2);
+		expect(live(e)).toEqual([[1, 0, 2, 'a'], [3, 2, 3, 'c'], [4, 3, 4, 'd']]);
+		expect(liveBoundaries(e, src, tier)).toEqual([2, 3]);
+		expect(wire(e)).toEqual([{ item: 1, index: 1, t1_s: 2 }, { item: 1, index: 2, delete: true }]);
+	});
+
+	it('the first is absorbed by the next, which starts at the tier\'s start', () => {
+		const e = del(noEdits(), 1);
+		expect(live(e)).toEqual([[2, 0, 2, 'b'], [3, 2, 3, 'c'], [4, 3, 4, 'd']]);
+		expect(liveBoundaries(e, src, tier)).toEqual([2, 3]);
+		expect(wire(e)).toEqual([{ item: 1, index: 1, delete: true }, { item: 1, index: 2, t0_s: 0 }]);
+	});
+
+	it('the last: the one before it runs to the tier\'s end', () => {
+		const e = del(noEdits(), 4);
+		expect(live(e)).toEqual([[1, 0, 1, 'a'], [2, 1, 2, 'b'], [3, 2, 4, 'c']]);
+		expect(wire(e)).toEqual([{ item: 1, index: 3, t1_s: 4 }, { item: 1, index: 4, delete: true }]);
+	});
+
+	it('a run is absorbed whole, from either end', () => {
+		const mid = del(del(noEdits(), 2), 3);
+		expect(live(mid)).toEqual([[1, 0, 3, 'a'], [4, 3, 4, 'd']]);
+		expect(wire(mid)).toEqual([{ item: 1, index: 1, t1_s: 3 }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, delete: true }]);
+		const lead = del(del(noEdits(), 1), 2);
+		expect(live(lead)).toEqual([[3, 0, 3, 'c'], [4, 3, 4, 'd']]);
+		expect(wire(lead)).toEqual([{ item: 1, index: 1, delete: true }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, t0_s: 0 }]);
+		const tail = del(del(noEdits(), 4), 3);
+		expect(live(tail)).toEqual([[1, 0, 1, 'a'], [2, 1, 4, 'b']]);
+	});
+
+	it('the order of the deletions does not matter', () => {
+		expect(live(del(del(noEdits(), 3), 2))).toEqual(live(del(del(noEdits(), 2), 3)));
+		expect(wire(del(del(noEdits(), 3), 2))).toEqual(wire(del(del(noEdits(), 2), 3)));
+	});
+
+	it('the boundary where they now meet can be moved, and is written on both sides', () => {
+		const moved = moveBoundary(noEdits(), r(2), 3 - 1, 2.5); // boundary 2: the end of interval 2, the start of 3
+		const e = del(moved, 2);
+		expect(live(e)).toEqual([[1, 0, 2.5, 'a'], [3, 2.5, 3, 'c'], [4, 3, 4, 'd']]);
+		expect(wire(e)).toEqual([{ item: 1, index: 1, t1_s: 2.5 }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, t0_s: 2.5 }]);
+		// the same when the move comes after the deletion
+		expect(wire(moveBoundary(del(noEdits(), 2), r(2), 2, 2.5))).toEqual(wire(e));
+	});
+
+	it('the moves of boundaries that go are dropped with it, the others stay', () => {
+		const e = moveBoundary(moveBoundary(noEdits(), r(1), 1, 1.2), r(3), 3, 3.4);
+		const d = del(e, 2); // boundary 1 (before 2) goes; boundary 2 stays; boundary 3 stays
+		expect(Object.keys(d.current).filter((k) => k.startsWith('B'))).toEqual([boundKey(r(3))]);
+		expect(isMoved(d, r(1))).toBe(false);
+		expect(live(d)).toEqual([[1, 0, 2, 'a'], [3, 2, 3.4, 'c'], [4, 3.4, 4, 'd']]);
+		// deleting the first drops boundary 1 as well
+		const f = del(moveBoundary(noEdits(), r(1), 1, 1.2), 1);
+		expect(editCount(f)).toBe(1);
+	});
+
+	it('what is done to a boundary or an interval that has gone is ignored, not written', () => {
+		const d = del(noEdits(), 2); // boundary 1 is gone with it
+		const moved = moveBoundary(d, r(1), 1, 1.4);
+		expect(live(moved)).toEqual(live(d));
+		expect(wire(moved)).toEqual(wire(d));
+		const named = setLabel(d, r(2), 'b', 'B');
+		expect(wire(named)).toEqual(wire(d));
+		expect(live(named)).toEqual(live(d));
+	});
+
+	it('is one step to undo and redo, which brings the interval, its label and its boundaries back', () => {
+		const e = setLabel(moveBoundary(noEdits(), r(1), 1, 1.2), r(2), 'b', 'B');
+		const d = del(e, 2);
+		expect(editCount(d)).toBe(1);
+		const u = undo(d);
+		expect(u.current).toEqual(e.current);
+		expect(live(u).map((x) => x[3])).toEqual(['a', 'B', 'c', 'd']);
+		expect(live(redo(u))).toEqual(live(d));
+		expect(canUndo(undo(u))).toBe(true);
+	});
+
+	it('changes nothing for one that is deleted, one that is not there, or the last one left', () => {
+		const d = del(noEdits(), 2);
+		expect(del(d, 2)).toBe(d);
+		expect(del(noEdits(), 9)).toEqual(noEdits());
+		expect(canDeleteInterval(noEdits(), src, tier, 0)).toBe(false);
+		const three = del(del(del(noEdits(), 1), 2), 3);
+		expect(live(three)).toEqual([[4, 0, 4, 'd']]);
+		expect(del(three, 4)).toBe(three);
+		expect(canDeleteInterval(three, src, tier, 4)).toBe(false);
+		expect(canDeleteInterval(noEdits(), src, tier, 2)).toBe(true);
+	});
+
+	it('an edited label of a deleted interval is no edit; a label of one left still is', () => {
+		const e = del(setLabel(noEdits(), r(2), 'b', 'B'), 2);
+		expect(editCount(e)).toBe(1);
+		expect(isEdited(e, r(2))).toBe(false);
+		expect(wire(setLabel(del(noEdits(), 2), r(3), 'c', 'C'))).toContainEqual({ item: 1, index: 3, text: 'C' });
+	});
+
+	it('counts as an unsaved edit of its file, and leaves with the file', () => {
+		const e = del(noEdits(), 2);
+		expect(sourcesEdited(e)).toEqual([src]);
+		expect(editCount(dropSource(e, src))).toBe(0);
+		expect(editsFor(e, 'other.TextGrid', [tier])).toEqual([]);
+	});
+
+	it('a tier with nothing deleted is written as it always was, with or without the tiers', () => {
+		const e = moveBoundary(setLabel(noEdits(), r(1), 'a', 'A'), r(2), 2, 2.5);
+		const plain = editsFor(e, src);
+		expect(plain).toEqual([
+			{ item: 1, index: 1, text: 'A' },
+			{ item: 1, index: 2, t1_s: 2.5 },
+			{ item: 1, index: 3, t0_s: 2.5 }
+		]);
+		expect(editsFor(e, src, [tier])).toEqual(plain);
+	});
+
+	it('matches what the server takes (the example of its test, with the same times)', () => {
+		const grid: FileTier = { item: 1, intervals: [{ t0_s: 0, t1_s: 0.5000000000000001, text: '' }, { t0_s: 0.5, t1_s: 1.25, text: 'hello' }, { t0_s: 1.25, t1_s: 2, text: 'world' }] };
+		const e = deleteInterval(noEdits(), src, grid, 2);
+		// the boundary is the file's 0.5000000000000001 before interval 2 and goes; interval 1 runs to 1.25
+		expect(JSON.parse(JSON.stringify(editsFor(e, src, [grid])))).toEqual([{ item: 1, index: 1, t1_s: 1.25 }, { item: 1, index: 2, delete: true }]);
+	});
+
+	it('a landmark: deleted with its label and its move, one step', () => {
+		const p = r(2, 3);
+		const e = deletePoint(setLabel(movePoint(noEdits(), p, 1, 1.1), p, 'V', 'W'), p);
+		expect(isDeleted(e, p)).toBe(true);
+		expect(editCount(e)).toBe(1);
+		expect(editsFor(e, src)).toEqual([{ item: 3, index: 2, delete: true }]);
+		expect(deletePoint(e, p)).toBe(e);
+		// moved or named after it has gone: not written
+		expect(editsFor(movePoint(setLabel(e, p, 'V', 'Z'), p, 1, 1.3), src)).toEqual([{ item: 3, index: 2, delete: true }]);
+		const u = undo(e);
+		expect(isDeleted(u, p)).toBe(false);
+		expect(pointOf(u, p, 1)).toBe(1.1);
+		expect(labelOf(u, p, 'V')).toBe('W');
+	});
+});
+
+describe('inTimeOrder', () => {
+	it('puts landmarks added among the others by their times, without changing what it is given', () => {
+		const given = [{ t_s: 2, x: 'a' }, { t_s: 0.5, x: 'b' }, { t_s: 1, x: 'c' }];
+		expect(inTimeOrder(given).map((p) => p.x)).toEqual(['b', 'c', 'a']);
+		expect(given.map((p) => p.x)).toEqual(['a', 'b', 'c']);
+		expect(inTimeOrder([])).toEqual([]);
+	});
+});
+
+describe('landmarks added', () => {
+	const src = 'a_LEXI.TextGrid';
+	const add = (e: ReturnType<typeof noEdits>, t: number, text: string, item = 3) => {
+		const ref: Ref = { source: src, item, index: nextInsertIndex(e, src, item) };
+		return { ref, e: insertPoint(e, ref, t, text) };
+	};
+
+	it('has a number of its own, below zero, that no other in its tier has, and a time and a label', () => {
+		const a = add(noEdits(), 1.5, 'V');
+		const b = add(a.e, 2.5, 'W');
+		expect([a.ref.index, b.ref.index]).toEqual([-1, -2]);
+		expect(add(b.e, 3, 'X', 4).ref.index).toBe(-1); // another tier counts on its own
+		expect(nextInsertIndex(noEdits(), 'other.TextGrid', 3)).toBe(-1);
+		// another file's additions do not count
+		expect(nextInsertIndex(b.e, 'other.TextGrid', 3)).toBe(-1);
+		expect(pointOf(b.e, a.ref, 0)).toBe(1.5);
+		expect(labelOf(b.e, b.ref, '')).toBe('W');
+		expect(isEdited(b.e, a.ref)).toBe(true);
+		expect(isPointMoved(b.e, a.ref)).toBe(false);
+		expect(insertedPoints(b.e, src, 3).sort((x, y) => y.index - x.index)).toEqual([{ index: -1, t: 1.5, text: 'V' }, { index: -2, t: 2.5, text: 'W' }]);
+		expect(insertedPoints(b.e, src, 9)).toEqual([]);
+		expect(insertedPoints(b.e, 'other.TextGrid', 3)).toEqual([]);
+	});
+
+	it('is one step to undo and redo, and an unsaved edit of its file', () => {
+		const a = add(noEdits(), 1.5, 'V');
+		expect(editCount(a.e)).toBe(1);
+		expect(sourcesEdited(a.e)).toEqual([src]);
+		expect(undo(a.e).current).toEqual({});
+		expect(redo(undo(a.e)).current).toEqual(a.e.current);
+		expect(editCount(dropSource(a.e, src))).toBe(0);
+	});
+
+	it('moving it or naming it changes the addition, with a step each, and undo takes them back', () => {
+		const a = add(noEdits(), 1.5, 'V');
+		const moved = movePoint(a.e, a.ref, 0, 1.7);
+		expect(pointOf(moved, a.ref, 0)).toBe(1.7);
+		expect(Object.keys(moved.current)).toEqual([insertKey(a.ref)]);
+		expect(movePoint(moved, a.ref, 0, 1.7)).toBe(moved);
+		const named = setLabel(moved, a.ref, '', 'Vx');
+		expect(labelOf(named, a.ref, '')).toBe('Vx');
+		expect(Object.keys(named.current)).toEqual([insertKey(a.ref)]);
+		expect(setLabel(named, a.ref, '', 'Vx')).toBe(named);
+		expect(labelOf(undo(named), a.ref, '')).toBe('V');
+		expect(pointOf(undo(undo(named)), a.ref, 0)).toBe(1.5);
+		const all = setLabels(a.e, [{ ref: a.ref, original: '', text: 'Vall' }]);
+		expect(labelOf(all, a.ref, '')).toBe('Vall');
+		expect(Object.keys(all.current)).toEqual([insertKey(a.ref)]);
+	});
+
+	it('deleting one that was never saved just takes the addition back, as one step', () => {
+		const a = add(noEdits(), 1.5, 'V');
+		const gone = deletePoint(a.e, a.ref);
+		expect(editCount(gone)).toBe(0);
+		expect(isDeleted(gone, a.ref)).toBe(false);
+		expect(editsFor(gone, src)).toEqual([]);
+		expect(insertedPoints(undo(gone), src, 3).length).toBe(1);
+	});
+
+	it('is written as an insertion with a time and a label and no number, after the other changes, in time order', () => {
+		const a = add(noEdits(), 2.5, 'W');
+		const b = add(a.e, 1.5, 'V');
+		const e = setLabel(b.e, { source: src, item: 3, index: 1 }, 'G', 'Gg');
+		expect(editsFor(e, src)).toEqual([
+			{ item: 3, index: 1, text: 'Gg' },
+			{ item: 3, index: 0, insert: true, t_s: 1.5, text: 'V' },
+			{ item: 3, index: 0, insert: true, t_s: 2.5, text: 'W' }
+		]);
+		expect(editsFor(e, 'other.TextGrid')).toEqual([]);
+		// the same shape as the server's own test takes
+		const one = add(noEdits(), 1.0, 'X', 2);
+		expect(JSON.parse(JSON.stringify(editsFor(one.e, src)))).toEqual([{ item: 2, index: 0, insert: true, t_s: 1, text: 'X' }]);
+	});
+
+	it('naming it right after adding it is part of the same step; later, it is a step of its own', () => {
+		const a = add(noEdits(), 1.5, '?');
+		const named = nameInserted(a.e, a.ref, 'V');
+		expect(labelOf(named, a.ref, '')).toBe('V');
+		expect(undo(named).current).toEqual({});
+		expect(nameInserted(named, a.ref, 'V')).toBe(named);
+		expect(nameInserted(noEdits(), a.ref, 'V')).toEqual(noEdits());
+		// something else was done since: its own step
+		const later = nameInserted(setLabel(named, { source: src, item: 3, index: 1 }, 'G', 'Gg'), a.ref, 'Vv');
+		expect(labelOf(later, a.ref, '')).toBe('Vv');
+		expect(labelOf(undo(later), a.ref, '')).toBe('V');
+	});
+
+	it('cancelling the name takes the landmark back and leaves nothing to redo; not right after, it is deleted', () => {
+		const a = add(noEdits(), 1.5, '?');
+		const c = cancelInserted(a.e, a.ref);
+		expect(c.current).toEqual({});
+		expect(canRedo(c)).toBe(false);
+		expect(canUndo(c)).toBe(false);
+		const base = setLabel(noEdits(), { source: src, item: 3, index: 1 }, 'G', 'Gg');
+		const b = add(base, 1.5, '?');
+		const after = setLabel(b.e, { source: src, item: 3, index: 1 }, 'G', 'Gh');
+		const d = cancelInserted(after, b.ref);
+		expect(insertedPoints(d, src, 3)).toEqual([]);
+		expect(labelOf(d, { source: src, item: 3, index: 1 }, 'G')).toBe('Gh');
+		expect(cancelInserted(noEdits(), a.ref)).toEqual(noEdits());
+	});
+});
+
+describe('intervalLabelProblem', () => {
+	it('an interval may have no label: that is an unlabeled stretch; a landmark may not', () => {
+		expect(intervalLabelProblem('')).toBeNull();
+		expect(intervalLabelProblem('   ')).toBeNull();
+		expect(labelProblem('')).toMatch(/empty/);
+		expect(labelProblem('  ')).toMatch(/empty/);
+	});
+
+	it('is otherwise as a label is: one line', () => {
+		expect(intervalLabelProblem('dark')).toBeNull();
+		expect(intervalLabelProblem('b̥ɐ̃ʲ')).toBeNull();
+		expect(intervalLabelProblem('a\nb')).toMatch(/one line/);
+		expect(intervalLabelProblem('a\u2028b')).toMatch(/one line/);
+		expect(intervalLabelProblem('a\u0007')).toMatch(/one line/);
 	});
 });

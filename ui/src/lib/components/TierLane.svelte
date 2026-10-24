@@ -3,7 +3,8 @@
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
 	import { placeLabel, type Placement } from '../tiers/hoverplace';
-	import { labelProblem } from '../tiers/edits';
+	import { intervalLabelProblem } from '../tiers/edits';
+	import { emptyName } from '../tiers/empty';
 	import { dragSample, nudgeSample, type Room } from '../tiers/bounds';
 
 	/**
@@ -26,6 +27,11 @@
 		label: string;
 		/** The label differs from the file's: marked, until it is saved. */
 		edited?: boolean;
+		/**
+		 * An interval with no label, drawn only in the lane being edited so it can be named, deleted or have its
+		 * boundaries moved: the word for what it is ("silence", "unlabeled"; the schema's `empty_means`).
+		 */
+		empty?: string;
 	}
 
 	/**
@@ -153,7 +159,7 @@
 		const lane = button.closest('.track')?.getBoundingClientRect() ?? b;
 		// the part of the interval that is in the lane: one wider than the lane is cut to it
 		hover = {
-			text: iv.label,
+			text: iv.empty !== undefined ? emptyName(iv.empty) : iv.label,
 			anchor: { left: Math.max(b.left, lane.left), right: Math.min(b.right, lane.right), top: b.top, bottom: b.bottom },
 			track: { left: lane.left, right: lane.right, top: lane.top, bottom: lane.bottom }
 		};
@@ -286,7 +292,7 @@
 			onEditCancel();
 			return;
 		}
-		const why = labelProblem(text);
+		const why = intervalLabelProblem(text);
 		if (why) {
 			problem = why;
 			return;
@@ -307,8 +313,9 @@
 	}
 
 	function editBlur() {
-		// Leaving the field keeps what was typed if it is a good label, and drops it if it is not.
-		if (problem || labelProblem(draft.trim())) finish(false);
+		// Leaving the field keeps what was typed if it is a good label, and drops it if it is not. Nothing typed is
+		// not a label to keep: making a stretch unlabeled takes Enter, never just clicking away.
+		if (problem || draft.trim() === '' || intervalLabelProblem(draft.trim())) finish(false);
 		else finish(true);
 	}
 
@@ -460,6 +467,7 @@
 					class:active={isActive(iv)}
 					class:clipped={box.clippedLeft}
 					class:edited={iv.edited}
+					class:empty={iv.empty !== undefined}
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
 					onclick={() => onSelect(iv)}
@@ -477,7 +485,7 @@
 						}
 					}}
 				>
-					<span>{iv.label}</span>
+					<span>{iv.empty !== undefined ? emptyName(iv.empty) : iv.label}</span>
 				</button>
 			{/if}
 		{/each}
@@ -738,6 +746,17 @@
 	}
 	.interval.active {
 		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	/* An interval with no label, shown while editing so it can be taken hold of: a dashed outline and the word for what
+	   it is, quieter than a label. */
+	.interval.empty {
+		border: 1px dashed var(--border);
+		border-radius: 3px;
+		color: var(--faint);
+		font-style: italic;
+	}
+	.interval.empty.active {
 		color: var(--accent-text);
 	}
 	/* Changed and not yet saved: a bar along the bottom, in a colour nothing else uses. */

@@ -192,3 +192,31 @@ func TestSettingsRouteGivesTheDefaultsWithoutAFileAndTheFileWhenThereIsOne(t *te
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestWhatAnEmptyIntervalMeansReachesThePage(t *testing.T) {
+	root, srv := saveSetup(t)
+	yaml := "schema: 1\nempty_means:\n  - {lane: 'words*', means: silence}\n  - {lane: phones, means: pause}\n"
+	if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	var got struct {
+		Rules *struct {
+			EmptyMeans []struct {
+				Lane  string `json:"lane"`
+				Means string `json:"means"`
+			} `json:"empty_means"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Rules == nil || len(got.Rules.EmptyMeans) != 2 {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	if m := got.Rules.EmptyMeans; m[0].Lane != "words*" || m[0].Means != "silence" || m[1].Lane != "phones" || m[1].Means != "pause" {
+		t.Errorf("%+v", m)
+	}
+	// none said: an empty list, not null
+	_ = os.Remove(filepath.Join(root, "schema.yaml"))
+	if w := hit(srv.Routes(), "GET", "/api/tiers/a", nil); !strings.Contains(w.Body.String(), `"empty_means":[]`) {
+		t.Errorf("%s", w.Body)
+	}
+}

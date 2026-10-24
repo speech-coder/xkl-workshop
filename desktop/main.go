@@ -62,6 +62,10 @@ func run() error {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	zoomGiven := false
+	flag.Visit(func(f *flag.Flag) { zoomGiven = zoomGiven || f.Name == "zoom" })
+	cfgDir, _ := os.UserConfigDir()
+	wantZoom = startupZoom(zoomGiven, wantZoom, cfgDir)
 
 	var site fs.FS
 	if *uiDir != "" {
@@ -228,8 +232,8 @@ func run() error {
 
 	if *check != "" { // a check that hangs is no answer
 		go func() {
-			time.Sleep(60 * time.Second)
-			writeReport(*check, `{"error":"the page never reported within 60 s"}`)
+			time.Sleep(150 * time.Second)
+			writeReport(*check, `{"error":"the page never reported within 150 s"}`)
 			wails.Quit()
 		}()
 	}

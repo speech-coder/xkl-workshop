@@ -19,6 +19,8 @@ export interface LinkRules {
 	bases: Record<string, string>;
 	/** What must be inside what (contain.ts). */
 	contain?: ContainRule[];
+	/** What an empty interval is called in a lane, the first match winning (empty.ts). */
+	empty_means?: { lane: string; means: string }[];
 }
 
 export interface LaneBounds {

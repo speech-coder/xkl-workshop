@@ -90,7 +90,7 @@ describe('PointLane double-click', () => {
 describe('PointLane editing', () => {
 	const sel = { sample: 4000, text: 'V', lo: 3000, hi: 5000 };
 	function edit(extra: Record<string, unknown> = {}) {
-		const log = { moves: [] as number[], commits: [] as string[], cancels: 0 };
+		const log = { moves: [] as number[], commits: [] as string[], cancels: 0, keeps: 0, unshown: 0 };
 		// the lane's track sits at the left edge of the page, 800 px wide, before it is mounted (the field is placed on mount)
 		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 30, width: 800, height: 30, x: 0, y: 0, toJSON() {} });
 		mounted.push(
@@ -106,6 +106,8 @@ describe('PointLane editing', () => {
 					onPointMove: (s: number) => log.moves.push(s),
 					onEditCommit: (t: string) => log.commits.push(t),
 					onEditCancel: () => log.cancels++,
+					onEditKeep: () => log.keeps++,
+					onEditUnshown: () => log.unshown++,
 					...extra
 				}
 			})
@@ -289,6 +291,55 @@ describe('PointLane editing', () => {
 		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 		flushSync();
 		expect(log.commits).toEqual([]);
-		expect(log.cancels).toBe(1);
+		expect(log.cancels).toBe(0); // not an Escape: a landmark just added is kept
+		expect(log.keeps).toBe(1);
+	});
+
+	it('Enter on the text it opened with keeps the landmark; Escape alone drops it', async () => {
+		const log = edit({ editingLabel: true, selection: { ...sel, text: '?' } });
+		await Promise.resolve();
+		const f = document.querySelector<HTMLInputElement>('input.label-field')!;
+		f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		flushSync();
+		expect([log.keeps, log.cancels, log.commits.length]).toEqual([1, 0, 0]);
+		document.body.innerHTML = '';
+		const esc = edit({ editingLabel: true, selection: { ...sel, text: '?' } });
+		await Promise.resolve();
+		document.querySelector<HTMLInputElement>('input.label-field')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+		flushSync();
+		expect([esc.keeps, esc.cancels]).toEqual([0, 1]);
+	});
+
+	it('leaving the field (blur) keeps the landmark: with the text as it was, or with nothing usable; typed text is kept as the name', async () => {
+		const same = edit({ editingLabel: true });
+		await Promise.resolve();
+		document.querySelector<HTMLInputElement>('input.label-field')!.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect([same.keeps, same.cancels, same.commits.length]).toEqual([1, 0, 0]);
+		document.body.innerHTML = '';
+		const empty = edit({ editingLabel: true });
+		await Promise.resolve();
+		const f = document.querySelector<HTMLInputElement>('input.label-field')!;
+		f.value = '  ';
+		f.dispatchEvent(new Event('input', { bubbles: true }));
+		f.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect([empty.keeps, empty.cancels, empty.commits.length]).toEqual([1, 0, 0]);
+		document.body.innerHTML = '';
+		const typed = edit({ editingLabel: true });
+		await Promise.resolve();
+		const g = document.querySelector<HTMLInputElement>('input.label-field')!;
+		g.value = 'Gx';
+		g.dispatchEvent(new Event('input', { bubbles: true }));
+		g.dispatchEvent(new FocusEvent('blur'));
+		flushSync();
+		expect(typed.commits).toEqual(['Gx']);
+	});
+
+	it('a landmark out of view cannot be typed over: that is said, and is not an Escape', async () => {
+		const log = edit({ editingLabel: true, selection: { ...sel, sample: 9_000_000 } });
+		await Promise.resolve();
+		expect(document.querySelector('input.label-field')).toBeNull();
+		expect([log.unshown, log.cancels, log.keeps]).toEqual([1, 0, 0]);
 	});
 });

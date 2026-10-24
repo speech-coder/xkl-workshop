@@ -30,3 +30,7 @@ siblings: []
 # {child_label: '^(.+)_onset$', parent_label: '$1'} says a "p_onset" lies inside a "p" interval.
 # Nothing is declared by default: the lanes of one corpus are not the lanes of another.
 contain: []
+
+# What an empty interval is called in a lane, where the page shows one ("silence", "pause"): {lane: LANE, means: WORD}.
+# The first rule whose lane matches is used; a lane that matches none says "unlabeled".
+empty_means: []

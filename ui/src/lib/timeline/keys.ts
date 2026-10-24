@@ -443,6 +443,24 @@ export const BINDINGS: Binding[] = [
 	{
 		group: 'Annotation',
 		keys: [],
+		display: 'Insert',
+		action: 'Add a landmark at the cursor, in the landmark lane being edited (Edit mode); type its name, Esc drops it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Delete',
+		action: 'Delete the selected label or landmark, in Edit mode (asks first; the interval before it takes its place)'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+F',
+		action: 'Find in the labels (Enter / Shift+Enter: next / previous match; Esc closes), in all text tiers or one'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
 		display: 'Ctrl+S',
 		action: 'Save the edits: replace the file (the original kept as .bak) or save a copy, _edited'
 	},

@@ -471,6 +471,381 @@ const selfCheckScript = `
       lh3.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
       await sleep(2500);
       res.autosave_off_holds = /unsaved/.test(stat()) && !/No changes/.test(stat());
+      // The font size in the settings file, applied to the whole page when focus next returns to the window and put
+      // back when the key is left out; a size out of range is not applied, and the page says why.
+      const fs = () => getComputedStyle(document.documentElement).fontSize;
+      const baseSize = fs();
+      await setting('ui: {font_size: 24}\n');
+      await until('font_big', () => fs() === '24px', 6000);
+      res.font_size_applied = fs() === '24px' && baseSize !== '24px';
+      // the key left out: the page's own size is back (and so only that, not a refusal, put it there)
+      await setting('autosave: {enabled: false, seconds: 1}\n');
+      await until('font_back', () => fs() === baseSize, 6000);
+      res.font_size_back = fs() === baseSize && !/settings file not used/.test(stat());
+      await setting('ui: {font_size: 24}\n');
+      await until('font_big_again', () => fs() === '24px', 6000);
+      await setting('ui: {font_size: 99}\n');
+      await until('font_refused', () => /settings file not used/.test(stat()), 6000);
+      res.font_size_refused = fs() === baseSize;
+      // and the file put right again clears it
+      await setting('autosave: {enabled: false, seconds: 1}\n');
+      await until('font_ok_again', () => !/settings file not used/.test(stat()), 6000);
+    }
+    // Find in the labels: Ctrl+F opens the bar with the keyboard in its field; a whole-label search in one lane
+    // steps through its matches, coming round (and saying so), and the match is selected with the cursor at its
+    // start; a regular expression in the landmark lane goes to a landmark; "zoom to match" zooms and nothing is
+    // edited by any of it; Escape closes the bar.
+    {
+      const bar = () => document.querySelector('[role=search]');
+      const field = () => document.querySelector('[role=search] input.text');
+      const typeIn = (text) => { field().value = text; field().dispatchEvent(new Event('input', { bubbles: true })); };
+      const inLane = (name) => { const sel = document.querySelector('[role=search] select'); sel.value = name; sel.dispatchEvent(new Event('change', { bubbles: true })); };
+      const toggle = (title) => Array.from(document.querySelectorAll('[role=search] button.toggle')).find(b => b.title.indexOf(title) >= 0);
+      const summary = () => (document.querySelector('[role=search] .summary') || {}).textContent || '';
+      const enter = (shiftKey) => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: !!shiftKey, bubbles: true, cancelable: true })); };
+      const activeIpa = () => { const a = ipa().querySelector('.interval.active'); return a ? a.getAttribute('data-id') : null; };
+      const stat = () => (document.querySelector('.toolbar .status') || {}).textContent || '';
+      const editsBefore = stat();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('search_open', () => !!bar(), 3000);
+      await sleep(100);
+      res.search_opened = !!bar() && document.activeElement === field();
+      const label4 = ipa().querySelector('.interval[data-id$=":1:4"]').textContent.trim();
+      inLane('ipa');
+      toggle('whole').click();
+      typeIn(label4);
+      await sleep(150);
+      res.search_count = summary();
+      const seen = []; let firstSummary = '';
+      for (let i = 0; i < 8; i++) {
+        enter();
+        await sleep(350);
+        if (i === 0) firstSummary = summary();
+        seen.push(activeIpa());
+        if (/started again/.test(summary())) break;
+      }
+      res.search_seen = seen.join(',');
+      res.search_position = firstSummary;
+      res.search_wrapped = /started again/.test(summary());
+      const hit = ipa().querySelector('.interval.active');
+      const curX = document.querySelector('.timelane .cursor').getBoundingClientRect().left;
+      res.search_selects = seen.some(x => x && /:1:4$/.test(x));
+      res.search_cursor_at_start = !!hit && Math.abs(curX - hit.getBoundingClientRect().left) < 3;
+      // A match out of view: zoomed in well past it, stepping to it brings it into view (the cursor, at its start).
+      const first = ipa().querySelector('.interval[data-id$=":1:1"]').textContent.trim();
+      for (let i = 0; i < 6; i++) { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); await sleep(150); }
+      const laneBox = ipa().querySelector('.track').getBoundingClientRect();
+      typeIn(first); await sleep(150);
+      enter(); await sleep(500);
+      const cx = document.querySelector('.timelane .cursor').getBoundingClientRect().left;
+      const hit1 = ipa().querySelector('.interval.active'); res.search_reveals = !!hit1 && cx >= laneBox.left && cx <= laneBox.right && Math.abs(cx - hit1.getBoundingClientRect().left) < 3 && /^1 of/.test(summary());
+      for (let i = 0; i < 6; i++) { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await sleep(150); }
+      const spp0 = sppOf();
+      inLane('LM'); toggle('whole').click(); toggle('regular').click(); typeIn('.');
+      await sleep(150);
+      enter(); await sleep(400);
+      res.search_landmark = !!document.querySelector('.pointlane[data-tier=LM] .handle') && /\d+ of \d+/.test(summary());
+      document.querySelector('[role=search] input[type=checkbox]').click();
+      await sleep(100);
+      enter(); await sleep(500);
+      res.search_zoomed = sppOf() < spp0;
+      document.querySelector('[role=search] input[type=checkbox]').click();
+      res.search_changed_nothing = stat() === editsBefore;
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(150);
+      res.search_closed = !bar();
+    }
+    // Replace, in Edit mode only and in the lane being edited: unavailable while viewing; "replace all" asks first,
+    // cancel changes nothing, and confirmed it is one step to undo; matches in other lanes are left and said so;
+    // "replace" goes on to the next match.
+    {
+      const bar = () => document.querySelector('[role=search]');
+      const q = (sel) => document.querySelector(sel);
+      const find = () => q('[role=search] input.text:not(.with)');
+      const typeIn = (el, text) => { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const inLane = (name) => { const sel = q('[role=search] select'); sel.value = name; sel.dispatchEvent(new Event('change', { bubbles: true })); };
+      const summary = () => (q('[role=search] .summary') || {}).textContent || '';
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const rbtn = (label) => Array.from(document.querySelectorAll('[role=search] [aria-label="Replace and delete"] button')).find(b => b.textContent === label);
+      const modeBtn = () => q('.toolbar button.mode');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('replace_bar', () => !!bar(), 3000);
+      const caseBtn = Array.from(document.querySelectorAll('[role=search] button.toggle')).find(b => b.title.indexOf('case') >= 0);
+      if (caseBtn.getAttribute('aria-pressed') !== 'true') caseBtn.click();
+      Array.from(document.querySelectorAll('[role=search] button.toggle')).filter(b => b.getAttribute('aria-pressed') === 'true' && b !== caseBtn).forEach(b => b.click());
+      res.replace_edit_mode = /Editing LM/.test(stat());
+      inLane('LM'); typeIn(find(), 'V'); typeIn(q('[aria-label="Text to replace with"]'), 'W');
+      await sleep(150);
+      res.replace_before = summary();
+      const unsaved = () => ((stat().match(/(\d+) unsaved edit/) || [])[1]) || '0';
+      const editsBefore = unsaved();
+      rbtn('Replace all').click();
+      await until('replace_dialog', () => !!q('dialog[open]'), 3000);
+      res.replace_dialog_title = (q('dialog[open] h2') || {}).textContent;
+      res.replace_one_cancel = document.querySelectorAll('dialog[open] [data-choice=cancel]').length === 1 && document.activeElement === q('dialog[open] [data-choice=cancel]');
+      q('dialog[open] [data-choice=cancel]').click();
+      await sleep(300);
+      res.replace_cancel_changed_nothing = unsaved() === editsBefore && /2 matches|2 of 2/.test(summary());
+      rbtn('Replace all').click();
+      await until('replace_dialog2', () => !!q('dialog[open]'), 3000);
+      q('dialog[open] [data-choice=replace]').click();
+      await sleep(400);
+      typeIn(find(), 'W'); await sleep(150);
+      res.replace_all_done = /2 matches|of 2/.test(summary());
+      typeIn(find(), 'V'); await sleep(150);
+      res.replace_all_gone = /No matches/.test(summary());
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await sleep(300);
+      res.replace_one_undo = /2 matches|of 2/.test(summary());
+      // replace one: the first Enter goes to a match, replace goes on from there
+      find().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await sleep(300);
+      q('[aria-label="Text to replace with"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await sleep(400);
+      typeIn(find(), 'W'); await sleep(150);
+      typeIn(find(), 'W!'); await sleep(150);
+      const noExtra = /No matches/.test(summary());
+      typeIn(find(), 'W'); await sleep(150);
+      res.replace_one_replaced_one = /^1 match|1 of 1/.test(summary()) && noExtra;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await sleep(300);
+      // another lane's matches are not changed, and it is said
+      inLane(''); typeIn(find(), 'b'); typeIn(q('[aria-label="Text to replace with"]'), 'p');
+      await sleep(150);
+      rbtn('Replace all').click();
+      await sleep(400);
+      res.replace_other_lanes = /other lanes/.test(stat()) && !q('dialog[open]');
+      // while viewing: unavailable
+      modeBtn().click();
+      await sleep(300);
+      res.replace_view_disabled = rbtn('Replace all').disabled && rbtn('Replace').disabled && q('[aria-label="Text to replace with"]').disabled;
+      // even forced on, the page does not replace while viewing
+      const forced = rbtn('Replace all'); forced.disabled = false; forced.click();
+      await sleep(300);
+      res.replace_view_refused = !q('dialog[open]');
+      modeBtn().click();
+      await sleep(300);
+      res.replace_edit_enabled = !rbtn('Replace all').disabled;
+      find().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(150);
+    }
+    // Delete: always asked first, in Edit mode. An interval goes and the one before it is made longer; the question
+    // names the interval, offers the linked boundary of another lane as a choice, and has one Cancel, with the focus;
+    // Cancel changes nothing; "this lane only" leaves the other lane; one Undo brings back everything a delete took;
+    // "linked too" takes the other lane's interval as one step; saved, the file has them numbered down.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const n = (name) => lane(name).querySelectorAll('.interval').length;
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const dialog = async () => { await until('delete_dialog', () => !!q('dialog[open]'), 3000); return q('dialog[open]'); };
+      const iv3 = () => Array.from(lane('ipa').querySelectorAll('.interval')).find(b => b.textContent.trim() === 'tʰɪŋ');
+      const choose = async (value) => { const d = await dialog(); d.querySelector('[data-choice=' + value + ']').click(); await sleep(400); };
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      const before = { ipa: n('ipa'), xs: n('xsampa') };
+      iv3().click(); await sleep(400);
+      const oldRight = iv3().getBoundingClientRect().right;
+      const prevId = () => lane('ipa').querySelector('.interval[data-id$=":1:2"]');
+      key('Delete');
+      const d1 = await dialog();
+      res.delete_title = (d1.querySelector('h2') || {}).textContent;
+      res.delete_choices = Array.from(d1.querySelectorAll('button[data-choice]')).map(b => b.dataset.choice).join(',');
+      res.delete_one_cancel = d1.querySelectorAll('[data-choice=cancel]').length === 1 && document.activeElement === d1.querySelector('[data-choice=cancel]');
+      res.delete_explains = /Its label is lost/.test(d1.textContent) && /made longer/.test(d1.textContent);
+      await choose('cancel');
+      res.delete_cancel_nothing = n('ipa') === before.ipa && n('xsampa') === before.xs && !q('dialog[open]');
+      key('Delete');
+      await choose('here');
+      res.delete_here = n('ipa') === before.ipa - 1 && n('xsampa') === before.xs;
+      res.delete_absorbed = !!prevId() && Math.abs(prevId().getBoundingClientRect().right - oldRight) < 1.5;
+      key('z', { ctrlKey: true }); await sleep(400);
+      res.delete_undone = n('ipa') === before.ipa && n('xsampa') === before.xs;
+      iv3().click(); await sleep(400);
+      key('Delete');
+      await choose('linked');
+      res.delete_linked = n('ipa') === before.ipa - 1 && n('xsampa') === before.xs - 1;
+      key('z', { ctrlKey: true }); await sleep(400);
+      res.delete_linked_one_undo = n('ipa') === before.ipa && n('xsampa') === before.xs;
+      // and saved: both lanes are numbered down in the file, and the interval before runs to where the deleted one ended
+      const counts = (served) => Object.fromEntries(served.sets.map(x => [x.source, [(x.tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.length, (x.tiers.find(t => t.name === 'xsampa') || { intervals: [] }).intervals.length]]));
+      const recName = document.querySelector('header select').value;
+      const filesBefore = counts(await (await fetch('/api/tiers/' + recName)).json());
+      iv3().click(); await sleep(400);
+      key('Delete');
+      await choose('linked');
+      key('s', { ctrlKey: true });
+      await until('delete_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
+      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
+      await until('delete_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
+      await sleep(600);
+      const served = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
+      const now = counts(served);
+      const set = served.sets.find(x => filesBefore[x.source] && now[x.source][0] === filesBefore[x.source][0] - 1 && now[x.source][1] === filesBefore[x.source][1] - 1);
+      res.delete_saved_file = !!set;
+      res.delete_saved_texts = set ? set.tiers.find(t => t.name === 'ipa').intervals.map(i => i.text).join('|') : null;
+      res.delete_saved_meets = !!set && (() => { const iv = set.tiers.find(t => t.name === 'ipa').intervals; return iv.every((x, i) => i === 0 || x.t0_s === iv[i - 1].t1_s); })();
+      // a landmark, from the find bar: Delete takes the current match and goes on; one Undo brings it back
+      key('f', { ctrlKey: true });
+      await until('delete_bar', () => !!q('[role=search]'), 3000);
+      const find = q('[role=search] input.text:not(.with)');
+      const typeIn = (text) => { find.value = text; find.dispatchEvent(new Event('input', { bubbles: true })); };
+      const sel = q('[role=search] select'); sel.value = 'LM'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      Array.from(document.querySelectorAll('[role=search] button.toggle')).filter(b => b.getAttribute('aria-pressed') === 'true').forEach(b => b.click());
+      Array.from(document.querySelectorAll('[role=search] button.toggle')).find(b => b.title.indexOf('regular') >= 0).click();
+      typeIn('.'); await sleep(200);
+      const summary = () => (q('[role=search] .summary') || {}).textContent || '';
+      const lmBefore = (summary().match(/\d+/) || [])[0];
+      find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300);
+      Array.from(document.querySelectorAll('[role=search] button')).find(b => b.textContent === 'Delete').click();
+      const d2 = await dialog();
+      res.delete_landmark_title = (d2.querySelector('h2') || {}).textContent;
+      await choose('here');
+      typeIn('.'); await sleep(200);
+      res.delete_landmark_gone = Number((summary().match(/\d+/) || [])[0]) === Number(lmBefore) - 1;
+      key('z', { ctrlKey: true }); await sleep(400);
+      typeIn('.'); await sleep(200);
+      res.delete_landmark_back = (summary().match(/\d+/) || [])[0] === lmBefore;
+      find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+      // Delete on the bar goes on to the next match even when that begins at the same instant, in another lane
+      key('f', { ctrlKey: true });
+      await until('delete_bar2', () => !!q('[role=search]'), 3000);
+      const find2 = q('[role=search] input.text:not(.with)');
+      const type2 = (text) => { find2.value = text; find2.dispatchEvent(new Event('input', { bubbles: true })); };
+      const sel2 = q('[role=search] select'); sel2.value = ''; sel2.dispatchEvent(new Event('change', { bubbles: true }));
+      const want = { Aa: true, Whole: false, '.*': true };
+      Array.from(document.querySelectorAll('[role=search] button.toggle')).forEach(b => { if ((b.getAttribute('aria-pressed') === 'true') !== want[b.textContent.trim()]) b.click(); });
+      type2('^[ɑA]$'); await sleep(200);
+      const sum2 = () => (q('[role=search] .summary') || {}).textContent || '';
+      res.delete_same_instant_count = sum2();
+      for (let i = 0; i < 3 && !/^1 of/.test(sum2()); i++) { find2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); }
+      const onIpa = /^1 of/.test(sum2()) && lane('ipa').classList.contains('editing');
+      Array.from(document.querySelectorAll('[role=search] button')).find(b => b.textContent === 'Delete').click();
+      await choose('here');
+      res.delete_same_instant_next = onIpa && lane('xsampa').classList.contains('editing') && /^1 of 1/.test(sum2()) && !/started again/.test(sum2());
+      key('z', { ctrlKey: true }); await sleep(300);
+      // leave a landmark selected, in its lane, as the next check expects
+      sel2.value = 'LM'; sel2.dispatchEvent(new Event('change', { bubbles: true }));
+      type2('.'); await sleep(200);
+      find2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      find2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // Insert a landmark: Edit mode, the landmark lane being edited, at the cursor: its name is typed at once and the
+    // whole is one step to undo; a place that has one already is refused; Escape drops it; saved, the file has it in order.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const field = () => q('.pointlane[data-tier=LM] input.label-field');
+      const typeAndEnter = async (text) => { const f = field(); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); };
+      const lmCount = async () => { const sv = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json(); return Object.fromEntries(sv.sets.map(x => [x.source, ((x.point_tiers.find(t => t.name === 'LM') || { points: [] }).points || []).length])); };
+      if (!/Editing LM/.test(stat())) { res.insert_not_in_lm = stat(); }
+      key('f'); await sleep(300); // 10 ms on from the landmark that is selected: inside the same phone
+      const base = unsaved();
+      key('Insert');
+      await until('insert_field', () => !!field(), 3000);
+      res.insert_field_open = !!field();
+      await typeAndEnter('Q');
+      res.insert_one_edit = unsaved() === base + 1 && !field();
+      key('Insert'); await sleep(300);
+      res.insert_refused_here = /landmark here already/.test(stat()) && !field() && unsaved() === base + 1;
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.insert_one_undo = unsaved() === base;
+      // after the Undo the landmark is gone, and F2 and Delete have nothing to act on
+      key('F2'); await sleep(300);
+      key('Delete'); await sleep(300);
+      const nothingToActOn = !field() && !q('dialog[open]') && unsaved() === base;
+      key('z', { ctrlKey: true, shiftKey: true }); await sleep(300);
+      res.insert_redo = unsaved() === base + 1;
+      // brought back by Redo, it is not the selected one (nor being named): that selection went with the Undo
+      res.insert_undo_clears_selection = nothingToActOn && !field();
+      key('f'); key('f'); await sleep(200);
+      key('Insert');
+      await until('insert_field2', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+      res.insert_escape_drops = unsaved() === base + 1 && !field();
+      // Enter on the name it opened with ("?") keeps the landmark, as "?"; one Undo takes it back
+      key('f'); key('f'); await sleep(200);
+      key('Insert');
+      await until('insert_field3', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300);
+      res.insert_default_kept = unsaved() === base + 2 && !field();
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.insert_default_kept = res.insert_default_kept && unsaved() === base + 1;
+      const before = await lmCount();
+      key('s', { ctrlKey: true });
+      await until('insert_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
+      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
+      await until('insert_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
+      await sleep(600);
+      const sv2 = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
+      const after = Object.fromEntries(sv2.sets.map(x => [x.source, ((x.point_tiers.find(t => t.name === 'LM') || { points: [] }).points || []).length]));
+      const src2 = Object.keys(after).find(k => before[k] !== undefined && after[k] === before[k] + 1);
+      const pts = src2 ? sv2.sets.find(x => x.source === src2).point_tiers.find(t => t.name === 'LM').points : [];
+      res.insert_saved = !!src2 && pts.some(p => p.text === 'Q') && pts.every((p, i) => i === 0 || p.t_s > pts[i - 1].t_s);
+      // leave a landmark selected, in its lane, as the next check expects
+      key('f', { ctrlKey: true });
+      await until('insert_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select'); sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // An interval with no label: clearing a label with Enter leaves a dashed stretch in the lane being edited, named
+    // by the schema's empty_means; it can be named again; deleting it asks, naming it; View mode does not draw it.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const field = () => lane('ipa').querySelector('input.label-field');
+      const ghosts = () => Array.from(lane('ipa').querySelectorAll('button.interval.empty'));
+      const typeEnter = async (text) => { const f = field(); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); };
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      const base = unsaved();
+      const first = Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'))[0];
+      const wasLabel = first.textContent.trim();
+      first.click(); await sleep(400);
+      key('F2'); await until('empty_field', () => !!field(), 3000);
+      await typeEnter('');
+      res.empty_cleared = ghosts().length === 1 && unsaved() === base + 1;
+      res.empty_named_silence = ghosts().length === 1 && ghosts()[0].textContent.trim() === '(silence)';
+      // not drawn while viewing
+      q('.toolbar button.mode').click(); await sleep(300);
+      res.empty_hidden_in_view = ghosts().length === 0;
+      q('.toolbar button.mode').click(); await sleep(300);
+      // named again
+      const ghost = ghosts()[0];
+      ghost.click(); await sleep(300);
+      key('F2'); await until('empty_field2', () => !!field(), 3000);
+      const opened = field().value === '';
+      await typeEnter('zz');
+      res.empty_renamed = opened && ghosts().length === 0 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz') && unsaved() === base + 1;
+      // cleared once more, then deleted: the question names it
+      key('F2'); await until('empty_field3', () => !!field(), 3000);
+      await typeEnter('');
+      ghosts()[0].click(); await sleep(300);
+      key('Delete');
+      await until('empty_delete_dialog', () => !!q('dialog[open]'), 3000);
+      res.empty_delete_asks = (q('dialog[open] h2') || {}).textContent === 'Delete "(silence)"?';
+      q('dialog[open] [data-choice=cancel]').click(); await sleep(300);
+      res.empty_delete_asks = res.empty_delete_asks && ghosts().length === 1;
+      // put everything back
+      for (let i = 0; i < 6 && unsaved() > base; i++) { key('z', { ctrlKey: true }); await sleep(250); }
+      res.empty_all_undone = unsaved() === base && ghosts().length === 0 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === wasLabel);
+      // leave a landmark selected, in its lane, as the next check expects
+      key('f', { ctrlKey: true });
+      await until('empty_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select'); sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
     }
     // Closing the window with an edit not saved: the shell refuses, the page asks; "Keep editing" leaves the
     // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window

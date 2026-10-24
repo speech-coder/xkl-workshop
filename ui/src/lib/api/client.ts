@@ -298,6 +298,8 @@ export async function tiersFor(item: string): Promise<TierSet[]> {
 /** The user's preferences (the settings file); `error` says why a file that is wrong was not used. */
 export interface UserSettings {
 	autosave: { enabled: boolean; seconds: number };
+	/** 0 is not chosen: the shell's automatic zoom, the page's own font size. */
+	ui?: { zoom: number; font_size: number };
 }
 
 /** The preferences, or null when the server cannot say (an older server, or none: the defaults then). */

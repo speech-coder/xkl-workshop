@@ -2,8 +2,12 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/speech-coder/xkl-workshop/api/brand"
+	"github.com/speech-coder/xkl-workshop/api/settings"
 )
 
 // The window that opens is 1280x860 in whatever unit the display system counts in. On a big panel that
@@ -63,8 +67,8 @@ const (
 	referenceWidth  = 1920.0
 	referenceHeight = 1080.0
 	maxAutoZoom     = 2.5
-	minZoom         = 0.5
-	maxZoom         = 4.0
+	minZoom         = settings.MinZoom
+	maxZoom         = settings.MaxZoom
 )
 
 // fitZoom is the page zoom for a screen of the given size and the display system's own scale.
@@ -88,4 +92,26 @@ func parseZoom(s string) (float64, error) {
 		return 0, fmt.Errorf("zoom %q: write auto, or a factor from %v to %v such as 1.5", s, minZoom, maxZoom)
 	}
 	return z, nil
+}
+
+// chooseZoom is the zoom asked for, 0 being "from the screen": the command line first (even when it says auto, which
+// is then a choice), then the settings file, then automatic.
+func chooseZoom(flagGiven bool, flagZoom, fileZoom float64) float64 {
+	if flagGiven {
+		return flagZoom
+	}
+	return fileZoom
+}
+
+// startupZoom is the zoom the window opens with: the command line's when it chose one, otherwise the settings file's
+// `ui.zoom` (in the app's folder under userConfigDir), otherwise 0, automatic. A file that is missing or wrong is
+// not fatal: the page reads the same file and says so, and meanwhile the zoom is automatic.
+func startupZoom(flagGiven bool, flagZoom float64, userConfigDir string) float64 {
+	var fileZoom float64
+	if !flagGiven && userConfigDir != "" {
+		if s, err := settings.Load(filepath.Join(userConfigDir, brand.AppName, settings.FileName)); err == nil {
+			fileZoom = s.UI.Zoom
+		}
+	}
+	return chooseZoom(flagGiven, flagZoom, fileZoom)
 }

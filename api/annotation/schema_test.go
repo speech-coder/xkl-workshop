@@ -1,10 +1,12 @@
 package annotation
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -35,7 +37,7 @@ func TestDefaultsAreTheDocumentedOnes(t *testing.T) {
 func TestDefaultsFileSetsEveryKey(t *testing.T) {
 	s := mustParse(t, string(defaultsYAML))
 	if s.SameInstantMs == nil || s.MinIntervalSamps == nil || s.OverflowLanes == nil ||
-		s.Infer == nil || s.Infer.Nesting == nil || s.Infer.MinShare == nil || s.Nests == nil || s.Siblings == nil {
+		s.Infer == nil || s.Infer.Nesting == nil || s.Infer.MinShare == nil || s.Nests == nil || s.Siblings == nil || s.EmptyMeans == nil {
 		t.Errorf("defaults.yaml leaves a key out: %+v", s)
 	}
 }
@@ -113,6 +115,15 @@ func TestValuesAreBounded(t *testing.T) {
 		{"nests: [{parent: 'a[', child: b}]", "nests[0].parent"},
 		{"siblings: [[words]]", "siblings[0]"},
 		{"siblings: [[words, '']]", "siblings[0][1]"},
+		{"empty_means: [{means: silence}]", "empty_means[0].lane"},
+		{"empty_means: [{lane: 'a[', means: silence}]", "empty_means[0].lane"},
+		{"empty_means: [{lane: words}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: '  '}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: 'a very long word indeed, too long'}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: \"a\\nb\"}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: \"a\\u2028b\"}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: \"a\\u0085b\"}]", "empty_means[0].means"},
+		{"empty_means: [{lane: words, means: \"a\\x7fb\"}]", "empty_means[0].means"},
 	} {
 		_, err := Parse([]byte("schema: 1\n"+tc.src+"\n"), "f.yaml")
 		var e *Error
@@ -307,5 +318,105 @@ func TestARecordingOutsideTheCorpusIsRefused(t *testing.T) {
 		if _, _, err := Load(root, dir, ""); err == nil {
 			t.Errorf("%s accepted as inside %s", dir, root)
 		}
+	}
+}
+
+func TestEmptyMeansNamesWhatAnEmptyIntervalIsPerLane(t *testing.T) {
+	base, _ := Defaults()
+	if got := base.EmptyMeaning("words"); got != "unlabeled" {
+		t.Errorf("by default: %q", got)
+	}
+	r, err := base.With(mustParse(t, "schema: 1\nempty_means:\n  - {lane: 'words*', means: silence}\n  - {lane: phones, means: pause}\n  - {lane: '*', means: nothing}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for lane, want := range map[string]string{"words": "silence", "words 2": "silence", "phones": "pause", "phones 2": "pause", "other": "nothing"} {
+		if got := r.EmptyMeaning(lane); got != want {
+			t.Errorf("%s: %q, want %q", lane, got, want)
+		}
+	}
+	// the first rule that matches wins, and a lane no rule matches says unlabeled
+	r2, _ := base.With(mustParse(t, "schema: 1\nempty_means: [{lane: phones, means: pause}]\n"))
+	if r2.EmptyMeaning("words") != "unlabeled" || r2.EmptyMeaning("phones") != "pause" {
+		t.Errorf("%+v", r2.EmptyMeans)
+	}
+	// a present list replaces, an empty one clears it, an absent one keeps it; a layer has its own copy
+	r3, _ := r2.With(mustParse(t, "schema: 1\nempty_means: []\n"))
+	if r3.EmptyMeaning("phones") != "unlabeled" {
+		t.Error("an empty list clears")
+	}
+	r4, _ := r2.With(mustParse(t, "schema: 1\n"))
+	if r4.EmptyMeaning("phones") != "pause" {
+		t.Error("an absent list keeps")
+	}
+	sch := mustParse(t, "schema: 1\nempty_means: [{lane: phones, means: pause}]\n")
+	r5, _ := base.With(sch)
+	r5.EmptyMeans[0].Means = "changed"
+	if sch.EmptyMeans[0].Means != "pause" {
+		t.Error("a layer shares its slice with the schema")
+	}
+	// the edges: as long as allowed, and non-ASCII
+	mustParse(t, "schema: 1\nempty_means: [{lane: words, means: 'abcdefghijklmnopqrstuvwx'}, {lane: p, means: 'stille Pause ∅'}]\n")
+}
+
+// The page looks a lane's word up itself (ui/src/lib/tiers/empty.ts); both are held to these cases.
+func TestEmptyMeaningOnTheCasesThePageRunsToo(t *testing.T) {
+	data, err := os.ReadFile("testdata/empty-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name  string `json:"name"`
+		Rules []struct {
+			Lane  string `json:"lane"`
+			Means string `json:"means"`
+		} `json:"rules"`
+		Lanes []string          `json:"lanes"`
+		Want  map[string]string `json:"want"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil || len(cases) < 5 {
+		t.Fatalf("%v (%d cases)", err, len(cases))
+	}
+	base, _ := Defaults()
+	for _, c := range cases {
+		var y strings.Builder
+		y.WriteString("schema: 1\nempty_means:\n")
+		for _, r := range c.Rules {
+			y.WriteString("  - {lane: " + strconvQuote(r.Lane) + ", means: " + strconvQuote(r.Means) + "}\n")
+		}
+		if len(c.Rules) == 0 {
+			y.Reset()
+			y.WriteString("schema: 1\nempty_means: []\n")
+		}
+		r, err := base.With(mustParse(t, y.String()))
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		for _, lane := range c.Lanes {
+			if got := r.EmptyMeaning(lane); got != c.Want[lane] {
+				t.Errorf("%s: lane %q is %q, want %q", c.Name, lane, got, c.Want[lane])
+			}
+		}
+	}
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }
+
+func TestMeansIsTrimmedAndTheLimitCountsWhatIsLeft(t *testing.T) {
+	base, _ := Defaults()
+	r, err := base.With(mustParse(t, "schema: 1\nempty_means: [{lane: words, means: '  silence '}]\n"))
+	if err != nil || r.EmptyMeaning("words") != "silence" {
+		t.Errorf("%q %v", r.EmptyMeaning("words"), err)
+	}
+	// 24 characters with spaces around them is fine; 25 without is not
+	mustParse(t, "schema: 1\nempty_means: [{lane: words, means: '  abcdefghijklmnopqrstuvwx  '}]\n")
+	if _, err := Parse([]byte("schema: 1\nempty_means: [{lane: words, means: 'abcdefghijklmnopqrstuvwxy'}]\n"), "f.yaml"); err == nil {
+		t.Error("25 characters accepted")
+	}
+	// the schema a layer was made from is not changed by it
+	sch := mustParse(t, "schema: 1\nempty_means: [{lane: words, means: ' x '}]\n")
+	_, _ = base.With(sch)
+	if sch.EmptyMeans[0].Means != " x " {
+		t.Errorf("the schema was changed: %q", sch.EmptyMeans[0].Means)
 	}
 }

@@ -56,7 +56,9 @@
 		onPointMove = (_sample: number) => {},
 		onPointDrag = (_sample: number | null) => {},
 		onEditCommit = (_text: string) => {},
-		onEditCancel = () => {}
+		onEditCancel = () => {},
+		onEditKeep = () => {},
+		onEditUnshown = () => {}
 	}: {
 		name: string;
 		points?: TierPoint[];
@@ -88,7 +90,12 @@
 		/** Where the landmark is while it is held, and null when it is let go or the drag is dropped. */
 		onPointDrag?: (sample: number | null) => void;
 		onEditCommit?: (text: string) => void;
+		/** Escape: the typing is dropped, and with it a landmark that was just added. */
 		onEditCancel?: () => void;
+		/** The field was left with nothing to change (the same text, or what cannot be a label): the landmark stays as it is. */
+		onEditKeep?: () => void;
+		/** The field could not be put over the lane (the landmark is out of view), so nothing could be typed. */
+		onEditUnshown?: () => void;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -295,7 +302,7 @@
 		problem = null;
 		draft = untrack(() => selection?.text ?? '');
 		if (!measureField()) {
-			onEditCancel();
+			onEditUnshown();
 			return;
 		}
 		queueMicrotask(() => {
@@ -319,7 +326,7 @@
 		const text = draft.trim();
 		if (text === selection.text) {
 			finished = true;
-			onEditCancel();
+			onEditKeep();
 			return;
 		}
 		const why = labelProblem(text);
@@ -343,8 +350,12 @@
 	}
 
 	function fieldBlur() {
-		if (problem || labelProblem(draft.trim())) finish(false);
-		else finish(true);
+		// Leaving the field with nothing usable in it changes nothing, as pressing Enter on the same text does.
+		if (problem || labelProblem(draft.trim())) {
+			if (finished || !selection) return;
+			finished = true;
+			onEditKeep();
+		} else finish(true);
 	}
 </script>
 

@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) and W64 (moving one boundary alone) and W65 (autosave, and the settings file begins) decided 2026-11-18; W66 (the app's icon in the task bar) and W67 (the cursor goes with what is moved) decided 2026-11-19; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) and W64 (moving one boundary alone) and W65 (autosave, and the settings file begins) decided 2026-11-18; W66 (the app's icon in the task bar) and W67 (the cursor goes with what is moved), W68 (slices are remembered by the page), W69 (zoom and font size in the settings file), W70 (finding text in the labels), W71 (replace in the labels), W72 (taking an interval or a landmark out: the save and the model), W73 (deleting from the page), W74 (adding a landmark) and W75 (intervals with no label) decided 2026-11-19 to 2026-11-24; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1391,6 +1391,82 @@ A spectral slice, and the formants, which are its peaks, are a pure function of 
 - **Where it was not:** the Go orchestrator forwards the request unchanged; `xkl-ws` caches the decoded audio and layer results, not slices, and hashes the file on each slice request (not changed here).
 - **Measured** (the desktop check, a 4 s file, through the shell, orchestrator and `xkl-ws`): 3 to 9 ms a slice. So the gain on a short file is small; it grows with the file (the hash and the analysis) and with the number of curves asked for at once. The 100 ms refresh limit of W67 stands.
 
+#### W69 — The interface's zoom and font size are in the settings file
+
+Two keys under `ui:` in `~/.config/mxklab/config.yaml`, both left out meaning "not chosen":
+
+```yaml
+ui:
+  zoom: 1.5        # 0.5 to 4; the desktop shell's page zoom. Left out: automatic, from the screen (windowsize.go)
+  font_size: 18    # pixels, 8 to 32; the page's root font size. Left out: the page's own (16)
+```
+
+- **Order for the zoom:** the `-zoom` flag (even `-zoom auto`), then the file, then automatic. The file is read once when the app starts, so a change to `zoom` needs a restart. A file that is wrong does not stop the app: the zoom is automatic and the page says "settings file not used".
+- **Font size** is applied by the page, read at the start and whenever focus returns to the window (as autosave is), so it needs no restart. The page's text is all in `rem`, so the root size scales it; the waveform and spectrum canvases, and the GTK title bar, do not follow it (the title bar follows the zoom).
+- **Out of range is an error**, like any bad key (W65): the whole file is then not used, the defaults apply and the status says so.
+- **Not done:** changing the zoom while the window is open (Ctrl + and -), and a settings page.
+
+#### W70 — Finding text in the labels
+
+Ctrl+F (or the **Find** button above the lanes) opens a bar over the lanes; the lanes stay in view while it is used.
+
+- **What is searched:** the labels as they now read (unsaved edits included) of the interval lanes and the landmark lanes of the level on screen. Intervals with no label are not in the lanes, so are never matches. **Scope:** all text tiers, or one named lane.
+- **Matching:** plain text, any case by default; toggles for case, whole label (spaces at its ends ignored) and regular expression (JavaScript's, `u` flag). Text is compared after Unicode normalisation (NFC), so a symbol typed as base letter plus mark finds the same symbol typed precomposed. A regular expression that does not parse is said so in the bar, in place of the count.
+- **Stepping:** Enter / Shift+Enter (or the arrows) go to the next / previous match in time order, from the selected match if it is one, otherwise from the cursor; past the end it comes round and says so. A match is selected as a click on it would select it: it becomes the stepping tier, the cursor goes to its start (so the slice and formants are read there), and in Edit mode its lane becomes the one edited. The view only moves as far as needed to show it; the **Zoom to match** option zooms to an interval (a landmark: half a second either side). Stepping is refused while a label is being typed over.
+- **Nothing is edited by searching.** Replace and delete are the next step and will be available only in Edit mode.
+- **Not done:** marking every match in the lanes, a search history, searching across recordings.
+
+
+#### W71 — Replace in the labels
+
+The find bar (W70) has a **Replace with** field, **Replace** and **Replace all**. They are available only while **Editing**; while Viewing they are shown unavailable, with the reason.
+
+- **Scope of a replace:** every occurrence of the query inside a matching label is replaced (with *whole label*, the label is). Plain text is replaced by exactly what was typed; with *regular expression* the replacement may use `$1`, `$&`, `$<name>`. A label is read in NFC, so the result is NFC.
+- **Only the lane being edited** (W60). Matches in other lanes are counted and left, and the reader is told so, with how to choose that lane. A replacement that would leave a label empty or on more than one line (`labelProblem`) is not made; it is counted and the reason given.
+- **Replace** changes the current match and goes on to the next; with no match selected it only goes to the next. It is one ordinary label edit (undoable).
+- **Replace all always asks first**, with a short explanation (what becomes what, in how many labels, what is left alone) and **Cancel** as the answer with the focus. Confirmed, it is **one step to undo**.
+- **Delete** (removing an interval's boundary, or a landmark) is the next step and follows the same rule: always ask, with an explanation and Cancel. Decided with it: an interval deleted merges into the **previous** interval, the first into the **next**; boundaries it shares with other lanes are not removed without asking (*delete linked ones too / this lane only / cancel*); landmarks inside a deleted interval are named in the question.
+
+#### W72 — Taking an interval or a landmark out (the model and the save; no interface yet)
+
+W56 saves by patching the file's own bytes, and until now only changed values. Deleting changes the file's structure, so it has its own step; the action and its questions (W71's decisions) come in the next one.
+
+- **The save:** `tiers.Edit` has `delete: true`. The interval's or landmark's block of lines goes whole (so line endings and encoding stay), the ones after it are numbered down in their `intervals [k]:` / `points [k]:` lines, and `intervals: size` / `points: size` are written again. Every item and index of an edit is as the file counts them *before* any edit.
+- **Closing the gap is the caller's, and is checked:** a deleted interval leaves a hole, so the edits also say where its neighbours now meet (the previous interval's end, or the first one's successor's start). The patch is refused if the intervals either side of a deletion do not then meet exactly, if the tier's own start or end would move, if a deleted thing is also edited, if one is deleted twice, or if a tier would be left with no interval. A point tier may end up empty. A file with no size line is refused rather than guessed at.
+- **The model:** `deleteInterval` / `deletePoint` are ordinary edits, one step to undo, and numbers are never moved down in the page (a ref means the same before and after; only the save numbers the rest). A deleted interval is **absorbed by the one before it**, which then runs to where the deleted one ended; the first (or a leading run) by the next one that is left, which then starts at the tier's start. So a boundary survives exactly when the interval after it and some interval before it do. The label of the deleted interval, and moves of boundaries that go with it, are dropped with it (and come back with Undo). `liveIntervals` / `liveBoundaries` say what is left; `editsFor` takes the file's tiers to write each interval that is left with the start and end it has now.
+- **Point tiers are checked less than before, on purpose:** the corpus has point tiers that are not in order in the file itself (a point a millisecond before the one before it), and the save refused every edit to such a tier. Now only a point that is moved is checked, for order and for being inside the file; a deletion cannot make an order worse. Such files can now be edited and saved.
+- **Checked against the real corpus** (882 TextGrid files): every interval tier takes a deletion and every point tier loses its first point, reading back with one fewer and every other tier as it was.
+
+#### W73 — Deleting from the page
+
+Built on W72. Always asked first, in Edit mode, and only in the lane being edited.
+
+- **Ways in:** the **Delete** key on the selected label or landmark; **Delete** (the current match, then on to the next) and **Delete all** (every match in the lane being edited) in the find bar. Matches in other lanes are counted and left, and the question says so.
+- **What goes:** an interval is taken out and the one before it is made longer to where it ended (the first, or a leading run: the next one, from the tier's start); its label is lost. A landmark is taken out. Deleting a boundary is deleting the interval after it. One step to undo, however many were deleted.
+- **The question** is a dialog of the page's own with a short explanation (what is lost, who is made longer, how many) and **Cancel**, which has the focus. It names **landmarks inside** a deleted interval: they stay where they are and now fall under the interval that took its place.
+- **Other lanes' boundaries at the same instant** (the schema's same-instant rule) are the reader's to decide, as was agreed: *delete here and the N linked intervals* (the interval after each such boundary) / *this lane only* / Cancel. Nothing is removed from another lane without that answer.
+- **The page** keeps the file's numbers: a deleted interval or landmark is hidden and the others keep their numbers, so a ref means the same before and after; only the save numbers them down. Boundaries are found by `startBound` / `endBound` of the interval and not by arithmetic on its number, which no longer holds once something is deleted.
+- **Not done:** removing a child lane's intervals that lie inside a deleted interval of another lane (they fall under the one that took its place, and are not named); deleting with the keyboard on a boundary's handle; deleting empty intervals (they are not drawn).
+
+#### W74 — Adding a landmark
+
+**Insert** (or the **Add landmark** button) in Edit mode, with a landmark lane being edited, adds a landmark at the **cursor** and opens its name at once (Escape drops the landmark again). Naming it is part of the same step, so one Undo takes back the landmark and its name.
+
+- **Refused, with the reason:** outside the recording; where the lane already has a landmark (to the sample: points must increase); and where a schema `contain` rule says a landmark of this lane lies inside an interval of another lane and none holds the cursor. A rule that goes by the landmark's label (`child_label`) is not asked, since the label is not known yet; the toolbar says afterwards if it is then outside.
+- **The save:** `tiers.Edit` has `insert: true` with `t_s` and `text` and no index (it has no number in the file yet). Its block of lines is made from one of the tier's own, so layout and line endings are the file's (for a tier with no points: Praat's own form, indented like the size line); it is placed after the last point that will be before it once the other edits are made, the ones after are numbered up and the size is written again. Refused: where a point is or will be, two at one time, in an interval tier, outside the file, a label of two lines.
+- **The model:** an added landmark is an `insert` edit with a number of its own below zero. Moving it or naming it changes that entry; deleting one that was never saved just takes the addition back.
+- **A landmark tier with no landmarks in the file is not drawn** (as before), so nothing can be added to one; and a tier whose landmarks have all been deleted is still there and takes one.
+- **A landmark is not tied to a boundary.** In the file a landmark and an interval boundary are unrelated; that an onset landmark and a phone's start are the same event is the schema's `same_instant_ms`, a convention. The page keeps that: no landmark moves with a boundary, and none is added by splitting an interval. Adding an interval (splitting one at the cursor) is the next step and needs empty intervals to be handled first (a new interval has no label yet, and empty ones are not drawn).
+
+#### W75 — Intervals with no label
+
+An interval with no label is how a TextGrid says "nothing here": a silence, a pause, a stretch nobody labelled. Until now they were hidden, so they could not be named, deleted or looked at.
+
+- **Shown while editing:** in Edit mode, in the lane being edited, they are drawn as dashed boxes with the word for what they are in brackets — `(unlabeled)` by default. Everywhere else (View mode, other lanes) they are still not drawn. They can be selected, named (F2), deleted (Delete), and their boundaries moved. Stepping, search, replace and the containment rules do not see them: they are not annotations, and an unlabelled stretch holds nothing (W62).
+- **Making a stretch unlabeled:** typing nothing in a label and pressing **Enter** now clears it (an interval's label may be empty; a landmark's may not). Clicking away from a field that has been emptied clears nothing. One Undo brings the label back.
+- **The schema's `empty_means`:** `empty_means: [{lane: "words*", means: silence}, {lane: phones, means: pause}]`. The first rule whose lane pattern matches the lane (or its base, for an overflow lane) gives the word; a lane none matches says `unlabeled`. The word is one line of at most 24 characters. A list that is present replaces the one below it, as the others do. It is only a name, shown in the boxes and in the question when one is deleted (`Delete "(silence)"?`); it changes no rule.
+- **Not done:** adding an interval (splitting one at the cursor) is the next step, and now has somewhere for the new, empty interval to be seen; a label cleared by "Replace" is still refused (replacing with nothing is not a clear).
+
 ---
 
 ---
@@ -1406,7 +1482,7 @@ Decide before the code that depends on them, not before v1 starts.
 | ~~**O3**~~ | ~~Full-text search engine for W11.~~ **Resolved by W35 and W40:** no SQL; `tiny-finder-ws` keeps a bbolt trigram index. | — |
 | ~~**O4**~~ | ~~Whether the hosted deployment is private or public.~~ **Resolved by W44:** sign-up is by allow-list; public open sign-up remains a later decision. | — |
 | **O5** | `nb-ws-collaboration.md` §3 (v2 sharing and merge) remains open in full. W8 is what keeps it *possible*; none of it is scheduled. | v2 |
-| **O6** | **A user settings file** (`~/.config/mxklab/config.yaml`, YAML, read into a struct like the annotation schema, W55): **the UI zoom and the UI font size must be settable there**, so a person on a screen that does not scale can choose what suits them instead of the automatic zoom (`desktop/windowsize.go`, `-zoom`) and so the choice is kept between runs. The command-line flags `-zoom` and `-size` stay and win over the file; the file wins over the automatic value. Also candidates for it: **autosave** (opt-in; done in W65, the file now exists with that one key), the default save choice (replace or copy, now remembered per recording in the page's local storage), the same-instant tolerance of W55 (as a preference, with the schema able to override it), the title bar's size (follows the zoom now). Adjusting the zoom while the window is open (Ctrl + and -) goes with it. | the zoom/size flags becoming a lasting choice; the settings page |
+| **O6** | **A user settings file** (`~/.config/mxklab/config.yaml`, YAML, read into a struct like the annotation schema, W55): **the UI zoom and the UI font size must be settable there (done in W69: `ui.zoom`, `ui.font_size`)**, so a person on a screen that does not scale can choose what suits them instead of the automatic zoom (`desktop/windowsize.go`, `-zoom`) and so the choice is kept between runs. The command-line flags `-zoom` and `-size` stay and win over the file; the file wins over the automatic value. Also candidates for it: **autosave** (opt-in; done in W65, the file now exists with that one key), the default save choice (replace or copy, now remembered per recording in the page's local storage), the same-instant tolerance of W55 (as a preference, with the schema able to override it), the title bar's size (follows the zoom now). Adjusting the zoom while the window is open (Ctrl + and -) goes with it. | the zoom/size flags becoming a lasting choice; the settings page |
 
 ## 4. Deferred, deliberately
 

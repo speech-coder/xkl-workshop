@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"strings"
 )
 
 //go:embed defaults.yaml
@@ -19,6 +20,7 @@ type Rules struct {
 	Nests            []Nest
 	Siblings         [][]string
 	Contains         []Contain
+	EmptyMeans       []EmptyMean
 
 	overflow *regexp.Regexp
 }
@@ -69,6 +71,13 @@ func (r Rules) With(s *Schema) (Rules, error) {
 	if s.Contain != nil {
 		r.Contains = append([]Contain(nil), s.Contain...)
 	}
+	if s.EmptyMeans != nil {
+		// the word is shown inside brackets and quotes: no spaces round it
+		r.EmptyMeans = make([]EmptyMean, len(s.EmptyMeans))
+		for i, m := range s.EmptyMeans {
+			r.EmptyMeans[i] = EmptyMean{Lane: m.Lane, Means: strings.TrimSpace(m.Means)}
+		}
+	}
 	return r, nil
 }
 
@@ -116,4 +125,20 @@ func (r Rules) AreSiblings(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// DefaultEmptyMeans is what an empty interval is called where the schema says nothing.
+const DefaultEmptyMeans = "unlabeled"
+
+// EmptyMeaning is what an empty interval of `lane` is called: the first rule whose pattern matches the lane (or its
+// base, for an overflow lane), else "unlabeled". The page does the same lookup from the list the server sends
+// (ui/src/lib/tiers/empty.ts); testdata/empty-cases.json holds both to the same cases.
+func (r Rules) EmptyMeaning(lane string) string {
+	b := r.Base(lane)
+	for _, m := range r.EmptyMeans {
+		if match(m.Lane, lane) || match(m.Lane, b) {
+			return m.Means
+		}
+	}
+	return DefaultEmptyMeans
 }

@@ -8,6 +8,8 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -36,7 +38,19 @@ type Schema struct {
 	Nests    []Nest     `yaml:"nests"`
 	Siblings [][]string `yaml:"siblings"`
 	Contain  []Contain  `yaml:"contain"`
+	// EmptyMeans says what an empty interval is called in a lane: the word the page shows for it ("silence",
+	// "pause"), where the lane says nothing, "unlabeled".
+	EmptyMeans []EmptyMean `yaml:"empty_means"`
 }
+
+// EmptyMean names what an empty interval is in the lanes that Lane matches (a lane pattern, as in Nests).
+type EmptyMean struct {
+	Lane  string `yaml:"lane"`
+	Means string `yaml:"means"`
+}
+
+// MaxMeansLen bounds the word: it is written inside a lane's box.
+const MaxMeansLen = 24
 
 // Infer says how a nesting nobody declared is found.
 type Infer struct {
@@ -220,6 +234,18 @@ func (s *Schema) Validate() error {
 			return err
 		}
 	}
+	for i, m := range s.EmptyMeans {
+		key := fmt.Sprintf("empty_means[%d]", i)
+		if m.Lane == "" {
+			return bad(key+".lane", "is empty")
+		}
+		if _, err := path.Match(m.Lane, ""); err != nil {
+			return bad(key+".lane", "%q is not a lane pattern: %v", m.Lane, err)
+		}
+		if err := checkMeans(strings.TrimSpace(m.Means)); err != nil {
+			return bad(key+".means", "%v", err)
+		}
+	}
 	for i, g := range s.Siblings {
 		key := fmt.Sprintf("siblings[%d]", i)
 		if len(g) < 2 {
@@ -232,6 +258,22 @@ func (s *Schema) Validate() error {
 			if _, err := path.Match(v, ""); err != nil {
 				return bad(fmt.Sprintf("%s[%d]", key, j), "%q is not a lane pattern: %v", v, err)
 			}
+		}
+	}
+	return nil
+}
+
+// checkMeans: a short word on one line that says something.
+func checkMeans(m string) error {
+	if strings.TrimSpace(m) == "" {
+		return errors.New("is empty; say what an empty interval is (silence, pause)")
+	}
+	if utf8.RuneCountInString(m) > MaxMeansLen {
+		return fmt.Errorf("is longer than %d characters; it is shown inside a lane", MaxMeansLen)
+	}
+	for _, r := range m {
+		if r < 0x20 || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 {
+			return errors.New("has a control character; it is one line")
 		}
 	}
 	return nil

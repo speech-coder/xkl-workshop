@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { landmarkRoom } from './landmarks';
+import { insertProblem, landmarkRoom, lastSampleInside } from './landmarks';
 import { allowedRange, type CLane, type ContainRule } from './contain';
 
 const RATE = 1000; // 1 sample = 1 ms
@@ -70,5 +70,73 @@ describe('allowedRange', () => {
 		// with a label rule that only the first satisfies, only the first
 		const only = rule({ child: 'LM', parent: 'phones', child_label: '^x$', parent_label: 'a' });
 		expect(allowedRange({ bases, contain: [only] }, edge, 'LM', 0)).toEqual({ lo: 1, hi: 2 });
+	});
+});
+
+describe('insertProblem', () => {
+	const ask = (sample: number, contain: ContainRule[] | null, over: Partial<Parameters<typeof insertProblem>[0]> = {}) =>
+		insertProblem({ rules: contain ? { bases, contain } : null, lanes, lane: 'LM', sample, sampleRate: RATE, endSample: 4000, ...over });
+
+	it('is fine inside the file, where there is no landmark, and where the rules are met', () => {
+		expect(ask(1300, [rule({ child: 'LM', parent: 'phones' })])).toBeNull();
+		expect(ask(1300, null)).toBeNull();
+		expect(ask(0, null)).toBeNull();
+		expect(ask(4000, null)).toBeNull();
+	});
+
+	it('refuses outside the file, and a recording that is not ready', () => {
+		expect(ask(-1, null)).toMatch(/outside the recording/);
+		expect(ask(4001, null)).toMatch(/outside the recording/);
+		expect(ask(1300, null, { sampleRate: 0 })).toMatch(/not ready/);
+	});
+
+	it('refuses where this lane has a landmark already, to the sample', () => {
+		expect(ask(1500, null)).toMatch(/already/);
+		expect(ask(1501, null)).toBeNull();
+		expect(ask(1499, null)).toBeNull();
+	});
+
+	it('refuses outside every interval that must hold it, naming the lane', () => {
+		const inPhones = [rule({ child: 'LM', parent: 'phones' })];
+		expect(ask(500, inPhones)).toBe('A LM landmark lies inside a phones interval, and none is here.');
+		expect(ask(3200, inPhones)).toMatch(/phones/);
+		expect(ask(3200, [rule({ child: 'LM', parent: 'words' })])).toBeNull(); // words run to 3.5
+		expect(ask(3600, [rule({ child: 'LM', parent: 'words' })])).toMatch(/words/);
+	});
+
+	it('every rule that covers the lane is asked, a slack widens it, and the edge counts', () => {
+		const both = [rule({ child: 'LM', parent: 'phones' }), rule({ child: 'LM', parent: 'words' })];
+		expect(ask(600, both)).toMatch(/phones/);
+		expect(ask(980, [rule({ child: 'LM', parent: 'phones', slack_ms: 30 })])).toBeNull();
+		expect(ask(950, [rule({ child: 'LM', parent: 'phones', slack_ms: 30 })])).toMatch(/phones/);
+		expect(ask(1000, [rule({ child: 'LM', parent: 'phones' })])).toBeNull();
+		expect(ask(3000, [rule({ child: 'LM', parent: 'phones' })])).toBeNull();
+	});
+
+	it('a rule for another lane, a rule that goes by label, and an empty parent do not apply', () => {
+		expect(ask(500, [rule({ child: 'other', parent: 'phones' })])).toBeNull();
+		expect(ask(500, [rule({ child: 'LM', parent: 'phones', child_label: '^p' })])).toBeNull();
+		const blank: CLane[] = [...lanes.slice(0, 1), { name: 'phones', items: [{ start: 0, end: 4, label: '  ' }] }];
+		expect(ask(500, [rule({ child: 'LM', parent: 'phones' })], { lanes: blank })).toMatch(/phones/);
+	});
+
+	it('a lane with a base name is covered by the rule of its base', () => {
+		const overflow: CLane[] = [{ name: 'LM 2', items: [] }, lanes[1]];
+		expect(
+			insertProblem({ rules: { bases: { 'LM 2': 'LM' }, contain: [rule({ child: 'LM', parent: 'phones' })] }, lanes: overflow, lane: 'LM 2', sample: 500, sampleRate: RATE, endSample: 4000 })
+		).toMatch(/phones/);
+	});
+});
+
+describe('lastSampleInside', () => {
+	it('is never past the end of the file, and not short of it when the end is a whole sample', () => {
+		expect(lastSampleInside(0.99999, 16000)).toBe(15999);
+		expect(lastSampleInside(4, 16000)).toBe(64000);
+		expect(lastSampleInside(0.57, 100)).toBe(57); // 0.57 * 100 is 56.99999999999999
+		expect(lastSampleInside(4.35, 100)).toBe(435); // 434.99999999999994
+		expect(lastSampleInside(1.1, 16000)).toBe(17600);
+		for (const [x, r] of [[0.99999, 16000], [3.14159, 44100], [2.925, 16000], [0.0001, 8000]] as const) {
+			expect(lastSampleInside(x, r) / r).toBeLessThanOrEqual(x + 1e-12);
+		}
 	});
 });

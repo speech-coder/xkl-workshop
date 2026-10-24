@@ -8,13 +8,17 @@ import (
 // span is a half-open byte range of the decoded text: the value of one field, nothing around it.
 type span struct{ a, b int }
 
-type ivSpans struct{ xmin, xmax, text span }
-type ptSpans struct{ number, mark span }
+// block is the whole of an interval or a point: its "intervals [k]:" line to just before the next header (or the end
+// of the file), so removing it removes whole lines. hdr is the k in that line.
+type ivSpans struct{ xmin, xmax, text, block, hdr span }
+type ptSpans struct{ number, mark, block, hdr span }
 
 type itemIndex struct {
 	class string
 	ivs   []ivSpans
 	pts   []ptSpans
+	// size is the number in "intervals: size = N" or "points: size = N".
+	size span
 }
 
 // index finds where every editable value of a long-format TextGrid is, in the order the file has its items.
@@ -24,6 +28,8 @@ func index(s string) ([]itemIndex, error) {
 	var items []itemIndex
 	var cur *itemIndex
 	inIv, inPt := false, false
+	// closeBlock ends the block being read at the start of the next header.
+	closeBlock := func(end int) {}
 
 	pos := 0
 	for pos < len(s) {
@@ -86,6 +92,17 @@ func index(s string) ([]itemIndex, error) {
 			return span{a, end}, nil
 		}
 
+		// the k of "intervals [k]:" or "points [k]:"
+		hdrNumber := func() span {
+			a := pos + lead + strings.IndexByte(trimmed, '[') + 1
+			b := a + strings.IndexByte(trimmed[strings.IndexByte(trimmed, '[')+1:], ']')
+			return span{a, b}
+		}
+		if strings.HasPrefix(trimmed, "intervals [") || strings.HasPrefix(trimmed, "points [") || strings.HasPrefix(trimmed, "item [") {
+			closeBlock(pos)
+			closeBlock = func(int) {}
+		}
+
 		switch {
 		case hasEq && key == "class":
 			items = append(items, itemIndex{class: unquote(after(trimmed, "="))})
@@ -95,12 +112,20 @@ func index(s string) ([]itemIndex, error) {
 			if cur != nil {
 				cur.ivs = append(cur.ivs, ivSpans{})
 				inIv, inPt = true, false
+				iv := &cur.ivs[len(cur.ivs)-1]
+				iv.block, iv.hdr = span{a: pos}, hdrNumber()
+				closeBlock = func(end int) { iv.block.b = end }
 			}
 		case strings.HasPrefix(trimmed, "points ["):
 			if cur != nil {
 				cur.pts = append(cur.pts, ptSpans{})
 				inIv, inPt = false, true
+				pt := &cur.pts[len(cur.pts)-1]
+				pt.block, pt.hdr = span{a: pos}, hdrNumber()
+				closeBlock = func(end int) { pt.block.b = end }
 			}
+		case hasEq && cur != nil && (key == "intervals: size" || key == "points: size"):
+			cur.size = numberSpan()
 		case hasEq && cur != nil && inIv && key == "xmin":
 			cur.ivs[len(cur.ivs)-1].xmin = numberSpan()
 		case hasEq && cur != nil && inIv && key == "xmax":
@@ -128,6 +153,7 @@ func index(s string) ([]itemIndex, error) {
 		pos = next
 	}
 
+	closeBlock(len(s))
 	for n, it := range items {
 		for i, v := range it.ivs {
 			if v.xmin == (span{}) || v.xmax == (span{}) || v.text == (span{}) {
