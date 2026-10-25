@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"log/slog"
@@ -356,9 +356,7 @@ func TestTwoRequestsOnTheSameBaseOneWins(t *testing.T) {
 	var wins, conflicts atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 12 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			switch w := g.do("PUT", obj(objKey), annot(fmt.Sprint("w", i)), "If-Match", `"1"`); w.Code {
 			case 200:
 				wins.Add(1)
@@ -367,7 +365,7 @@ func TestTwoRequestsOnTheSameBaseOneWins(t *testing.T) {
 			default:
 				t.Errorf("%d %s", w.Code, w.Body.String())
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if wins.Load() != 1 || conflicts.Load() != 11 {

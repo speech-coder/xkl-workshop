@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -313,13 +314,11 @@ func TestRecordsFromManyGoroutinesGetDistinctSequenceNumbers(t *testing.T) {
 	c := open(t)
 	var wg sync.WaitGroup
 	for g := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range 50 {
 				c.Record(ctx, obj(fmt.Sprintf("users/a/g%d-%02d.json", g, i), 1, 1))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	es, _, _, _ := c.Changes("users/a/", "", 0, 1000)
@@ -379,5 +378,26 @@ func TestOwnersThatArePrefixesOfEachOtherKeepSeparateFeeds(t *testing.T) {
 	}
 	if es, _, _, _ := c.Changes("t10", "", 0, 10); keys(es) != "t10:y.json" {
 		t.Errorf("t10: %q", keys(es))
+	}
+}
+
+// An entry says what it has: a file has no revision, a live name is not deleted, and a name whose history has not
+// been counted has no history revision. Under encoding/json/v2 `omitempty` would write the zeros (a number is not
+// "empty"), so these are `omitzero`.
+func TestAnEntryLeavesOutWhatItDoesNotHave(t *testing.T) {
+	b, err := json.Marshal(Entry{Key: "a/b.wav", Kind: change.Kind(""), Size: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"rev"`, `"deleted"`, `"hist_rev"`, `"sha256"`} {
+		if strings.Contains(string(b), k) {
+			t.Errorf("%s is written for an entry that has none: %s", k, b)
+		}
+	}
+	b, _ = json.Marshal(Entry{Key: "k", Rev: 2, Deleted: true, HistRev: 2, SHA256: "ab"})
+	for _, k := range []string{`"rev":2`, `"deleted":true`, `"hist_rev":2`, `"sha256":"ab"`} {
+		if !strings.Contains(string(b), k) {
+			t.Errorf("%s is not written: %s", k, b)
+		}
 	}
 }

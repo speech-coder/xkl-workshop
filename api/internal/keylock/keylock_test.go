@@ -76,9 +76,7 @@ func TestOnlyOneTryLockWinsAtATime(t *testing.T) {
 	var inside, max, wins atomic.Int32
 	var wg sync.WaitGroup
 	for range 64 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			rel, ok := l.TryLock("k")
 			if !ok {
 				return
@@ -94,7 +92,7 @@ func TestOnlyOneTryLockWinsAtATime(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			inside.Add(-1)
 			rel()
-		}()
+		})
 	}
 	wg.Wait()
 	if max.Load() != 1 || wins.Load() == 0 {

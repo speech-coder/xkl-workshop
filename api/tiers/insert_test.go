@@ -2,7 +2,7 @@ package tiers
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +13,7 @@ import (
 // The LM tier of gridSample (item 2): 0.75 "G", 1.5 "V". Its file is 2 s long.
 
 func ins(item int, t float64, text string) Edit {
-	return Edit{Item: item, Insert: true, T: f(t), Text: s(text)}
+	return Edit{Item: item, Insert: true, T: new(t), Text: new(text)}
 }
 
 func lm(t *testing.T, got string) []Point {
@@ -64,7 +64,7 @@ func TestInsertingBeforeTheFirstAfterTheLastAndSeveralInOrder(t *testing.T) {
 
 func TestInsertAmongOtherEditsOfTheSameTier(t *testing.T) {
 	// a neighbour moved past the new point, in the same save: the new point goes by where the neighbour will be
-	got := mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 2, Index: 1, T: f(1.2)})
+	got := mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 2, Index: 1, T: new(1.2)})
 	if marks(lm(t, got)) != "X,G,V" {
 		t.Errorf("%s", marks(lm(t, got)))
 	}
@@ -84,12 +84,12 @@ func TestInsertAmongOtherEditsOfTheSameTier(t *testing.T) {
 		t.Errorf("%s\n%s", marks(lm(t, got)), got)
 	}
 	// a label and a time changed beside it
-	got = mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 2, Index: 2, Text: s("Vv")}, Edit{Item: 2, Index: 1, T: f(0.8)})
+	got = mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 2, Index: 2, Text: new("Vv")}, Edit{Item: 2, Index: 1, T: new(0.8)})
 	if marks(lm(t, got)) != "G,X,Vv" || lm(t, got)[0].T != 0.8 {
 		t.Errorf("%+v", lm(t, got))
 	}
 	// and an interval tier edited in the same save
-	got = mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 1, Index: 2, Text: s("hullo")})
+	got = mustPatch(t, gridSample, ins(2, 1.0, "X"), Edit{Item: 1, Index: 2, Text: new("hullo")})
 	if !strings.Contains(got, `text = "hullo"`) || marks(lm(t, got)) != "G,X,V" {
 		t.Error("the two edits did not both happen")
 	}
@@ -156,24 +156,24 @@ func TestInsertKeepsEncodingAndLineEndings(t *testing.T) {
 func TestAnInsertThatMakesNoSenseIsRefused(t *testing.T) {
 	for name, edits := range map[string][]Edit{
 		"where a point is":            {ins(2, 0.75, "X")},
-		"where a point will be":       {ins(2, 1.2, "X"), {Item: 2, Index: 1, T: f(1.2)}},
+		"where a point will be":       {ins(2, 1.2, "X"), {Item: 2, Index: 1, T: new(1.2)}},
 		"twice at one time":           {ins(2, 1.0, "X"), ins(2, 1.0, "Y")},
 		"in an interval tier":         {ins(1, 1.0, "X")},
 		"in no tier":                  {ins(9, 1.0, "X")},
-		"without a time":              {{Item: 2, Insert: true, Text: s("X")}},
-		"without a mark":              {{Item: 2, Insert: true, T: f(1)}},
-		"with an index":               {{Item: 2, Index: 1, Insert: true, T: f(1), Text: s("X")}},
-		"with t0":                     {{Item: 2, Insert: true, T: f(1), Text: s("X"), T0: f(0)}},
-		"and delete":                  {{Item: 2, Insert: true, Delete: true, T: f(1), Text: s("X")}},
+		"without a time":              {{Item: 2, Insert: true, Text: new("X")}},
+		"without a mark":              {{Item: 2, Insert: true, T: new(float64(1))}},
+		"with an index":               {{Item: 2, Index: 1, Insert: true, T: new(float64(1)), Text: new("X")}},
+		"with t0":                     {{Item: 2, Insert: true, T: new(float64(1)), Text: new("X"), T0: new(float64(0))}},
+		"and delete":                  {{Item: 2, Insert: true, Delete: true, T: new(float64(1)), Text: new("X")}},
 		"before the file":             {ins(2, -0.5, "X")},
 		"after the file":              {ins(2, 2.5, "X")},
 		"a label of two lines":        {ins(2, 1.0, "a\nb")},
-		"a time that is not a number": {{Item: 2, Insert: true, T: f(0) /* replaced below */, Text: s("X")}},
+		"a time that is not a number": {{Item: 2, Insert: true, T: new(float64(0)) /* replaced below */, Text: new("X")}},
 	} {
 		if name == "a time that is not a number" {
 			nan := 0.0
 			nan = nan / nan
-			edits = []Edit{{Item: 2, Insert: true, T: &nan, Text: s("X")}}
+			edits = []Edit{{Item: 2, Insert: true, T: &nan, Text: new("X")}}
 		}
 		if _, err := Patch([]byte(gridSample), edits); err == nil {
 			t.Errorf("%s: accepted", name)

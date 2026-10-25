@@ -2,7 +2,8 @@ package schemas
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -83,7 +84,8 @@ func scan(doc []byte) (problems []Problem, refuse bool) {
 		set      map[string]struct{} // built once there are many keys
 	}
 	var (
-		dec   = json.NewDecoder(bytes.NewReader(doc))
+		// Duplicate names are what this function REPORTS, so the decoder must not stop at the first one.
+		dec   = jsontext.NewDecoder(bytes.NewReader(doc), jsontext.AllowDuplicateNames(true), lenient)
 		stack []frame
 		keys  []string // the keys of every OPEN object, one segment each
 		dups  int
@@ -127,28 +129,25 @@ func scan(doc []byte) (problems []Problem, refuse bool) {
 		valueDone()
 	}
 
-	dec.UseNumber() // the literal as written, so it can be judged before it is parsed
 	for {
-		tok, err := dec.Token()
+		// A number token's text is the literal as written, so it can be judged before it is parsed.
+		tok, err := dec.ReadToken()
 		if err != nil {
 			return problems, refuse // not well-formed: not this function's to report
 		}
 		if n := len(stack); n > 0 && stack[n-1].object && stack[n-1].wantKey {
 			top := &stack[n-1]
-			if d, isDelim := tok.(json.Delim); isDelim && d == '}' {
+			if tok.Kind() == '}' {
 				closeContainer()
 				continue
 			}
-			key, _ := tok.(string)
+			key := tok.String()
 			seen := false
 			if top.set != nil {
 				_, seen = top.set[key]
 			} else {
-				for _, k := range keys[top.keyStart:] {
-					if k == key {
-						seen = true
-						break
-					}
+				if slices.Contains(keys[top.keyStart:], key) {
+					seen = true
 				}
 			}
 			if seen {
@@ -173,19 +172,16 @@ func scan(doc []byte) (problems []Problem, refuse bool) {
 			top.wantKey = false
 			continue
 		}
-		switch d := tok.(type) {
-		case json.Delim:
-			switch d {
-			case '{', '[':
-				if len(stack) >= maxDepth {
-					return append(problems, Problem{Code: CodeTooDeep, Message: "the document is nested too deeply"}), true
-				}
-				stack = append(stack, frame{object: d == '{', keyStart: len(keys), wantKey: d == '{'})
-			case '}', ']':
-				closeContainer()
+		switch kind := tok.Kind(); kind {
+		case '{', '[':
+			if len(stack) >= maxDepth {
+				return append(problems, Problem{Code: CodeTooDeep, Message: "the document is nested too deeply"}), true
 			}
-		case json.Number:
-			if numberTooWild(string(d)) {
+			stack = append(stack, frame{object: kind == '{', keyStart: len(keys), wantKey: kind == '{'})
+		case '}', ']':
+			closeContainer()
+		case '0':
+			if numberTooWild(tok.String()) {
 				refuse = true
 				if wild++; wild <= MaxProblems+1 {
 					problems = append(problems, Problem{

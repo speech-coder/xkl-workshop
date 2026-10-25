@@ -196,8 +196,8 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	// Signed with the key we were given.
 	auth := r.Header.Get("Authorization")
-	if i := strings.Index(auth, "Credential="); i >= 0 {
-		key, _, _ := strings.Cut(auth[i+len("Credential="):], "/")
+	if _, after, ok := strings.Cut(auth, "Credential="); ok {
+		key, _, _ := strings.Cut(after, "/")
 		f.mu.Lock()
 		f.signedAs[key] = true
 		f.mu.Unlock()

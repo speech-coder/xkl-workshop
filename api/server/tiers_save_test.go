@@ -1,7 +1,8 @@
 package server
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -130,7 +131,7 @@ func TestOnlyTheItemsOwnAnnotationFilesCanBeWritten(t *testing.T) {
 	root, srv := saveSetup(t)
 	h := srv.Routes()
 	for _, src := range []string{"outside.TextGrid", "../a_LEXI.TextGrid", "/etc/passwd", "a_LEXI.TextGrid/../outside.TextGrid", "", "a.wav"} {
-		body, _ := json.Marshal(map[string]any{"source": src, "mode": "replace", "edits": json.RawMessage(helloEdit)})
+		body, _ := json.Marshal(map[string]any{"source": src, "mode": "replace", "edits": jsontext.Value(helloEdit)})
 		if w := postSave(h, "/api/tiers/a", string(body)); w.Code != 404 {
 			t.Errorf("source %q: %d", src, w.Code)
 		}
@@ -233,5 +234,34 @@ func TestNothingMayFollowTheSaveRequest(t *testing.T) {
 	// trailing whitespace within the limit is only whitespace
 	if w := postSave(h, "/api/tiers/a", ok+"\n\n"); w.Code != 200 {
 		t.Errorf("trailing newline: %d %s", w.Code, w.Body)
+	}
+}
+
+// What encoding/json/v2 reads more strictly than v1, on the one request that writes a file.
+func TestTheSaveRequestIsReadStrictly(t *testing.T) {
+	root, srv := saveSetup(t)
+	h := srv.Routes()
+	edit := `[{"item":1,"index":1,"text":"x"}]`
+	for name, body := range map[string]string{
+		"a member twice":              `{"source":"a_LEXI.TextGrid","mode":"copy","mode":"replace","edits":` + edit + `}`,
+		"an edit member twice":        `{"source":"a_LEXI.TextGrid","mode":"copy","edits":[{"item":1,"index":1,"text":"x","text":"y"}]}`,
+		"a name in the wrong case":    `{"Source":"a_LEXI.TextGrid","mode":"copy","edits":` + edit + `}`,
+		"an edit name in wrong case":  `{"source":"a_LEXI.TextGrid","mode":"copy","edits":[{"item":1,"index":1,"Text":"x"}]}`,
+		"a lone surrogate in a label": `{"source":"a_LEXI.TextGrid","mode":"copy","edits":[{"item":1,"index":1,"text":"a\ud800b"}]}`,
+		"invalid UTF-8 in a label":    "{\"source\":\"a_LEXI.TextGrid\",\"mode\":\"copy\",\"edits\":[{\"item\":1,\"index\":1,\"text\":\"a\xffb\"}]}",
+		"a float as an index":         `{"source":"a_LEXI.TextGrid","mode":"copy","edits":[{"item":1,"index":1.5,"text":"x"}]}`,
+		"null for the edits":          `{"source":"a_LEXI.TextGrid","mode":"copy","edits":null}`,
+	} {
+		w := postSave(h, "/api/tiers/a", body)
+		if w.Code != 400 && w.Code != 422 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 3 {
+		t.Errorf("files written: %v", entries)
+	}
+	// and the ordinary request, in exactly the case the page sends it, still saves
+	if w := postSave(h, "/api/tiers/a", `{"source":"a_LEXI.TextGrid","mode":"copy","edits":`+edit+`}`); w.Code != 200 {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }

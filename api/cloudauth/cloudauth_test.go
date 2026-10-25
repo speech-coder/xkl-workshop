@@ -211,8 +211,7 @@ func TestKeysAreRotatedWhileTheServerRuns(t *testing.T) {
 	writeKeySet(t, keys, map[string]ed25519.PublicKey{"k1": pub1})
 	buf := &syncBuf{}
 	log := slog.New(slog.NewTextHandler(buf, nil))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	idn, err := Open(ctx, verifyConfig(keys), log)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +228,7 @@ func TestKeysAreRotatedWhileTheServerRuns(t *testing.T) {
 	tok2, _ := signerFor(t, "k2", priv2).Sign("alice", "laptop")
 	eventually := func(what string, f func() bool) {
 		t.Helper()
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			if f() {
 				return
 			}
@@ -266,8 +265,7 @@ func TestAKeysFileThatBecomesUnusableChangesNothingAndIsReportedOnce(t *testing.
 	keys := filepath.Join(dir, "keys.json")
 	writeKeySet(t, keys, map[string]ed25519.PublicKey{"k1": pub1})
 	buf := &syncBuf{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	idn, err := Open(ctx, verifyConfig(keys), slog.New(slog.NewTextHandler(buf, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +283,7 @@ func TestAKeysFileThatBecomesUnusableChangesNothingAndIsReportedOnce(t *testing.
 	count := func(s string) int { return strings.Count(buf.String(), s) }
 	waitFor := func(what string, f func() bool) {
 		t.Helper()
-		for i := 0; i < 300; i++ {
+		for range 300 {
 			if f() {
 				return
 			}

@@ -52,9 +52,7 @@ func TestPutReportsWhatItStoredEvenWhenOthersAreChangingTheKey(t *testing.T) {
 	stop := make(chan struct{})
 	var deleters sync.WaitGroup
 	for range 4 {
-		deleters.Add(1)
-		go func() {
-			defer deleters.Done()
+		deleters.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -63,7 +61,7 @@ func TestPutReportsWhatItStoredEvenWhenOthersAreChangingTheKey(t *testing.T) {
 					_ = s.Delete(context.Background(), "k")
 				}
 			}
-		}()
+		})
 	}
 
 	var wg sync.WaitGroup
@@ -270,9 +268,7 @@ func TestPutAndDeleteInOneFolderRaceCleanly(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 3 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -281,7 +277,7 @@ func TestPutAndDeleteInOneFolderRaceCleanly(t *testing.T) {
 					_ = s.Delete(context.Background(), "deep/er/folder/k")
 				}
 			}
-		}()
+		})
 	}
 	var puts sync.WaitGroup
 	for g := range 3 {

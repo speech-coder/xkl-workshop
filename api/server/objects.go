@@ -361,8 +361,7 @@ func (a *ObjectAPI) body(c call) ([]byte, bool) {
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(c.w, c.r.Body, limit))
 	if err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeError(c.w, http.StatusRequestEntityTooLarge, "document too large", "")
 		} else {
 			bad(c, "the body could not be read")

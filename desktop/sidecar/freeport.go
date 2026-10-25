@@ -32,7 +32,7 @@ func FreePort() (int, error) {
 // answers is not retried: that is an xkl-ws that does not know --listen, and it says so.
 func StartLoopback(ctx context.Context, srcDir, bin string) (*Sidecar, int, error) {
 	var last error
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		port, err := FreePort()
 		if err != nil {
 			return nil, 0, err

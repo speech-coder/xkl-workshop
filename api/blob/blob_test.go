@@ -758,9 +758,7 @@ func TestUploadsThatEachFitButNotTogetherDoNotAllPass(t *testing.T) {
 	var wg sync.WaitGroup
 	var ok, refused atomic.Int32
 	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// The length is declared, as an HTTP upload's is: first come, first served.
 			_, err := s.PutSized(ctx, fmt.Sprintf("a/r%d.wav", i), bytes.NewReader(wav(100_000)), 100_000)
 			switch {
@@ -771,7 +769,7 @@ func TestUploadsThatEachFitButNotTogetherDoNotAllPass(t *testing.T) {
 			default:
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if ok.Load() != 2 || ok.Load()+refused.Load() != 8 {
@@ -852,14 +850,12 @@ func TestUploadsOfUnknownLengthNeverOvershootEvenIfTheyCrowdEachOtherOut(t *test
 	var wg sync.WaitGroup
 	var other atomic.Int32
 	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := s.Put(ctx, fmt.Sprintf("a/u%d.wav", i), bytes.NewReader(wav(100_000))); err != nil && !errors.Is(err, change.ErrQuotaExceeded) {
 				other.Add(1)
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if q.used > q.limit || q.inflight != 0 {

@@ -100,3 +100,34 @@ judgement, informed by the control above: what is plausibly the same boundary, a
 558.63 s and the WAV at 558.6299375 s, one sample (0.0625 ms at 16 kHz) shorter. The rule "an
 annotation after the audio is an error" is right for a real overrun and too strict for one sample of
 rounding; it should allow one sample and say so. Not changed here.
+
+## What using `nests`, `siblings` and inference would change (measured 2026-11-26)
+
+The schema reads `nests`, `siblings` and `infer` (W55) but the editor does not use them: it links, for a boundary
+moved in one lane, every boundary of another lane (not an overflow of the same base) within `same_instant_ms`.
+`scripts/nesting-use.py` (read-only, standard library only) asks what linking only *related* lanes would change. What it counts are **tolerance candidates** (a boundary of another lane within the tolerance), not the editor's links: `linksOf` also drops a candidate when two boundaries of a lane are equally near and when its movement room does not overlap the group's, which the script does not model, so the editor's links are a subset and its totals can only be equal or lower.
+Related = one nests the other (at least 80 % of the parent's labelled intervals are a run of the child's, both ends
+within 2 ms), or siblings (same number of intervals, at least 80 % of the boundaries shared). Over the corpora here:
+
+| | files | inner boundaries | tolerance candidates | candidates among related lanes | candidates that would not be made |
+|---|---|---|---|---|---|
+| LaMIT MGDB | 880 | 47125 | 17320 | 16904 | 416 (2.4 %) |
+| Buckeye | 1 | 8257 | 24332 | 24332 | 0 |
+| TIMIT | 1 | 52 | 30 | 30 | 0 |
+
+* **Tolerance alone links no lanes that should not link.** Every candidate it makes in MGDB is between `words` and
+  `LEXI phoneme`, which nest. There is no case, in any of the three corpora, of a link between unrelated lanes. Gating
+  links by nesting would solve a problem the data does not show.
+* **Per-file inference is not safe as a gate.** It finds `words` over `LEXI phoneme` in 853 of 880 MGDB files and not
+  in 27 (3 %), where the share of words that are a run of phonemes is 56 to 78 %: in those files 208 word boundaries
+  in each direction link by tolerance and would stop linking altogether, although the lanes do nest. The words that
+  do not match are real misalignments, not a different structure: in MGDB 093 (v2), `resti` ends at 0.8974 s and the
+  nearest phoneme boundary is 29.4 ms away; `collegamento` ends 16.9 ms from one. Speakers 034, 075, 083, 037, 063, 087
+  account for most of them.
+* **Buckeye and TIMIT are found as expected:** words over phones, `canonical`, `realized`, `pos` and `words` as siblings
+  (100 % of their boundaries shared), and TIMIT's `words 2` as a nester like `words`.
+
+So the measurements argue against making the editor's linking depend on them. They do suggest a use that gating cannot
+give: **saying where nested lanes disagree** (a word boundary 17 to 29 ms from every phoneme boundary of its lane),
+in the toolbar as the containment rules do ("outside its parent lane"), not forbidden, since a person passes through such
+states and some are real elisions.

@@ -237,11 +237,13 @@ describe('TierLane label editing', () => {
 	];
 	const field = () => document.querySelector<HTMLInputElement>('input.label-field');
 	function editing(id: string | null) {
-		const calls = { commit: [] as [string, string][], cancel: 0 };
+		const calls = { commit: [] as [string, string][], cancel: 0, keep: 0, unshown: 0 };
 		lane(zoomed, ivs, {
 			editingId: id,
 			onEditCommit: (iv: { id: string }, text: string) => calls.commit.push([iv.id, text]),
-			onEditCancel: () => calls.cancel++
+			onEditCancel: () => calls.cancel++,
+			onEditKeep: () => calls.keep++,
+			onEditUnshown: () => calls.unshown++
 		});
 		return calls;
 	}
@@ -288,7 +290,7 @@ describe('TierLane label editing', () => {
 		type(' dark ');
 		key('Enter');
 		expect(c.commit).toEqual([]);
-		expect(c.cancel).toBe(1);
+		expect([c.keep, c.cancel]).toEqual([1, 0]); // kept as it is: not an Escape, which drops a cut interval
 	});
 
 	it('a label made empty with Enter is committed as empty: that is how a stretch is made unlabeled', () => {
@@ -320,7 +322,7 @@ describe('TierLane label editing', () => {
 		field()!.dispatchEvent(new FocusEvent('blur'));
 		flushSync();
 		expect(c.commit).toEqual([]);
-		expect(c.cancel).toBe(1);
+		expect([c.keep, c.cancel]).toEqual([1, 0]);
 	});
 
 	it('leaving the field keeps a good label and drops a bad one, and never reports twice', () => {
@@ -338,7 +340,7 @@ describe('TierLane label editing', () => {
 		field()!.dispatchEvent(new FocusEvent('blur'));
 		flushSync();
 		expect(c.commit).toEqual([]);
-		expect(c.cancel).toBe(1);
+		expect([c.keep, c.cancel]).toEqual([1, 0]);
 
 		document.body.innerHTML = '';
 		c = editing('a');
@@ -366,8 +368,8 @@ describe('TierLane label editing', () => {
 		expect(field()).not.toBeNull();
 	});
 
-	it('cancels when its interval is drawn past the lane’s edge', () => {
-		const calls = { cancel: 0 };
+	it('says it could not be shown when its interval is drawn past the lane’s edge, and that is not an Escape', () => {
+		const calls = { cancel: 0, unshown: 0 };
 		const box = (left: number, right: number) => ({ left, right, top: 0, bottom: 36, width: right - left, height: 36 }) as DOMRect;
 		const orig = Element.prototype.getBoundingClientRect;
 		Element.prototype.getBoundingClientRect = function () {
@@ -384,7 +386,8 @@ describe('TierLane label editing', () => {
 						intervals: [{ id: 'far', start_sample: 90000, end_sample: 91000, label: 'far' }],
 						timeline: zoomed,
 						editingId: 'far',
-						onEditCancel: () => calls.cancel++
+						onEditCancel: () => calls.cancel++,
+						onEditUnshown: () => calls.unshown++
 					}
 				})
 			);
@@ -392,7 +395,7 @@ describe('TierLane label editing', () => {
 		} finally {
 			Element.prototype.getBoundingClientRect = orig;
 		}
-		expect(calls.cancel).toBe(1);
+		expect([calls.unshown, calls.cancel]).toEqual([1, 0]);
 		expect(field()).toBeNull();
 	});
 
@@ -863,11 +866,12 @@ describe('TierLane intervals with no label', () => {
 
 	it('Enter on the empty field of one with no label changes nothing', () => {
 		let cancels = 0;
+		let keeps = 0;
 		const commit: string[] = [];
-		lane(view, ivs, { editingId: 'g', onEditCancel: () => cancels++, onEditCommit: (_i: unknown, t: string) => commit.push(t) });
+		lane(view, ivs, { editingId: 'g', onEditCancel: () => cancels++, onEditKeep: () => keeps++, onEditCommit: (_i: unknown, t: string) => commit.push(t) });
 		document.querySelector<HTMLInputElement>('input.label-field')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 		flushSync();
-		expect([commit.length, cancels]).toEqual([0, 1]);
+		expect([commit.length, keeps, cancels]).toEqual([0, 1, 0]);
 	});
 
 	it('the label shown on hover is the word in brackets', () => {

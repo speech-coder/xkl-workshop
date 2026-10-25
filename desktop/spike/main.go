@@ -10,7 +10,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"log"
 	"log/slog"
 	"math"
@@ -54,7 +55,7 @@ func (s *Spike) Report(page string) {
 		res = map[string]any{"unparsable": page}
 	}
 	res["handler_saw"] = s.requests
-	b, _ := json.MarshalIndent(res, "", "  ")
+	b, _ := json.Marshal(res, jsontext.WithIndent("  "))
 	if err := os.WriteFile(s.out, b, 0o600); err != nil {
 		log.Println("write report:", err)
 	}
@@ -96,7 +97,7 @@ func toneWAV(secs, rate int) []byte {
 	binary.LittleEndian.PutUint16(b[34:], 16)
 	copy(b[36:], "data")
 	binary.LittleEndian.PutUint32(b[40:], uint32(n*2))
-	for i := 0; i < n; i++ {
+	for i := range n {
 		binary.LittleEndian.PutUint16(b[44+i*2:], uint16(int16(math.Sin(2*math.Pi*440*float64(i)/float64(rate))*12000)))
 	}
 	return b
@@ -220,7 +221,7 @@ func run() error {
 			var res map[string]any
 			if json.Unmarshal(b, &res) == nil {
 				res["sidecar_stopped_with_the_window"] = map[string]any{"process_gone": gone, "port_closed": portErr != nil}
-				b, _ = json.MarshalIndent(res, "", "  ")
+				b, _ = json.Marshal(res, jsontext.WithIndent("  "))
 				_ = os.WriteFile(out, b, 0o600)
 			}
 		}

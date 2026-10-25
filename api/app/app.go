@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/speech-coder/xkl-workshop/api/annotation"
@@ -211,8 +212,8 @@ func (a *App) Close() error {
 		a.stop() // the background work first: some of it uses what is closed below
 	}
 	var first error
-	for i := len(a.closers) - 1; i >= 0; i-- {
-		if err := a.closers[i](); err != nil && first == nil {
+	for _, v := range slices.Backward(a.closers) {
+		if err := v(); err != nil && first == nil {
 			first = err
 		}
 	}

@@ -7,7 +7,8 @@ package server
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"github.com/speech-coder/xkl-workshop/api/settings"
@@ -220,10 +221,15 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Replies are the same bytes for the same value (map keys sorted: v2 leaves their order to chance by default), so a
+// reply can be compared, cached and read in a log.
+var replyOptions = json.Deterministic(true)
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.MarshalWrite(w, v, replyOptions)
+	_, _ = io.WriteString(w, "\n") // one value to a line, as the replies have always been
 }
 
 func writeError(w http.ResponseWriter, code int, msg, detail string) {
@@ -491,6 +497,11 @@ func sidecars(wav string) ([]string, error) {
 	return matches, nil
 }
 
+// maxForwardBody bounds the envelope of an analysis request (an item, the analyses, a range, a few parameters).
+// The body is read to its end (encoding/json/v2 refuses what follows the value), so without a bound a client could
+// hold a handler and its connection on an upload of any length.
+const maxForwardBody = 1 << 20
+
 // maxSaveBody bounds a save request: edits are a few dozen bytes each.
 const maxSaveBody = 8 << 20
 
@@ -517,16 +528,11 @@ func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
 		Mode   tiers.Mode   `json:"mode"`
 		Edits  []tiers.Edit `json:"edits"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSaveBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be JSON with source, mode and edits", err.Error())
-		return
-	}
-	// One value and nothing after it: Decode stops at the end of the first, and what follows (a second
-	// value, junk, a megabyte of spaces) would otherwise go unread, and past the size limit with it.
-	if err := dec.Decode(&json.RawMessage{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "body must be one JSON value", "there is more after the first")
+	// One value, read to the end: what follows it (a second value, junk, a megabyte of spaces) is an error, and
+	// the size limit applies to all of it. A member nobody knows (a misspelt "edits") is an error too, not
+	// silently dropped, and so is a repeated one.
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxSaveBody), &req, json.RejectUnknownMembers(true)); err != nil {
+		writeError(w, http.StatusBadRequest, "body must be one JSON value with source, mode and edits", err.Error())
 		return
 	}
 	matches, err := sidecars(wav)
@@ -576,8 +582,12 @@ func (s *Server) spectralSlice(w http.ResponseWriter, r *http.Request) {
 // translation here is what keeps the corpus layout private to the orchestrator
 // and keeps xkl-ws a pure function of (uri, analyses, params, range) - C8.
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, path string) {
-	var body map[string]json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	var body map[string]jsontext.Value
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxForwardBody), &body); err != nil {
+		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request too large", fmt.Sprintf("an analysis request is at most %d bytes", maxForwardBody))
+			return
+		}
 		writeError(w, http.StatusBadRequest, "body must be JSON", err.Error())
 		return
 	}
@@ -622,10 +632,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, path string) {
 			}
 		}
 	}
-	srcJSON, _ := json.Marshal(source)
+	srcJSON, _ := json.Marshal(source, replyOptions)
 	body["source"] = srcJSON
 
-	payload, err := json.Marshal(body)
+	payload, err := json.Marshal(body, replyOptions)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot build request", err.Error())
 		return
@@ -663,7 +673,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, path string) {
 	}
 }
 
-func (s *Server) pickService(body map[string]json.RawMessage, path string) (config.Service, error) {
+func (s *Server) pickService(body map[string]jsontext.Value, path string) (config.Service, error) {
 	if raw, ok := body["analyses"]; ok {
 		var analyses []struct {
 			Type string `json:"type"`

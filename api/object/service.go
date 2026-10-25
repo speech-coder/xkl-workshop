@@ -3,7 +3,7 @@ package object
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -154,7 +154,7 @@ func CheckPrefix(prefix string) error { return checkPrefix(prefix) }
 // InReservedArea reports whether any segment of key is the server's, whatever
 // its case. The blob routes use it too: both kinds of file share the tree.
 func InReservedArea(key string) bool {
-	for _, seg := range strings.Split(key, "/") {
+	for seg := range strings.SplitSeq(key, "/") {
 		if strings.EqualFold(seg, ReservedDir) {
 			return true
 		}

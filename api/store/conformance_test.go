@@ -440,9 +440,7 @@ func confConcurrent(t *testing.T, s Store) {
 	stop := make(chan struct{})
 	var bad sync.Map
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -465,7 +463,7 @@ func confConcurrent(t *testing.T, s Store) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	var ww sync.WaitGroup
 	for i := range writers {

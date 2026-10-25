@@ -2,12 +2,19 @@ package schemas
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 )
+
+// lenient is how this package reads JSON it has not judged yet. A lone surrogate escape ("\ud800") is well-formed JSON
+// but not a string anyone can store; encoding/json/v2 refuses it outright by default, as invalid JSON. Here it is read
+// (as U+FFFD, as encoding/json always did) and left to the canonical form to refuse, with its own code and its own
+// place in the document (invalid_string, 422), which is a better answer than "not JSON".
+var lenient = jsontext.AllowInvalidUTF8(true)
 
 // Why a document names no usable schema. The gateway turns each into a 422
 // that points at the "schema" field (or at the document, for the first two);
@@ -87,7 +94,7 @@ func SchemaField(doc []byte) (string, error) {
 		id    string
 		found bool
 	)
-	err := scanObject(doc, func(key string, raw json.RawMessage) error {
+	err := scanObject(doc, func(key string, raw jsontext.Value) error {
 		// The key has been unescaped by the decoder, so "sch\u0065ma" is
 		// "schema", as it is to every JSON reader.
 		if key != "schema" {
@@ -100,7 +107,7 @@ func SchemaField(doc []byte) (string, error) {
 			return ErrDuplicateSchema
 		}
 		found = true
-		if err := json.Unmarshal(raw, &id); err != nil {
+		if err := json.Unmarshal(raw, &id, lenient); err != nil {
 			return ErrBadSchemaField // a number, an object, null...
 		}
 		return nil
@@ -121,34 +128,37 @@ func SchemaField(doc []byte) (string, error) {
 // with each key (unescaped) and its raw value, and checks that doc is exactly
 // one object with nothing after it. visit may stop the walk by returning an
 // error, which is returned as it is.
-func scanObject(doc []byte, visit func(key string, raw json.RawMessage) error) error {
-	dec := json.NewDecoder(bytes.NewReader(doc))
+func scanObject(doc []byte, visit func(key string, raw jsontext.Value) error) error {
+	// Duplicate names are the callers' to judge (a repeated "schema" is ErrDuplicateSchema, a repeated field is
+	// refused by fieldsOf), so the decoder does not stop at them.
+	dec := jsontext.NewDecoder(bytes.NewReader(doc), jsontext.AllowDuplicateNames(true), lenient)
 
-	tok, err := dec.Token()
+	tok, err := dec.ReadToken()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNotJSON, err)
 	}
-	if d, ok := tok.(json.Delim); !ok || d != '{' {
+	if tok.Kind() != '{' {
 		return ErrNotAnObject
 	}
-	for dec.More() {
-		keyTok, err := dec.Token()
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrNotJSON, err)
 		}
-		key, _ := keyTok.(string) // an object key is always a string
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
+		key := keyTok.String() // an object key is always a string, unescaped
+		raw, err := dec.ReadValue()
+		if err != nil {
 			return fmt.Errorf("%w: %v", ErrNotJSON, err)
 		}
-		if err := visit(key, raw); err != nil {
+		// the value is valid only until the next read: it is kept
+		if err := visit(key, raw.Clone()); err != nil {
 			return err
 		}
 	}
-	if _, err := dec.Token(); err != nil { // the closing brace
+	if _, err := dec.ReadToken(); err != nil { // the closing brace
 		return fmt.Errorf("%w: %v", ErrNotJSON, err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: data after the object", ErrNotJSON)
 	}
 	return nil
@@ -158,9 +168,9 @@ func scanObject(doc []byte, visit func(key string, raw json.RawMessage) error) e
 // names a key twice: which copy a reader takes is up to the reader, and a
 // schema read one way by this registry and another by the validator would
 // check documents against something nobody wrote.
-func fieldsOf(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	fields := make(map[string]json.RawMessage)
-	err := scanObject(raw, func(key string, v json.RawMessage) error {
+func fieldsOf(raw jsontext.Value) (map[string]jsontext.Value, error) {
+	fields := make(map[string]jsontext.Value)
+	err := scanObject(raw, func(key string, v jsontext.Value) error {
 		if _, dup := fields[key]; dup {
 			return fmt.Errorf("the key %q appears more than once", key)
 		}

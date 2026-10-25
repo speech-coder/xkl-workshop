@@ -77,8 +77,7 @@ func (r *Registry) Validate(doc []byte) (Schema, []Problem) {
 	}
 	compiled := r.compiled[schema.ID]
 	if verr := compiled.Validate(instance); verr != nil {
-		var ve *jsonschema.ValidationError
-		if errors.As(verr, &ve) {
+		if ve, ok := errors.AsType[*jsonschema.ValidationError](verr); ok {
 			problems = append(problems, violations(ve, message.NewPrinter(language.English))...)
 		} else {
 			problems = append(problems, Problem{Code: CodeInternal, Message: verr.Error()})

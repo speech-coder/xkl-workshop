@@ -14,7 +14,7 @@ func newGuard(grace time.Duration) (g *closeGuard, asked, closed *atomic.Int32) 
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		if ok() {
 			return
 		}

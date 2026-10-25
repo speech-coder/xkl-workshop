@@ -1,7 +1,7 @@
 package schemas
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -228,9 +228,9 @@ func TestNestedUnionsPickTheClosestBranchAtEveryLevel(t *testing.T) {
 // The reviewer could not rule these out, so they are tested: no spelling of a
 // reference makes the registry load anything.
 func TestNoKindOfReferenceLoadsAnything(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		_, _ = w.Write([]byte(`{"type":"string","$anchor":"anchor","$dynamicAnchor":"meta"}`))
 	}))
 	defer srv.Close()
@@ -248,7 +248,7 @@ func TestNoKindOfReferenceLoadsAnything(t *testing.T) {
 			t.Errorf("%s: the schema was accepted", name)
 		}
 	}
-	if n := atomic.LoadInt32(&hits); n != 0 {
+	if n := hits.Load(); n != 0 {
 		t.Errorf("%d request(s) reached the server", n)
 	}
 }

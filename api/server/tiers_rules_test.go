@@ -1,7 +1,8 @@
 package server
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ func TestASchemaThatDoesNotLoadIsSaidAndNotGuessedAround(t *testing.T) {
 	// the tiers themselves are still served
 	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
 	var any struct {
-		Sets []json.RawMessage `json:"sets"`
+		Sets []jsontext.Value `json:"sets"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &any)
 	if len(any.Sets) == 0 {

@@ -264,7 +264,7 @@ func (g gen) quote(s string) string {
 }
 
 func TestRandomDocuments(t *testing.T) {
-	for seed := int64(0); seed < 3000; seed++ {
+	for seed := range int64(3000) {
 		g := gen{rand.New(rand.NewSource(seed))}
 		var sb strings.Builder
 		g.write(&sb, 0, nil)
@@ -381,9 +381,7 @@ func TestSafeForConcurrentUse(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 50 {
 				got, err := Canonicalize(raw, Options{})
 				if err != nil || !bytes.Equal(got, want) {
@@ -391,7 +389,7 @@ func TestSafeForConcurrentUse(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -418,8 +416,7 @@ func FuzzCanonicalize(f *testing.F) {
 	f.Fuzz(func(t *testing.T, doc []byte) {
 		out, err := Canonicalize(doc, Options{})
 		if err != nil {
-			var ce *Error
-			if !errors.As(err, &ce) {
+			if _, ok := errors.AsType[*Error](err); !ok {
 				t.Fatalf("error of type %T", err)
 			}
 			return

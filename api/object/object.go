@@ -130,7 +130,7 @@ type Provenance struct {
 	BaseRev       int64   `json:"base_rev"`
 	ContentSHA256 string  `json:"content_sha256"`
 	DeviceID      string  `json:"device_id,omitempty"`
-	Client        *Client `json:"client,omitempty"`
+	Client        *Client `json:"client,omitzero"`
 	Source        string  `json:"source,omitempty"`
 }
 

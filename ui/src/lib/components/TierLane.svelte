@@ -86,7 +86,9 @@
 		editingId = null,
 		onEdit = (_interval: Interval) => {},
 		onEditCommit = (_interval: Interval, _text: string) => {},
-		onEditCancel = () => {}
+		onEditCancel = () => {},
+		onEditKeep = () => {},
+		onEditUnshown = () => {}
 	}: {
 		name: string;
 		intervals?: Interval[];
@@ -137,8 +139,12 @@
 		onEdit?: (interval: Interval) => void;
 		/** Enter, or the field losing focus, with a label that is valid and different. */
 		onEditCommit?: (interval: Interval, text: string) => void;
-		/** Escape, or nothing changed, or the interval is not in view. */
+		/** Escape: what was typed is dropped, and with it an interval that was just cut. */
 		onEditCancel?: () => void;
+		/** The field was left with nothing to change (the same text, or nothing typed in an emptied one): the interval stays as it is. */
+		onEditKeep?: () => void;
+		/** The field could not be put over the interval (it is out of view), so nothing could be typed. */
+		onEditUnshown?: () => void;
 	} = $props();
 
 	// The cursor, drawn as it is in the time lane: every lane on the shared
@@ -264,7 +270,7 @@
 		problem = null;
 		draft = editing.label;
 		if (!measureEditor()) {
-			onEditCancel(); // not in view: there is nothing to type over
+			onEditUnshown(); // not in view: there is nothing to type over
 			return;
 		}
 		queueMicrotask(() => {
@@ -289,7 +295,7 @@
 		const text = draft.trim();
 		if (text === editing.label) {
 			finished = true;
-			onEditCancel();
+			onEditKeep();
 			return;
 		}
 		const why = intervalLabelProblem(text);
@@ -315,8 +321,11 @@
 	function editBlur() {
 		// Leaving the field keeps what was typed if it is a good label, and drops it if it is not. Nothing typed is
 		// not a label to keep: making a stretch unlabeled takes Enter, never just clicking away.
-		if (problem || draft.trim() === '' || intervalLabelProblem(draft.trim())) finish(false);
-		else finish(true);
+		if (problem || draft.trim() === '' || intervalLabelProblem(draft.trim())) {
+			if (finished || !editing) return;
+			finished = true;
+			onEditKeep();
+		} else finish(true);
 	}
 
 	// Moving a boundary. A handle sits on each boundary in view; dragging it shows where it would go and the

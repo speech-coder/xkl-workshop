@@ -25,7 +25,7 @@ func read(t *testing.T, p string) string {
 	return string(b)
 }
 
-var hullo = []Edit{{Item: 1, Index: 2, Text: s("hullo")}}
+var hullo = []Edit{{Item: 1, Index: 2, Text: new("hullo")}}
 
 func edited() string { return strings.Replace(gridSample, `text = "hello" `, `text = "hullo" `, 1) }
 
@@ -49,7 +49,7 @@ func TestCopyLeavesTheOriginalAndWritesEdited(t *testing.T) {
 		t.Errorf("mode %v", fi.Mode().Perm())
 	}
 	// saving again overwrites the copy, and the next save of the copy goes to the copy
-	res2, err := Save(res.Path, []Edit{{Item: 1, Index: 3, Text: s("earth")}}, Copy)
+	res2, err := Save(res.Path, []Edit{{Item: 1, Index: 3, Text: new("earth")}}, Copy)
 	if err != nil || res2.Path != res.Path {
 		t.Fatalf("%+v %v", res2, err)
 	}
@@ -72,7 +72,7 @@ func TestReplaceKeepsTheFirstOriginalAsBak(t *testing.T) {
 		t.Error("file or backup wrong")
 	}
 	// a second replace must not turn the .bak into the first edit
-	res, err = Save(p, []Edit{{Item: 1, Index: 3, Text: s("earth")}}, Replace)
+	res, err = Save(p, []Edit{{Item: 1, Index: 3, Text: new("earth")}}, Replace)
 	if err != nil || res.Backup != "" || res.Kept != p+".bak" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -88,7 +88,7 @@ func TestNothingIsWrittenWhenTheEditsAreRefused(t *testing.T) {
 	dir := t.TempDir()
 	p := writeFile(t, dir, "a.TextGrid", gridSample, 0o644)
 	for _, m := range []Mode{Replace, Copy} {
-		if _, err := Save(p, []Edit{{Item: 1, Index: 2, T1: f(1.3)}}, m); err == nil {
+		if _, err := Save(p, []Edit{{Item: 1, Index: 2, T1: new(1.3)}}, m); err == nil {
 			t.Errorf("%s: a half boundary was saved", m)
 		}
 	}

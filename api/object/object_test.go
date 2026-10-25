@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -388,9 +388,7 @@ func TestTwoWritersOnTheSameBaseYieldExactlyOneSuccess(t *testing.T) {
 	var wins, conflicts atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, err := mustWrite(s, key, annotation(fmt.Sprint("writer ", i)), 1)
 			switch {
 			case err == nil:
@@ -400,7 +398,7 @@ func TestTwoWritersOnTheSameBaseYieldExactlyOneSuccess(t *testing.T) {
 			default:
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if wins.Load() != 1 || conflicts.Load() != 15 {
@@ -417,9 +415,7 @@ func TestRevisionsNeverSkipOrRepeatUnderLoad(t *testing.T) {
 	var done atomic.Int64
 	var wg sync.WaitGroup
 	for w := range writers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for n := 0; n < each; {
 				cur, err := s.Get(ctx, key)
 				base := int64(0)
@@ -435,7 +431,7 @@ func TestRevisionsNeverSkipOrRepeatUnderLoad(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	h := must(s.History(ctx, key, MaxHistory))
@@ -819,7 +815,9 @@ func TestEveryValidFixtureCanBeSavedAndReadBack(t *testing.T) {
 		k := "fx/" + filepath.Base(p)
 		res := write(t, s, k, doc, 0)
 		o := must(s.Get(ctx, k))
-		var d struct{ Schema string }
+		var d struct {
+			Schema string `json:"schema"`
+		}
 		_ = json.Unmarshal(o.Doc, &d)
 		seen[d.Schema] = true
 		if o.Provenance.Rev != 1 || res.SHA256 != o.Provenance.ContentSHA256 {
@@ -1167,9 +1165,7 @@ func TestChangesToOneObjectAreReportedInTheOrderTheyWereMade(t *testing.T) {
 	s, _ := newService(t, Options{Recorder: rec})
 	var wg sync.WaitGroup
 	for w := range 6 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for n := 0; n < 8; {
 				cur, err := s.Get(ctx, key)
 				base := int64(0)
@@ -1180,7 +1176,7 @@ func TestChangesToOneObjectAreReportedInTheOrderTheyWereMade(t *testing.T) {
 					n++
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	got := rec.take()
@@ -1345,15 +1341,13 @@ func TestSavesThatEachFitButNotTogetherDoNotAllPass(t *testing.T) {
 	var wg sync.WaitGroup
 	var ok atomic.Int32
 	for i := range 12 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := mustWrite(s, fmt.Sprintf("corpora/c1/d%02d.json", i), annotation("probe"), 0); err == nil {
 				ok.Add(1)
 			} else if !errors.Is(err, change.ErrQuotaExceeded) {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if ok.Load() != 3 {

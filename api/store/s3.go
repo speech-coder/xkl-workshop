@@ -184,8 +184,7 @@ func (s *S3) Check(ctx context.Context) error {
 		return nil
 	}
 	if ctx.Err() == nil {
-		var re *awshttp.ResponseError
-		if errors.As(err, &re) {
+		if re, ok := errors.AsType[*awshttp.ResponseError](err); ok {
 			switch re.HTTPStatusCode() {
 			case http.StatusForbidden:
 				return errors.New("check the bucket: the access key or secret was refused, or may not use this bucket (403)")
@@ -219,8 +218,7 @@ func s3Err(ctx context.Context, op, key string, err error) error {
 		}
 	}
 	what := "the object store could not be reached"
-	var api smithy.APIError
-	if errors.As(err, &api) {
+	if api, ok := errors.AsType[smithy.APIError](err); ok {
 		what = "the object store refused it: " + api.ErrorCode()
 	}
 	if key == "" {
@@ -235,8 +233,7 @@ func isNotFound(err error) bool {
 	if errors.As(err, &nsk) || errors.As(err, &nf) {
 		return true
 	}
-	var api smithy.APIError
-	if errors.As(err, &api) {
+	if api, ok := errors.AsType[smithy.APIError](err); ok {
 		switch api.ErrorCode() {
 		case "NoSuchKey", "NotFound", "404":
 			return true
@@ -538,8 +535,7 @@ func fill(r io.Reader, buf []byte, limit int) ([]byte, error) {
 // taken effect: no answer came (a transport error, a timeout, the context ending)
 // or the server itself failed. A refusal (the other 4xx) did not.
 func maybeCommitted(err error) bool {
-	var re *awshttp.ResponseError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*awshttp.ResponseError](err); ok {
 		code := re.HTTPStatusCode()
 		return code == 0 || code >= 500 || code == http.StatusRequestTimeout
 	}

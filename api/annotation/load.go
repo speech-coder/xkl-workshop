@@ -82,7 +82,7 @@ func foldersDown(root, dir string) ([]string, error) {
 		return out, nil
 	}
 	cur := realRoot
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
 		out = append(out, cur)
 	}

@@ -290,8 +290,7 @@ func TestWhatIsAcceptedAndWhatIsNot(t *testing.T) {
 			t.Errorf("accepted %.60q", in)
 			continue
 		}
-		var ce *Error
-		if !errors.As(err, &ce) {
+		if _, ok := errors.AsType[*Error](err); !ok {
 			t.Errorf("%.40q: the error is not an *Error: %T", in, err)
 		}
 	}

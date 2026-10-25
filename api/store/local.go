@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,16 +98,13 @@ func (l *Local) inside(p string) bool {
 // a store lives is private to it; errors.Is still sees the cause, so
 // ErrPermission, ErrNotExist and the rest keep working.
 func cause(err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		return pe.Err
 	}
-	var le *os.LinkError
-	if errors.As(err, &le) {
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
 		return le.Err
 	}
-	var se *os.SyscallError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*os.SyscallError](err); ok {
 		return se.Err
 	}
 	return err
@@ -406,8 +404,8 @@ func removeEmptyTree(dir string) bool {
 	if err != nil {
 		return false
 	}
-	for i := len(dirs) - 1; i >= 0; i-- { // children before parents
-		if os.Remove(dirs[i]) != nil {
+	for _, dir := range slices.Backward(dirs) { // children before parents
+		if os.Remove(dir) != nil {
 			return false
 		}
 	}

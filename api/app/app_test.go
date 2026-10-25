@@ -36,8 +36,7 @@ func get(h http.Handler, path string) int {
 }
 
 func TestNewReturnsTheHandlerOverEverythingTheConfigurationNames(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	a, err := New(ctx, desktopConfig(t), Options{Log: quiet(), Getenv: env(nil)})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +147,7 @@ func TestAFailedNewLeavesNoBackgroundWorkRunning(t *testing.T) {
 	cfg.Desktop.Guard = "on"
 	cfg.Desktop.TokenFile = filepath.Join(t.TempDir(), "no-such-dir", "token") // fails late, after the poller has started
 	before := runtime.NumGoroutine()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if _, err := New(context.Background(), cfg, Options{Log: quiet(), Getenv: env(nil)}); err == nil {
 			t.Fatal("New succeeded with a guard it could not set up")
 		}

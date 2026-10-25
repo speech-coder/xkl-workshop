@@ -17,7 +17,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -43,16 +43,16 @@ var (
 type Entry struct {
 	Key      string      `json:"key"`
 	Kind     change.Kind `json:"kind"`
-	Rev      int64       `json:"rev,omitempty"` // objects only
+	Rev      int64       `json:"rev,omitzero"` // objects only
 	SHA256   string      `json:"sha256,omitempty"`
 	Size     int64       `json:"size"`
 	Modified time.Time   `json:"modified"`
-	Deleted  bool        `json:"deleted,omitempty"` // a tombstone: the name no longer holds content
-	Seq      uint64      `json:"seq"`               // of the change that made it so
+	Deleted  bool        `json:"deleted,omitzero"` // a tombstone: the name no longer holds content
+	Seq      uint64      `json:"seq"`              // of the change that made it so
 
 	// HistRev is the newest revision whose history entry is in the owner's
 	// total, so that an entry is counted once however often it is reported.
-	HistRev int64 `json:"hist_rev,omitempty"`
+	HistRev int64 `json:"hist_rev,omitzero"`
 }
 
 // Options configure a Catalog.
@@ -280,10 +280,8 @@ func usageKey(owner string) []byte { return []byte("o:" + owner) }
 
 func addUsage(tx *bolt.Tx, owner string, delta int64) error {
 	b := tx.Bucket(bUsage)
-	n := i64(b.Get(usageKey(owner))) + delta
-	if n < 0 {
-		n = 0 // never below nothing, whatever order things were noted in
-	}
+	// never below nothing, whatever order things were noted in
+	n := max(i64(b.Get(usageKey(owner)))+delta, 0)
 	return b.Put(usageKey(owner), u64(uint64(n)))
 }
 

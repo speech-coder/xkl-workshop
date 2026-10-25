@@ -8,8 +8,10 @@ package registry
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -17,15 +19,18 @@ import (
 	"github.com/speech-coder/xkl-workshop/api/config"
 )
 
+// maxCapabilitiesBody bounds what a service may answer to /capabilities: a few kilobytes of analyzers and their schemas.
+const maxCapabilitiesBody = 4 << 20
+
 // Analyzer is one analysis a service offers, as the service describes it.
 // The schema is passed through verbatim so a client can build a parameter form
 // from it without this package understanding JSON Schema.
 type Analyzer struct {
-	Type          string          `json:"type"`
-	Deps          []string        `json:"deps"`
-	SalientParams []string        `json:"salient_params"`
-	SalientShort  []string        `json:"salient_short"`
-	ParamSchema   json.RawMessage `json:"param_schema"`
+	Type          string         `json:"type"`
+	Deps          []string       `json:"deps"`
+	SalientParams []string       `json:"salient_params"`
+	SalientShort  []string       `json:"salient_short"`
+	ParamSchema   jsontext.Value `json:"param_schema"`
 }
 
 // Status of one service, as last observed.
@@ -98,7 +103,17 @@ func (r *Registry) probe(ctx context.Context, svc config.Service) Status {
 	var body struct {
 		Analyzers []Analyzer `json:"analyzers"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	// Read to the end (v2 refuses what follows the value), so bounded: a service that never stops is not a reachable one.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCapabilitiesBody+1))
+	if err != nil {
+		st.Error = fmt.Sprintf("read /capabilities: %v", err)
+		return st
+	}
+	if len(raw) > maxCapabilitiesBody {
+		st.Error = fmt.Sprintf("/capabilities is larger than %d bytes", maxCapabilitiesBody)
+		return st
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
 		st.Error = fmt.Sprintf("decode /capabilities: %v", err)
 		return st
 	}

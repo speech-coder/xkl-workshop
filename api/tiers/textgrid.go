@@ -222,11 +222,11 @@ func Parse(r io.Reader) (*File, error) {
 }
 
 func after(line, sep string) string {
-	i := strings.Index(line, sep)
-	if i < 0 {
+	_, after, ok := strings.Cut(line, sep)
+	if !ok {
 		return ""
 	}
-	return strings.TrimSpace(line[i+len(sep):])
+	return strings.TrimSpace(after)
 }
 
 func number(line string) (float64, error) {

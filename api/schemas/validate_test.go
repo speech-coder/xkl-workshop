@@ -1,7 +1,7 @@
 package schemas
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -512,9 +512,9 @@ func TestAnAnnotationOfThousandsOfItemsValidatesInReasonableTime(t *testing.T) {
 // --- the loader ------------------------------------------------------------------------
 
 func TestARemoteReferenceInASchemaIsNeverFetched(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		_, _ = w.Write([]byte(`{"type":"string"}`))
 	}))
 	defer srv.Close()
@@ -525,7 +525,7 @@ func TestARemoteReferenceInASchemaIsNeverFetched(t *testing.T) {
 	if err == nil {
 		t.Fatal("a schema with a remote $ref was accepted")
 	}
-	if n := atomic.LoadInt32(&hits); n != 0 {
+	if n := hits.Load(); n != 0 {
 		t.Errorf("the compiler made %d request(s) on a schema's behalf", n)
 	}
 }

@@ -2,7 +2,7 @@ package canonical
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"math/big"
@@ -36,17 +36,60 @@ func semanticallyEqual(a, b []byte) error {
 	return same("", va, vb)
 }
 
+// number is a JSON number as written: the test judges it by its digits and exponent, not by what a float makes of it.
+type number string
+
 func decodeExact(b []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	v, err := readTree(dec)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.ReadToken(); err != io.EOF {
 		return nil, fmt.Errorf("data after the value")
 	}
 	return v, nil
+}
+
+func readTree(dec *jsontext.Decoder) (any, error) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	switch tok.Kind() {
+	case '{':
+		m := map[string]any{}
+		for dec.PeekKind() != '}' {
+			k, err := dec.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			if m[k.String()], err = readTree(dec); err != nil {
+				return nil, err
+			}
+		}
+		_, err := dec.ReadToken()
+		return m, err
+	case '[':
+		a := []any{}
+		for dec.PeekKind() != ']' {
+			e, err := readTree(dec)
+			if err != nil {
+				return nil, err
+			}
+			a = append(a, e)
+		}
+		_, err := dec.ReadToken()
+		return a, err
+	case '"':
+		return tok.String(), nil
+	case '0':
+		return number(tok.String()), nil
+	case 't', 'f':
+		return tok.Bool(), nil
+	default:
+		return nil, nil
+	}
 }
 
 func same(path string, a, b any) error {
@@ -75,8 +118,8 @@ func same(path string, a, b any) error {
 				return err
 			}
 		}
-	case json.Number:
-		y, ok := b.(json.Number)
+	case number:
+		y, ok := b.(number)
 		if !ok {
 			return fmt.Errorf("%s: a number against something else", path)
 		}

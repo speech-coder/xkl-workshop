@@ -406,9 +406,7 @@ func TestTwoUploadsOfOneNameOneWins(t *testing.T) {
 	var wg sync.WaitGroup
 	var created, busy, exists atomic.Int32
 	for range 12 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			switch w := g.upload(wavKey, wavBytes(200_000)); w.Code {
 			case 201:
 				created.Add(1)
@@ -419,7 +417,7 @@ func TestTwoUploadsOfOneNameOneWins(t *testing.T) {
 			default:
 				t.Errorf("%d %s", w.Code, w.Body.String())
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if created.Load() != 1 || created.Load()+busy.Load()+exists.Load() != 12 {

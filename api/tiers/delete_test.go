@@ -2,7 +2,7 @@ package tiers
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +15,7 @@ import (
 func del(item, index int) Edit { return Edit{Item: item, Index: index, Delete: true} }
 
 func TestDeletingTheMiddleIntervalRemovesItsLinesRenumbersAndKeepsTheRest(t *testing.T) {
-	got := mustPatch(t, gridSample, del(1, 2), Edit{Item: 1, Index: 1, T1: f(1.25)}, Edit{Item: 1, Index: 3, T0: f(1.25)})
+	got := mustPatch(t, gridSample, del(1, 2), Edit{Item: 1, Index: 1, T1: new(1.25)}, Edit{Item: 1, Index: 3, T0: new(1.25)})
 	want := strings.Replace(gridSample, "        intervals [2]:\n            xmin = 0.5 \n            xmax = 1.25 \n            text = \"hello\" \n", "", 1)
 	want = strings.Replace(want, "intervals: size = 3 \n        intervals [1]:\n            xmin = 0 \n            xmax = 0.5000000000000001 ", "intervals: size = 2 \n        intervals [1]:\n            xmin = 0 \n            xmax = 1.25 ", 1)
 	want = strings.Replace(want, "        intervals [3]:\n            xmin = 1.25 \n            xmax = 2 \n            text = \"world\"", "        intervals [2]:\n            xmin = 1.25 \n            xmax = 2 \n            text = \"world\"", 1)
@@ -33,7 +33,7 @@ func TestDeletingTheMiddleIntervalRemovesItsLinesRenumbersAndKeepsTheRest(t *tes
 }
 
 func TestDeletingTheFirstIntervalTheNextOneTakesTheStart(t *testing.T) {
-	got := mustPatch(t, gridSample, del(1, 1), Edit{Item: 1, Index: 2, T0: f(0)})
+	got := mustPatch(t, gridSample, del(1, 1), Edit{Item: 1, Index: 2, T0: new(float64(0))})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestDeletingTheFirstIntervalTheNextOneTakesTheStart(t *testing.T) {
 }
 
 func TestDeletingTheLastIntervalThePreviousOneTakesTheEnd(t *testing.T) {
-	got := mustPatch(t, gridSample, del(1, 3), Edit{Item: 1, Index: 2, T1: f(2)})
+	got := mustPatch(t, gridSample, del(1, 3), Edit{Item: 1, Index: 2, T1: new(float64(2))})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestDeletingTheLastIntervalThePreviousOneTakesTheEnd(t *testing.T) {
 
 // The last block of the file has no header after it: it ends where the file does.
 func TestDeletingTheLastIntervalOfTheLastTierAndTheLastPoint(t *testing.T) {
-	got := mustPatch(t, gridSample, del(3, 2), Edit{Item: 3, Index: 1, T1: f(2)})
+	got := mustPatch(t, gridSample, del(3, 2), Edit{Item: 3, Index: 1, T1: new(float64(2))})
 	if want := strings.Replace(gridSample, "intervals: size = 2 \n        intervals [1]:\n            xmin = 0 \n            xmax = 1.25 \n            text = \"h ə l\" \n        intervals [2]:\n            xmin = 1.25 \n            xmax = 2 \n            text = \"w\" \n", "intervals: size = 1 \n        intervals [1]:\n            xmin = 0 \n            xmax = 2 \n            text = \"h ə l\" \n", 1); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -75,13 +75,13 @@ func TestDeletingTheLastIntervalOfTheLastTierAndTheLastPoint(t *testing.T) {
 
 func TestDeletingNeighboursTogether(t *testing.T) {
 	// 2 and 3 both: the first takes everything to the end
-	got := mustPatch(t, gridSample, del(1, 2), del(1, 3), Edit{Item: 1, Index: 1, T1: f(2)})
+	got := mustPatch(t, gridSample, del(1, 2), del(1, 3), Edit{Item: 1, Index: 1, T1: new(float64(2))})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil || len(file.Tiers[0].Intervals) != 1 || file.Tiers[0].Intervals[0].T1 != 2 {
 		t.Errorf("%+v %v", file.Tiers[0], err)
 	}
 	// 1 and 2: the third takes everything from the start
-	got = mustPatch(t, gridSample, del(1, 1), del(1, 2), Edit{Item: 1, Index: 3, T0: f(0)})
+	got = mustPatch(t, gridSample, del(1, 1), del(1, 2), Edit{Item: 1, Index: 3, T0: new(float64(0))})
 	file, err = Parse(strings.NewReader(got))
 	if err != nil || len(file.Tiers[0].Intervals) != 1 || file.Tiers[0].Intervals[0].Text != "world" || file.Tiers[0].Intervals[0].T0 != 0 {
 		t.Errorf("%+v %v", file.Tiers[0], err)
@@ -91,10 +91,10 @@ func TestDeletingNeighboursTogether(t *testing.T) {
 func TestADeletionThatLeavesAGapIsRefused(t *testing.T) {
 	for name, edits := range map[string][]Edit{
 		"middle, nothing closes it":                           {del(1, 2)},
-		"middle, closes at a time the next does not start at": {del(1, 2), {Item: 1, Index: 1, T1: f(1.0)}},
+		"middle, closes at a time the next does not start at": {del(1, 2), {Item: 1, Index: 1, T1: new(1.0)}},
 		"first, nothing closes it":                            {del(1, 1)},
 		"last, nothing closes it":                             {del(1, 3)},
-		"last, closes short of the end":                       {del(1, 3), {Item: 1, Index: 2, T1: f(1.9)}},
+		"last, closes short of the end":                       {del(1, 3), {Item: 1, Index: 2, T1: new(1.9)}},
 	} {
 		if _, err := Patch([]byte(gridSample), edits); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -104,13 +104,13 @@ func TestADeletionThatLeavesAGapIsRefused(t *testing.T) {
 
 // Closing the gap at a different time than the deleted interval's end is a move of the boundary as well, and fine.
 func TestADeletionCanMoveTheBoundaryItClosesAtToo(t *testing.T) {
-	got := mustPatch(t, gridSample, del(1, 2), Edit{Item: 1, Index: 1, T1: f(1.0)}, Edit{Item: 1, Index: 3, T0: f(1.0)})
+	got := mustPatch(t, gridSample, del(1, 2), Edit{Item: 1, Index: 1, T1: new(1.0)}, Edit{Item: 1, Index: 3, T0: new(1.0)})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil || len(file.Tiers[0].Intervals) != 2 || file.Tiers[0].Intervals[0].T1 != 1.0 || file.Tiers[0].Intervals[1].T0 != 1.0 {
 		t.Errorf("%+v %v", file.Tiers[0], err)
 	}
 	// and the previous interval's end alone suffices when the next one already starts there
-	if _, err := Patch([]byte(gridSample), []Edit{del(1, 2), {Item: 1, Index: 1, T1: f(1.25)}}); err != nil {
+	if _, err := Patch([]byte(gridSample), []Edit{del(1, 2), {Item: 1, Index: 1, T1: new(1.25)}}); err != nil {
 		t.Errorf("%v", err)
 	}
 }
@@ -120,11 +120,11 @@ func TestADeletionThatIsNonsenseIsRefused(t *testing.T) {
 		"no such item":             {del(9, 1)},
 		"no such interval":         {del(1, 4)},
 		"index zero":               {del(1, 0)},
-		"twice":                    {del(1, 2), del(1, 2), {Item: 1, Index: 1, T1: f(1.25)}, {Item: 1, Index: 3, T0: f(1.25)}},
-		"and edited":               {del(1, 2), {Item: 1, Index: 2, Text: s("x")}},
-		"and its time moved":       {del(1, 2), {Item: 1, Index: 2, T1: f(1.3)}},
-		"with other fields":        {{Item: 1, Index: 2, Delete: true, Text: s("x")}},
-		"a point with a time":      {{Item: 2, Index: 1, Delete: true, T: f(1)}},
+		"twice":                    {del(1, 2), del(1, 2), {Item: 1, Index: 1, T1: new(1.25)}, {Item: 1, Index: 3, T0: new(1.25)}},
+		"and edited":               {del(1, 2), {Item: 1, Index: 2, Text: new("x")}},
+		"and its time moved":       {del(1, 2), {Item: 1, Index: 2, T1: new(1.3)}},
+		"with other fields":        {{Item: 1, Index: 2, Delete: true, Text: new("x")}},
+		"a point with a time":      {{Item: 2, Index: 1, Delete: true, T: new(float64(1))}},
 		"every interval of a tier": {del(3, 1), del(3, 2)},
 		"every interval, three":    {del(1, 1), del(1, 2), del(1, 3)},
 		"the object, not a tier":   {del(0, 1)},
@@ -156,9 +156,9 @@ func TestDeletingAPointRemovesItAndNumbersTheRestDown(t *testing.T) {
 
 func TestDeletionsWithOtherEditsInTheSameAndOtherTiers(t *testing.T) {
 	got := mustPatch(t, gridSample,
-		del(1, 1), Edit{Item: 1, Index: 2, T0: f(0)}, Edit{Item: 1, Index: 3, Text: s("WORLD")},
-		del(2, 2), Edit{Item: 2, Index: 1, T: f(0.8)},
-		Edit{Item: 3, Index: 1, Text: s("x")}, Edit{Item: 3, Index: 1, T1: f(1.3)}, Edit{Item: 3, Index: 2, T0: f(1.3)})
+		del(1, 1), Edit{Item: 1, Index: 2, T0: new(float64(0))}, Edit{Item: 1, Index: 3, Text: new("WORLD")},
+		del(2, 2), Edit{Item: 2, Index: 1, T: new(0.8)},
+		Edit{Item: 3, Index: 1, Text: new("x")}, Edit{Item: 3, Index: 1, T1: new(1.3)}, Edit{Item: 3, Index: 2, T0: new(1.3)})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestDeletionsWithOtherEditsInTheSameAndOtherTiers(t *testing.T) {
 }
 
 func TestDeletionKeepsLineEndingsAndEncoding(t *testing.T) {
-	edits := []Edit{del(1, 2), {Item: 1, Index: 1, T1: f(1.25)}, {Item: 1, Index: 3, T0: f(1.25)}}
+	edits := []Edit{del(1, 2), {Item: 1, Index: 1, T1: new(1.25)}, {Item: 1, Index: 3, T0: new(1.25)}}
 	base, err := Patch([]byte(gridSample), edits)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestDeletionKeepsLineEndingsAndEncoding(t *testing.T) {
 
 func TestADeletedLabelThatLooksLikeStructureIsNotStructure(t *testing.T) {
 	grid := strings.Replace(gridSample, `text = "hello" `, "text = \"a\nintervals [9]:\nxmin = 0 \nb\" ", 1)
-	got := mustPatch(t, grid, del(1, 2), Edit{Item: 1, Index: 1, T1: f(1.25)}, Edit{Item: 1, Index: 3, T0: f(1.25)})
+	got := mustPatch(t, grid, del(1, 2), Edit{Item: 1, Index: 1, T1: new(1.25)}, Edit{Item: 1, Index: 3, T0: new(1.25)})
 	file, err := Parse(strings.NewReader(got))
 	if err != nil || len(file.Tiers[0].Intervals) != 2 || strings.Contains(got, "intervals [9]") {
 		t.Errorf("%v\n%s", err, got)
@@ -249,7 +249,7 @@ func TestRealCorpusFilesTakeADeletion(t *testing.T) {
 			k := len(tr.Intervals) / 2
 			var edits []Edit
 			if k >= 1 {
-				edits = []Edit{del(tr.Item, k+1), {Item: tr.Item, Index: k, T1: f(tr.Intervals[k].T1)}}
+				edits = []Edit{del(tr.Item, k+1), {Item: tr.Item, Index: k, T1: new(tr.Intervals[k].T1)}}
 			}
 			got, err := Patch(raw, edits)
 			if err != nil {
@@ -301,26 +301,26 @@ func TestRealCorpusFilesTakeADeletion(t *testing.T) {
 // Editing such a tier is not refused for that, but a point moved out of order, or out of the file, still is.
 func TestAPointTierThatWasOutOfOrderCanBeEditedButNotMadeWorse(t *testing.T) {
 	grid := strings.Replace(gridSample, "number = 1.5 ", "number = 0.7 ", 1) // points: 0.75, 0.7
-	if _, err := Patch([]byte(grid), []Edit{{Item: 2, Index: 1, Text: s("x")}}); err != nil {
+	if _, err := Patch([]byte(grid), []Edit{{Item: 2, Index: 1, Text: new("x")}}); err != nil {
 		t.Errorf("a label beside the disorder: %v", err)
 	}
 	if _, err := Patch([]byte(grid), []Edit{del(2, 1)}); err != nil {
 		t.Errorf("a deletion beside the disorder: %v", err)
 	}
 	outside := strings.Replace(gridSample, "number = 1.5 ", "number = 2.5 ", 1) // a point past the file's end
-	if _, err := Patch([]byte(outside), []Edit{{Item: 2, Index: 1, Text: s("x")}}); err != nil {
+	if _, err := Patch([]byte(outside), []Edit{{Item: 2, Index: 1, Text: new("x")}}); err != nil {
 		t.Errorf("a label beside a point that was already outside the file: %v", err)
 	}
-	if _, err := Patch([]byte(grid), []Edit{{Item: 2, Index: 2, T: f(0.6)}}); err == nil {
+	if _, err := Patch([]byte(grid), []Edit{{Item: 2, Index: 2, T: new(0.6)}}); err == nil {
 		t.Error("a point moved to a time that is not after the one before was accepted")
 	}
-	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 1, T: f(1.6)}}); err == nil {
+	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 1, T: new(1.6)}}); err == nil {
 		t.Error("a point moved past the next was accepted")
 	}
-	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 1, T: f(2.5)}}); err == nil {
+	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 1, T: new(2.5)}}); err == nil {
 		t.Error("a point moved outside the file was accepted")
 	}
-	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 2, T: f(1.6)}}); err != nil {
+	if _, err := Patch([]byte(gridSample), []Edit{{Item: 2, Index: 2, T: new(1.6)}}); err != nil {
 		t.Errorf("a point moved within its neighbours: %v", err)
 	}
 }

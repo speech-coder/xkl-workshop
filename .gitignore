@@ -52,3 +52,7 @@
 /desktop/web/*
 !/desktop/web/.gitkeep
 /desktop/xkl-workshop-desktop
+
+# Python bytecode from the scripts
+__pycache__/
+*.pyc

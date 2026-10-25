@@ -50,6 +50,11 @@ export interface InsertEdit extends Ref {
 	kind: 'insert';
 	t: number;
 	text: string;
+	/**
+	 * Set for an interval cut from another (the file's interval of this number is what it was cut from): `t` is where it
+	 * starts, and it runs to where the next interval starts. Not set for a landmark.
+	 */
+	parent?: number;
 }
 
 export type Edit = LabelEdit | BoundEdit | PointEdit | DeleteEdit | InsertEdit;
@@ -68,6 +73,11 @@ export const boundKey = (r: Ref) => `B\u0000${r.source}\u0000${r.item}\u0000${r.
 
 export const pointKey = (r: Ref) => `P\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
 export const insertKey = (r: Ref) => `I\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
+/**
+ * An interval or a landmark with a number below zero was added or cut and not saved, and is only there while its entry
+ * is. Once that is undone, an edit made to it (a move that was begun before, a name) is an edit of nothing and is not made.
+ */
+const vanished = (e: { current: Entries }, r: Ref) => r.index < 0 && !(insertKey(r) in e.current);
 export const deleteKey = (r: Ref) => `D\u0000${r.source}\u0000${r.item}\u0000${r.index}`;
 
 export const noEdits = (): Edits => ({ current: {}, undone: [], redone: [] });
@@ -86,12 +96,17 @@ export function isEdited(e: Edits, ref: Ref): boolean {
 
 /** Where a boundary is: the moved place, or the file's (`original`, seconds). */
 export function boundOf(e: Edits, ref: Ref, original: number): number {
+	// the boundary an interval was cut at is where the interval it made starts
+	const cut = e.current[insertKey(ref)];
+	if (cut?.kind === 'insert') return cut.t;
 	const x = e.current[boundKey(ref)];
 	return x?.kind === 'bound' ? x.t : original;
 }
 
 export function isMoved(e: Edits, ref: Ref): boolean {
-	return boundKey(ref) in e.current;
+	// a boundary made by cutting an interval is not the file's: it is as unsaved as a moved one
+	const cut = e.current[insertKey(ref)];
+	return boundKey(ref) in e.current || (cut?.kind === 'insert' && cut.parent !== undefined);
 }
 
 /** Where a landmark is: the moved place, or the file's (`original`, seconds). */
@@ -108,7 +123,7 @@ export function isPointMoved(e: Edits, ref: Ref): boolean {
 
 /** Moves a landmark to `t` seconds. Where it already is changes nothing; the file's own place is no edit. */
 export function movePoint(e: Edits, ref: Ref, original: number, t: number): Edits {
-	if (pointOf(e, ref, original) === t) return e;
+	if (vanished(e, ref) || pointOf(e, ref, original) === t) return e;
 	const next = { ...e.current };
 	const added = next[insertKey(ref)];
 	if (added?.kind === 'insert') {
@@ -122,7 +137,7 @@ export function movePoint(e: Edits, ref: Ref, original: number, t: number): Edit
 
 /** Sets a label. The same text as now changes nothing (and leaves no step to undo). */
 export function setLabel(e: Edits, ref: Ref, original: string, text: string): Edits {
-	if (labelOf(e, ref, original) === text) return e;
+	if (vanished(e, ref) || labelOf(e, ref, original) === text) return e;
 	const next = { ...e.current };
 	const added = next[insertKey(ref)];
 	if (added?.kind === 'insert') {
@@ -142,7 +157,7 @@ export function setLabels(e: Edits, items: { ref: Ref; original: string; text: s
 	const next = { ...e.current };
 	let changed = false;
 	for (const { ref, original, text } of items) {
-		if (labelOf({ ...e, current: next }, ref, original) === text) continue;
+		if (vanished({ current: next }, ref) || labelOf({ ...e, current: next }, ref, original) === text) continue;
 		changed = true;
 		const added = next[insertKey(ref)];
 		if (added?.kind === 'insert') {
@@ -157,8 +172,15 @@ export function setLabels(e: Edits, items: { ref: Ref; original: string; text: s
 
 /** Moves a boundary to `t` seconds. Where it already is changes nothing; the file's own place is no edit. */
 export function moveBoundary(e: Edits, ref: Ref, original: number, t: number): Edits {
+	// a boundary below zero is one made by cutting an interval: if the cut is gone (undone) there is nothing to move
+	if (vanished(e, ref)) return e;
 	if (boundOf(e, ref, original) === t) return e;
 	const next = { ...e.current };
+	const cut = next[insertKey(ref)];
+	if (cut?.kind === 'insert') {
+		next[insertKey(ref)] = { ...cut, t };
+		return { current: next, undone: [...e.undone, e.current], redone: [] };
+	}
 	if (t === original) delete next[boundKey(ref)];
 	else next[boundKey(ref)] = { kind: 'bound', ...ref, t };
 	return { current: next, undone: [...e.undone, e.current], redone: [] };
@@ -172,8 +194,14 @@ export function moveBoundaries(e: Edits, moves: { ref: Ref; original: number; t:
 	const next = { ...e.current };
 	let changed = false;
 	for (const { ref, original, t } of moves) {
+		if (vanished({ current: next }, ref)) continue; // a cut that is gone has nothing to move
 		if (boundOf({ ...e, current: next }, ref, original) === t) continue;
 		changed = true;
+		const cut = next[insertKey(ref)];
+		if (cut?.kind === 'insert') {
+			next[insertKey(ref)] = { ...cut, t };
+			continue;
+		}
 		if (t === original) delete next[boundKey(ref)];
 		else next[boundKey(ref)] = { kind: 'bound', ...ref, t };
 	}
@@ -235,7 +263,10 @@ export interface SaveEdit {
 	t_s?: number;
 	/** This interval or landmark is removed (the server numbers the rest down). */
 	delete?: boolean;
-	/** A landmark added: `t_s` and `text`, and no `index` (it has no number in the file yet). */
+	/**
+	 * Something added. A landmark: `t_s` and `text`, and `index` 0 (it has no number in the file yet). An interval cut
+	 * from another: `t0_s`, `t1_s` and `text`, and `index` the interval of the file it goes after.
+	 */
 	insert?: boolean;
 }
 
@@ -262,19 +293,25 @@ export function editsFor(e: Edits, source: string, tiers: readonly FileTier[] = 
 		return x;
 	};
 	const added: SaveEdit[] = [];
+	const cuts: SaveEdit[] = [];
 	const cut = new Set<number>(); // the interval tiers that have a deletion
 	for (const x of Object.values(e.current)) {
 		if (x.source !== source) continue;
 		if (x.kind === 'delete') {
 			at(x.item, x.index).delete = true;
 			if (tiers.some((t) => t.item === x.item)) cut.add(x.item);
+		} else if (x.kind === 'insert' && x.parent !== undefined) {
+			// an interval cut from another can only be written with the tier it was cut from: without it the cut would
+			// be dropped, and a save would say it had written what it had not
+			if (!tiers.some((t) => t.item === x.item)) throw new Error(`cannot write the interval cut in tier ${x.item}: its tier was not given`);
+			cut.add(x.item);
 		}
 	}
 	for (const x of Object.values(e.current)) {
 		if (x.source !== source) continue;
 		if (x.kind === 'label') at(x.item, x.index).text = x.text;
 		else if (x.kind === 'point') at(x.item, x.index).t_s = x.t;
-		else if (x.kind === 'insert') added.push({ item: x.item, index: 0, insert: true, t_s: x.t, text: x.text });
+		else if (x.kind === 'insert' && x.parent === undefined) added.push({ item: x.item, index: 0, insert: true, t_s: x.t, text: x.text });
 		else if (x.kind === 'bound' && !cut.has(x.item)) {
 			at(x.item, x.index).t1_s = x.t;
 			at(x.item, x.index + 1).t0_s = x.t;
@@ -284,6 +321,12 @@ export function editsFor(e: Edits, source: string, tiers: readonly FileTier[] = 
 	for (const item of cut) {
 		const tier = tiers.find((t) => t.item === item)!;
 		for (const iv of liveIntervals(e, source, tier)) {
+			if (iv.index < 0) {
+				// one cut from another: written as a new interval after the one it was cut from
+				const made = e.current[insertKey({ source, item, index: iv.index })] as InsertEdit;
+				cuts.push({ item, index: parentIn(made.parent!, tier), insert: true, t0_s: iv.t0, t1_s: iv.t1, text: iv.text });
+				continue;
+			}
 			const was = tier.intervals[iv.index - 1];
 			if (iv.t0 !== was.t0_s) at(item, iv.index).t0_s = iv.t0;
 			if (iv.t1 !== was.t1_s) at(item, iv.index).t1_s = iv.t1;
@@ -295,54 +338,135 @@ export function editsFor(e: Edits, source: string, tiers: readonly FileTier[] = 
 			delete x.t_s;
 		}
 	}
-	return [...byInterval.values()].sort((a, b) => a.item - b.item || a.index - b.index).concat(added.sort((a, b) => a.item - b.item || a.t_s! - b.t_s!));
+	return [...byInterval.values()]
+		.sort((a, b) => a.item - b.item || a.index - b.index)
+		.concat(cuts.sort((a, b) => a.item - b.item)) // within a tier they are already in the order of the file
+		.concat(added.sort((a, b) => a.item - b.item || a.t_s! - b.t_s!));
 }
 
 export function isDeleted(e: Edits, ref: Ref): boolean {
 	return e.current[deleteKey(ref)] !== undefined;
 }
 
-/** An interval that is still there, where it is now. `index` is its number in the file. */
+/** An interval that is still there, where it is now. `index` is its number in the file, or below zero for one cut from another. */
 export interface LiveInterval {
 	index: number;
+	/** The boundary at its start, by the number it goes by (see `intervalAfter`), or null at the start of the tier. */
+	startBound: number | null;
 	t0: number;
 	t1: number;
 	text: string;
 }
 
 /**
+ * The file's interval a cut goes after, kept inside the tier. A cut made against a tier that has since been read again
+ * with fewer intervals names one that is not there: it goes after the last, where its time puts it, and is not lost.
+ */
+function parentIn(parent: number, tier: FileTier): number {
+	return Math.min(Math.max(parent, 1), tier.intervals.length);
+}
+
+/** An interval of a tier before the deleted ones are taken out: the file's, or one cut from it. */
+interface Slot {
+	/** The file's number, or a number below zero for one cut from another. */
+	index: number;
+	/** The boundary at its start, by the number it goes by (the end of interval b), or null at the start of the tier. */
+	startBound: number | null;
+}
+
+/**
+ * The intervals of a tier in order, deleted ones included: each of the file's, and after each the ones cut from it
+ * (those entries of `insert` that have a `parent`), in the order of their times.
+ */
+function slotsOf(e: Edits, source: string, tier: FileTier): Slot[] {
+	const cuts: Record<number, { index: number; t: number }[]> = {};
+	for (const x of Object.values(e.current)) {
+		if (x.kind === 'insert' && x.source === source && x.item === tier.item && x.parent !== undefined) (cuts[parentIn(x.parent, tier)] ??= []).push({ index: x.index, t: x.t });
+	}
+	const out: Slot[] = [];
+	for (let k = 1; k <= tier.intervals.length; k++) {
+		out.push({ index: k, startBound: k > 1 ? k - 1 : null });
+		for (const c of (cuts[k] ?? []).sort((a, b) => a.t - b.t)) out.push({ index: c.index, startBound: c.index });
+	}
+	return out;
+}
+
+/**
  * The intervals of a tier that are left, in order, as they are now: the label as edited, each boundary where it was
- * moved to. A deleted interval is absorbed by the one before it, which then runs to where the deleted one ended; if
- * it is the first (or the first several), the next one that is left starts at the tier's start. So the boundary
- * between two that are left is the file's boundary at the start of the second, and a boundary whose interval after
- * it is deleted, or that has no interval left before it, is gone.
+ * moved to, the ones cut from another among them. A deleted interval is absorbed by the one before it, which then
+ * runs to where the deleted one ended; if it is the first (or the first several), the next one that is left starts
+ * at the tier's start. So the boundary between two that are left is the one at the start of the second, and a
+ * boundary whose interval after it is deleted, or that has no interval left before it, is gone.
  */
 export function liveIntervals(e: Edits, source: string, tier: FileTier): LiveInterval[] {
 	const n = tier.intervals.length;
 	const ref = (index: number): Ref => ({ source, item: tier.item, index });
-	const left: number[] = [];
-	for (let k = 1; k <= n; k++) if (!isDeleted(e, ref(k))) left.push(k);
-	// boundary k, the end of interval k, where it is now
-	const at = (k: number) => boundOf(e, ref(k), tier.intervals[k - 1].t1_s);
-	return left.map((k, j) => ({
-		index: k,
-		t0: j === 0 ? tier.intervals[0].t0_s : at(k - 1),
-		t1: j === left.length - 1 ? tier.intervals[n - 1].t1_s : at(left[j + 1] - 1),
-		text: labelOf(e, ref(k), tier.intervals[k - 1].text)
+	const left = slotsOf(e, source, tier).filter((s) => !isDeleted(e, ref(s.index)));
+	// where the boundary at the start of a slot is now, seconds
+	const at = (s: Slot) => (s.startBound === null ? tier.intervals[0].t0_s : boundOf(e, ref(s.startBound), s.startBound > 0 ? tier.intervals[s.startBound - 1].t1_s : 0));
+	return left.map((s, j) => ({
+		index: s.index,
+		startBound: j === 0 ? null : s.startBound,
+		t0: j === 0 ? tier.intervals[0].t0_s : at(s),
+		t1: j === left.length - 1 ? tier.intervals[n - 1].t1_s : at(left[j + 1]),
+		text: s.index > 0 ? labelOf(e, ref(s.index), tier.intervals[s.index - 1].text) : labelOf(e, ref(s.index), '')
 	}));
 }
 
-/** The boundaries of a tier that are left: those between two intervals that are left (see liveIntervals), by their number in the file. */
+/** The number of the interval that starts at boundary `b`: the one after it in the file, or the one cut there. */
+export const intervalAfter = (b: number) => (b > 0 ? b + 1 : b);
+
+/** The boundaries of a tier that are left: those between two intervals that are left (see liveIntervals), by their numbers. */
 export function liveBoundaries(e: Edits, source: string, tier: FileTier): number[] {
-	return liveIntervals(e, source, tier)
+	const ref = (index: number): Ref => ({ source, item: tier.item, index });
+	return slotsOf(e, source, tier)
+		.filter((s) => !isDeleted(e, ref(s.index)))
 		.slice(1)
-		.map((iv) => iv.index - 1);
+		.map((s) => s.startBound as number);
 }
 
 /** Whether an interval can be deleted: it is there, and is not the only one the tier has left. */
 export function canDeleteInterval(e: Edits, source: string, tier: FileTier, index: number): boolean {
 	const left = liveIntervals(e, source, tier);
 	return left.length > 1 && left.some((iv) => iv.index === index);
+}
+
+/**
+ * The shortest part a cut may leave, in seconds: one sample. A part of exactly one sample has a length of 1/rate in
+ * the numbers but a hair under it in floating point, so a hair is allowed for.
+ */
+export const minPieceSeconds = (sampleRate: number) => (1 - 1e-6) / sampleRate;
+
+/**
+ * Where an interval may be cut: strictly inside one that is there (a labelled one or not), and not so near either end
+ * that a piece would be shorter than `minSeconds`. Returns why not, or null.
+ */
+export function splitProblem(e: Edits, source: string, tier: FileTier, t: number, minSeconds = 0): string | null {
+	if (!Number.isFinite(t)) return 'That is not a time.';
+	const live = liveIntervals(e, source, tier);
+	const at = live.find((iv) => t >= iv.t0 && t < iv.t1);
+	if (!at) return 'That is outside the recording.';
+	if (t - at.t0 < Math.max(minSeconds, 1e-9) || at.t1 - t < Math.max(minSeconds, 1e-9)) {
+		return t === at.t0 ? 'There is a boundary here already.' : 'That is too near a boundary: a piece would be too short.';
+	}
+	return null;
+}
+
+/**
+ * Cuts the interval that holds time `t` in two there, as ONE step to undo. The first part keeps the interval's label;
+ * the second is new and has none (an unlabeled stretch, to be named). In the file it goes after the interval that
+ * held `t` (or the one that was cut from), so the order of the file and of the times agree. Returns null when `t` is
+ * not a place an interval may be cut (see splitProblem).
+ */
+export function splitInterval(e: Edits, source: string, tier: FileTier, t: number, minSeconds = 0): { edits: Edits; ref: Ref } | null {
+	if (splitProblem(e, source, tier, t, minSeconds) !== null) return null;
+	const ref = (index: number): Ref => ({ source, item: tier.item, index });
+	// It goes after the interval that holds `t` (or after the one that interval was itself cut from), which is where
+	// its time puts it, even when that interval runs over ones that have been deleted.
+	const holder = liveIntervals(e, source, tier).find((iv) => t >= iv.t0 && t < iv.t1)!;
+	const parent = holder.index > 0 ? holder.index : (e.current[insertKey(ref(holder.index))] as InsertEdit).parent!;
+	const made = ref(nextInsertIndex(e, source, tier.item));
+	return { edits: { current: { ...e.current, [insertKey(made)]: { kind: 'insert', ...made, t, text: '', parent } }, undone: [...e.undone, e.current], redone: [] }, ref: made };
 }
 
 /**
@@ -353,6 +477,12 @@ export function canDeleteInterval(e: Edits, source: string, tier: FileTier, inde
 export function deleteInterval(e: Edits, source: string, tier: FileTier, index: number): Edits {
 	if (!canDeleteInterval(e, source, tier, index)) return e;
 	const ref: Ref = { source, item: tier.item, index };
+	if (index < 0) {
+		// one that was cut from another and never saved is simply not cut: the interval before it runs on
+		const next = { ...e.current };
+		delete next[insertKey(ref)];
+		return { current: next, undone: [...e.undone, e.current], redone: [] };
+	}
 	const next: Entries = { ...e.current, [deleteKey(ref)]: { kind: 'delete', ...ref } };
 	delete next[labelKey(ref)];
 	const stays = new Set(liveBoundaries({ ...e, current: next }, source, tier));
@@ -419,7 +549,7 @@ export function inOneStep(e: Edits, change: (e: Edits) => Edits): Edits {
 
 /** Deletes a landmark, as one step to undo, with its label and move. A deleted one changes nothing. */
 export function deletePoint(e: Edits, ref: Ref): Edits {
-	if (isDeleted(e, ref)) return e;
+	if (vanished(e, ref) || isDeleted(e, ref)) return e;
 	if (insertKey(ref) in e.current) {
 		// one that was added and not saved is simply not added
 		const next = { ...e.current };

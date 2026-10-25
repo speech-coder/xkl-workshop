@@ -26,9 +26,9 @@ func goTool(t *testing.T, args ...string) string {
 func TestOnlyCloudauthImportsTheVerifierLibrary(t *testing.T) {
 	out := goTool(t, "list", "-f", `{{.ImportPath}} {{join .Imports ","}}`, "./...")
 	var importers []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		path, imports, _ := strings.Cut(line, " ")
-		for _, imp := range strings.Split(imports, ",") {
+		for imp := range strings.SplitSeq(imports, ",") {
 			if imp == verifierLib {
 				importers = append(importers, path)
 			}

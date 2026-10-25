@@ -69,7 +69,7 @@ func ValidKey(key string) error {
 			return fmt.Errorf("%w: %q has %q, which Windows refuses in a file name", ErrInvalidKey, key, r)
 		}
 	}
-	for _, seg := range strings.Split(key, "/") {
+	for seg := range strings.SplitSeq(key, "/") {
 		switch {
 		case seg == "":
 			return fmt.Errorf("%w: %q has an empty segment", ErrInvalidKey, key)

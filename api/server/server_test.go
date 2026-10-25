@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"log/slog"
 	"net/http"
@@ -276,4 +276,75 @@ func TestAudioWithNoServiceIsUnavailable(t *testing.T) {
 func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// encoding/json/v2 refuses a repeated member, where v1 let the last one win. A body that says "item" twice would
+// otherwise be read one way here (the item that is resolved to a file) and could be read another way by whoever else
+// sees it: it is refused, whether the repeat is at the top or inside a member's value, and nothing is forwarded.
+func TestARepeatedMemberInAForwardedRequestIsRefused(t *testing.T) {
+	dsp := newStubDSP(t)
+	h, _ := newServer(t, dsp)
+	for name, body := range map[string]string{
+		"item twice":     `{"item":"utt001","item":"utt002","analyses":[{"type":"energy"}]}`,
+		"source twice":   `{"item":"utt001","source":{"uri":"x"},"source":{"uri":"y"},"analyses":[{"type":"energy"}]}`,
+		"inside a value": `{"item":"utt001","analyses":[{"type":"energy","type":"formants"}]}`,
+	} {
+		before := dsp.lastPath
+		rec := post(t, h, "/api/analyze", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		if dsp.lastPath != before {
+			t.Errorf("%s: forwarded to %q", name, dsp.lastPath)
+		}
+	}
+}
+
+// Replies are the same bytes for the same value: map keys are sorted (v2 leaves them to chance unless asked), and
+// each reply ends in a newline, as it always did.
+func TestRepliesAreDeterministic(t *testing.T) {
+	for range 20 {
+		w := httptest.NewRecorder()
+		writeJSON(w, 200, map[string]any{"b": 1, "a": 2, "d": []string{}, "c": map[string]int{"z": 1, "y": 2}, "e": nil})
+		if got, want := w.Body.String(), `{"a":2,"b":1,"c":{"y":2,"z":1},"d":[],"e":null}`+"\n"; got != want {
+			t.Fatalf("%q, want %q", got, want)
+		}
+	}
+	// a nil list is an empty one, not null, so a reader can always iterate
+	w := httptest.NewRecorder()
+	writeJSON(w, 200, struct {
+		Items []int          `json:"items"`
+		Names map[string]int `json:"names"`
+	}{})
+	if got := w.Body.String(); got != `{"items":[],"names":{}}`+"\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+// The envelope of an analysis request is read to its end (v2 refuses what follows the value), so it is bounded: an
+// upload of any length does not hold the handler, and nothing is forwarded.
+func TestAnOversizedAnalysisRequestIsRefusedAndForwardsNothing(t *testing.T) {
+	dsp := newStubDSP(t)
+	h, _ := newServer(t, dsp)
+	ok := `{"item":"utt001","analyses":[{"type":"energy"}]}`
+	for name, body := range map[string]string{
+		"a huge member":         `{"item":"utt001","analyses":[{"type":"energy"}],"pad":"` + strings.Repeat("x", 1<<20) + `"}`,
+		"spaces after the body": ok + strings.Repeat(" ", 1<<20),
+	} {
+		before := dsp.lastPath
+		rec := post(t, h, "/api/analyze", body)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		if dsp.lastPath != before {
+			t.Errorf("%s: forwarded to %q", name, dsp.lastPath)
+		}
+		if rec := post(t, h, "/api/spectral-slice", body); rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("%s on spectral-slice: %d", name, rec.Code)
+		}
+	}
+	// trailing whitespace within the limit is only whitespace, and an ordinary request still goes through
+	if rec := post(t, h, "/api/analyze", ok+"\n\n"); rec.Code != http.StatusOK {
+		t.Errorf("trailing newline: %d %s", rec.Code, rec.Body.String())
+	}
 }

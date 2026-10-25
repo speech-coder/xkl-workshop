@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,15 +31,15 @@ import (
 type Edit struct {
 	Item  int      `json:"item"`
 	Index int      `json:"index"`
-	Text  *string  `json:"text,omitempty"` // an interval's text, or a point's mark
-	T0    *float64 `json:"t0_s,omitempty"` // an interval's start, seconds
-	T1    *float64 `json:"t1_s,omitempty"` // an interval's end, seconds
-	T     *float64 `json:"t_s,omitempty"`  // a point's time, seconds
+	Text  *string  `json:"text,omitzero"` // an interval's text, or a point's mark
+	T0    *float64 `json:"t0_s,omitzero"` // an interval's start, seconds
+	T1    *float64 `json:"t1_s,omitzero"` // an interval's end, seconds
+	T     *float64 `json:"t_s,omitzero"`  // a point's time, seconds
 	// Delete removes this interval or point.
-	Delete bool `json:"delete,omitempty"`
+	Delete bool `json:"delete,omitzero"`
 	// Insert adds a point to a point tier, at T with the mark Text (Index is not used: it has no number in the file
 	// yet). It goes in time order among the tier's points as they will be after the other edits.
-	Insert bool `json:"insert,omitempty"`
+	Insert bool `json:"insert,omitzero"`
 }
 
 // splice is one change to the text: what is in the span becomes `to`.
@@ -212,11 +213,11 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 	for item := range deleted {
 		items[item] = true
 	}
-	for item := range inserts {
+	for item := range inserts.items() {
 		items[item] = true
 	}
 	for item := range items {
-		sp, err := renumber(text, idx[item-1], item, deleted[item], inserts[item])
+		sp, err := renumber(text, idx[item-1], item, deleted[item], inserts.pts[item], inserts.ivs[item])
 		if err != nil {
 			return nil, err
 		}
@@ -245,8 +246,8 @@ func Patch(raw []byte, edits []Edit) ([]byte, error) {
 		end = sp.a
 	}
 	pieces = append(pieces, text[:end])
-	for i := len(pieces) - 1; i >= 0; i-- {
-		b.WriteString(pieces[i])
+	for _, piece := range slices.Backward(pieces) {
+		b.WriteString(piece)
 	}
 	out := b.String()
 
@@ -283,7 +284,7 @@ func quote(s string) (string, error) {
 // checkEdited parses both versions and checks that the edit changed what was asked and left the rest alone,
 // and that the tiers it touched are still tiers: intervals in order, none empty or backwards, a boundary
 // the same on both sides, points increasing and inside the file.
-func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]bool, inserts map[int][]newPoint) error {
+func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]bool, inserts plans) error {
 	a, err := Parse(strings.NewReader(before))
 	if err != nil {
 		return err
@@ -303,7 +304,7 @@ func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]boo
 			}
 			continue
 		}
-		if err := checkIntervals(b.Tiers[i], a.Tiers[i], edits, deleted[a.Tiers[i].Item]); err != nil {
+		if err := checkIntervals(b.Tiers[i], a.Tiers[i], edits, deleted[a.Tiers[i].Item], inserts.ivs[a.Tiers[i].Item]); err != nil {
 			return err
 		}
 	}
@@ -311,7 +312,7 @@ func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]boo
 		if !touched[a.PointTiers[i].Item] {
 			continue
 		}
-		if want := len(a.PointTiers[i].Points) - len(deleted[a.PointTiers[i].Item]) + len(inserts[a.PointTiers[i].Item]); len(b.PointTiers[i].Points) != want {
+		if want := len(a.PointTiers[i].Points) - len(deleted[a.PointTiers[i].Item]) + len(inserts.pts[a.PointTiers[i].Item]); len(b.PointTiers[i].Points) != want {
 			return fmt.Errorf("internal: tier %d has %d points after the edit, expected %d", a.PointTiers[i].Item, len(b.PointTiers[i].Points), want)
 		}
 		// Only a moved point is checked for order (and for being inside the file). A tier that was out of order in the
@@ -325,7 +326,7 @@ func checkEdited(before, after string, edits []Edit, deleted map[int]map[int]boo
 			}
 		}
 		// an inserted point is where it was put, and is checked like a moved one
-		for _, np := range inserts[a.PointTiers[i].Item] {
+		for _, np := range inserts.pts[a.PointTiers[i].Item] {
 			found := false
 			for k, p := range b.PointTiers[i].Points {
 				if p.T == np.t && p.Text == np.mark {
@@ -371,17 +372,18 @@ func newPlaces(n int, gone map[int]bool) []int {
 	return at
 }
 
-func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool) error {
+func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool, adds []newInterval) error {
 	where := func(i int) string { return fmt.Sprintf("tier %d (%q), interval %d", t.Item, t.Name, i+1) }
-	if want := len(orig.Intervals) - len(gone); len(t.Intervals) != want {
+	if want := len(orig.Intervals) - len(gone) + len(adds); len(t.Intervals) != want {
 		return fmt.Errorf("internal: tier %d has %d intervals after the edit, expected %d", t.Item, len(t.Intervals), want)
 	}
-	// Where each of the file's intervals is in the edited tier (0-based), or -1 where it was deleted.
-	at := newPlaces(len(orig.Intervals), gone)
+	// Where each of the file's intervals is in the edited tier (0-based) and each inserted one, and where the gaps
+	// left by deleted ones are: the number of intervals that come before the gap.
+	at, addAt, gapAt := finalPlaces(len(orig.Intervals), gone, adds)
 	// which ends of which intervals were edited: a boundary is edited if either side of it was
 	startEdited, endEdited := map[int]bool{}, map[int]bool{}
 	for _, e := range edits {
-		if e.Item != t.Item {
+		if e.Item != t.Item || e.Insert || e.Delete {
 			continue
 		}
 		if e.T0 != nil {
@@ -391,27 +393,18 @@ func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool) error {
 			endEdited[at[e.Index-1]] = true
 		}
 	}
+	// An interval put in is edited at both ends, so each must be the same on both sides.
+	for _, p := range addAt {
+		startEdited[p], endEdited[p] = true, true
+	}
 	// A deletion closes the gap: the boundary where the intervals either side now meet is edited, so it must be
 	// the same on both sides.
-	for k := range gone {
-		before, after := -1, -1
-		for j := k - 2; j >= 0; j-- {
-			if at[j] >= 0 {
-				before = at[j]
-				break
-			}
+	for _, g := range gapAt {
+		if g-1 >= 0 {
+			endEdited[g-1] = true
 		}
-		for j := k; j < len(at); j++ {
-			if at[j] >= 0 {
-				after = at[j]
-				break
-			}
-		}
-		if before >= 0 {
-			endEdited[before] = true
-		}
-		if after >= 0 {
-			startEdited[after] = true
+		if g < len(t.Intervals) {
+			startEdited[g] = true
 		}
 	}
 	n := len(t.Intervals)
@@ -426,6 +419,14 @@ func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool) error {
 				where(i), iv.T1, t.Intervals[i+1].T0)
 		}
 	}
+	// What was put in is where and what it was meant to be: a block spliced in the wrong place, or with its text
+	// quoted wrongly, can still leave a tier whose boundaries meet.
+	for i, a := range adds {
+		got := t.Intervals[addAt[i]]
+		if got.T0 != a.t0 || got.T1 != a.t1 || got.Text != a.text {
+			return fmt.Errorf("internal: the interval put in at %v to %v (%q) is %+v in the result", a.t0, a.t1, a.text, got)
+		}
+	}
 	// The ends of the tier are the file's: not moved here.
 	if t.Intervals[0].T0 != orig.Intervals[0].T0 {
 		return fmt.Errorf("%s starts the tier; its start is the file's and is not moved", where(0))
@@ -434,6 +435,36 @@ func checkIntervals(t, orig Tier, edits []Edit, gone map[int]bool) error {
 		return fmt.Errorf("%s ends the tier; its end is the file's and is not moved", where(n-1))
 	}
 	return nil
+}
+
+// finalPlaces says where things are once the edits are made, counting from 0: each of the file's n intervals (-1 for
+// a deleted one), each inserted one (in the order given, which is the order they are written), and for each deleted
+// interval the number of intervals before the gap it leaves.
+func finalPlaces(n int, gone map[int]bool, adds []newInterval) (at, addAt []int, gapAt map[int]int) {
+	at = make([]int, n)
+	addAt = make([]int, len(adds))
+	gapAt = map[int]int{}
+	pos := 0
+	put := func(anchor int) {
+		for i, a := range adds {
+			if a.anchor == anchor {
+				addAt[i] = pos
+				pos++
+			}
+		}
+	}
+	put(0)
+	for k := 1; k <= n; k++ {
+		if gone[k] {
+			at[k-1] = -1
+			gapAt[k] = pos
+		} else {
+			at[k-1] = pos
+			pos++
+		}
+		put(k)
+	}
+	return at, addAt, gapAt
 }
 
 func checkPoints(t PointTier, xmin, xmax float64, touched map[int]bool) error {

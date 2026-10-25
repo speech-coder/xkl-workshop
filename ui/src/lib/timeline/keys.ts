@@ -444,7 +444,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'Insert',
-		action: 'Add a landmark at the cursor, in the landmark lane being edited (Edit mode); type its name, Esc drops it'
+		action: 'In Edit mode, at the cursor, in the lane being edited: add a landmark, or cut the interval under the cursor in two (the first part keeps its label); type the name, Esc drops it'
 	},
 	{
 		group: 'Annotation',

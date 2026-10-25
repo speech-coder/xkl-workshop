@@ -75,7 +75,8 @@ The underlying commands, if you want one of them on its own:
 ```sh
 # Go orchestrator
 cd api && go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
-cd api && go test ./... && go vet ./... && gofmt -l .
+cd api && go test ./... && go vet ./... && gofmt -l . && go fix -diff ./...   # the last prints nothing when the code is up to date; `go fix ./...` applies it (run it again until it prints nothing)
+cd desktop && go fix -diff -tags desktop,purego ./...   # the desktop shell builds on Linux only for now, so only this tag set can be fixed
 cd api && go generate ./schemas   # copy the generated JSON Schemas into the Go embed (after bun run generate)
 cd api && go test ./e2e           # end to end: builds the binary, runs it as a process, talks HTTP (-short skips the slow one)
 
@@ -193,6 +194,23 @@ keeps `xkl-ws` a pure function of `(uri, analyses, params, range)` — C8 in the
 paths. `corpus.Resolve` follows symlinks and then compares against the root;
 there are tests for all three.
 
+**Go reads and writes JSON with `encoding/json/v2` (W76), and `jsontext` for tokens.**
+Never `encoding/json`. Where v2 differs from what v1 did, the code says what it wants,
+and a test holds it:
+
+- A field set to nothing but not absent (a pointer to `""`, a `0` time, `false`) needs
+  `omitzero`, not `omitempty`: v2's `omitempty` drops a pointer to an empty string, which
+  is a label cleared. `omitempty` is for strings only.
+- Names match exactly (a struct field with no `json:"…"` tag is `"Name"`, not `"name"`).
+- A repeated member, invalid UTF-8 and a lone surrogate are errors. Code that must read
+  such a document in order to *judge* it (`api/schemas`) opts back in with
+  `jsontext.AllowDuplicateNames(true)` / `AllowInvalidUTF8(true)`, explicitly.
+- A nil slice is `[]` and a nil map `{}`; replies sort map keys (`json.Deterministic`).
+- `RawMessage` is `jsontext.Value` (`Clone` it to keep it past the next read); `UseNumber`
+  is the number token's text; `NewDecoder(…).Decode` is `UnmarshalRead`, which also
+  refuses anything after the value; `DisallowUnknownFields` is `RejectUnknownMembers(true)`;
+  `MarshalIndent` is `jsontext.WithIndent`.
+
 ## Storage
 
 > **Partly superseded.** Decisions **W34–W47** (2026-11-01, designs in
@@ -234,7 +252,8 @@ practice.)
    (`a1-branding`, `a2-annotation-schema-package`; `docs/…` for documentation
    only). The steps and their order are in `docs/design/00-plan.md`.
 2. **Build and test locally** before pushing: `go test ./... && go vet ./... &&
-   gofmt -l .` in `api/`, `bun run test && bun run lint` in `ui/`. There is no
+   gofmt -l . && go fix -diff ./...` in `api/` (and `go fix -diff -tags
+   desktop,purego ./...` in `desktop/`; both print nothing when clean), `bun run test && bun run lint` in `ui/`. There is no
    CI yet, so the PR body carries the results.
 3. **Open a PR** into `main` from the pushed branch. The body gives the
    summary, the design documents and W numbers it implements, the test output,

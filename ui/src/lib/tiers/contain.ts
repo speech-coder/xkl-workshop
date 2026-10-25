@@ -75,7 +75,7 @@ export function globToRegExp(pattern: string): RegExp {
 	return new RegExp('^' + out + '$', 'u');
 }
 
-const expand = (tpl: string, groups: string[]) => tpl.replace(/\$([0-9])/g, (_, n) => groups[Number(n)] ?? '');
+export const expand = (tpl: string, groups: string[]) => tpl.replace(/\$([0-9])/g, (_, n) => groups[Number(n)] ?? '');
 
 /**
  * The containment rules over a recording's lanes, as Go's Rules.Check: a child is satisfied when SOME parent lane

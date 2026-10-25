@@ -92,7 +92,7 @@ func TestFailedLaunchesDoNotPinThreads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, l := range strings.Split(string(b), "\n") {
+		for l := range strings.SplitSeq(string(b), "\n") {
 			if n, ok := strings.CutPrefix(l, "Threads:"); ok {
 				v, _ := strconv.Atoi(strings.TrimSpace(n))
 				return v
@@ -102,7 +102,7 @@ func TestFailedLaunchesDoNotPinThreads(t *testing.T) {
 		return 0
 	}
 	before := threads()
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		if _, err := launch("", "/no/such/binary"); err == nil {
 			t.Fatal("launching a binary that does not exist succeeded")
 		}

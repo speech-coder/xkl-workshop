@@ -10,7 +10,7 @@
  *    its place.
  */
 import { DEFAULT_EMPTY_MEANS, emptyName } from './empty';
-import { canDeleteInterval, deleteInterval, deletePoint, inOneStep, liveBoundaries, liveIntervals, type Edits, type FileTier } from './edits';
+import { canDeleteInterval, deleteInterval, deletePoint, inOneStep, intervalAfter, liveBoundaries, liveIntervals, type Edits, type FileTier } from './edits';
 
 export interface DeletePick {
 	item: number;
@@ -134,7 +134,7 @@ export function planDelete(ctx: DeleteContext, picks: readonly DeletePick[]): De
 			for (const l of ctx.linked(tier.item, bound)) {
 				const other = ctx.tiers.find((t) => t.item === l.item);
 				// the interval after a boundary goes (the one before it takes its place)
-				const made = other && intervalTarget(ctx, afterLinked, other, l.bound + 1);
+				const made = other && intervalTarget(ctx, afterLinked, other, intervalAfter(l.bound));
 				if (!other || !made || inPlan.has(key(made)) || plan.linked.some((x) => key(x) === key(made))) continue;
 				plan.linked.push(made);
 				afterLinked = deleteInterval(afterLinked, ctx.source, other, made.index);

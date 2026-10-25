@@ -6,7 +6,7 @@ import (
 )
 
 func TestAFreePortCanBeBoundRightAway(t *testing.T) {
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		port, err := FreePort()
 		if err != nil || port < 1024 || port > 65535 {
 			t.Fatalf("port %d, err %v", port, err)
@@ -22,7 +22,7 @@ func TestAFreePortCanBeBoundRightAway(t *testing.T) {
 func TestFreePortsAreNotAlwaysTheSameOne(t *testing.T) {
 	// "random": a fixed port would be the thing this exists to avoid.
 	seen := map[int]bool{}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		p, _ := FreePort()
 		seen[p] = true
 	}

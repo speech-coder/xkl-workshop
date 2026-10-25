@@ -232,7 +232,7 @@ func TestKeysAreRotatedWhileTheServerRuns(t *testing.T) {
 	}
 	eventually := func(what string, f func() bool) {
 		t.Helper()
-		for i := 0; i < 80; i++ {
+		for range 80 {
 			if f() {
 				return
 			}

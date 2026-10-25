@@ -22,6 +22,7 @@
 	import SearchBar from '$lib/components/SearchBar.svelte';
 	import { findMatches, compile, matchKey, noQuery, position, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
 	import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
+	import { strandRoom } from '$lib/tiers/strand';
 	import { applyDelete, linkedChoices, planDelete, promptFor, type DeleteContext, type DeletePick, type DeletePlan } from '$lib/tiers/remove';
 	import ChoiceDialog from '$lib/components/ChoiceDialog.svelte';
 	import {
@@ -54,6 +55,9 @@
 		nextInsertIndex,
 		nameInserted,
 		cancelInserted,
+		splitInterval,
+		splitProblem,
+		minPieceSeconds,
 		isDeleted,
 		type Ref
 	} from '$lib/tiers/edits';
@@ -448,9 +452,19 @@
 	 * stepping tier. The field is the lane's (TierLane.svelte); what comes back is applied to `edits`, which
 	 * is all that changes until a save.
 	 */
-	function editInterval(id: string) {
+	/**
+	 * The interval or landmark that was just added, while its name is being typed. Escape drops what was just added; on
+	 * anything else (a rename of one added earlier, named or not) it only closes the field. Set where Insert makes one
+	 * and cleared wherever a name field closes or another one is opened by any other way.
+	 */
+	let justAdded: { kind: 'interval' | 'point'; item: number; index: number } | null = null;
+	const isJustAdded = (kind: 'interval' | 'point', ref: { item: number; index: number }) =>
+		justAdded !== null && justAdded.kind === kind && justAdded.item === ref.item && justAdded.index === ref.index;
+
+	function editInterval(id: string, fresh = false) {
 		if (saving) return; // what is being saved is the edits as they were when it began
 		saveNote = null;
+		if (!fresh) justAdded = null;
 		editingId = id;
 	}
 
@@ -481,6 +495,7 @@
 		if (saving) return;
 		editLaneRaw = selectedPoint.item;
 		saveNote = null;
+		justAdded = null; // a name asked for is a rename, not the naming of what was just added
 		editingPoint = true;
 	}
 
@@ -521,7 +536,41 @@
 	function commitLabel(id: string, text: string) {
 		const meta = labelMeta[id];
 		editingId = null;
-		if (meta && !saving) edits = setLabel(edits, meta.ref, meta.original, text);
+		justAdded = null;
+		if (!meta || saving) return;
+		// the name of an interval just cut is part of cutting it
+		edits = meta.ref.index < 0 ? nameInserted(edits, meta.ref, text) : setLabel(edits, meta.ref, meta.original, text);
+	}
+
+	/** Escape on a name: an interval just cut is not cut after all, as for a landmark just added; any other, only closes. */
+	function cancelIntervalName() {
+		const id = editingId;
+		editingId = null;
+		const meta = id ? labelMeta[id] : undefined;
+		const fresh = meta !== undefined && isJustAdded('interval', meta.ref);
+		justAdded = null;
+		if (meta && fresh && !saving) {
+			edits = cancelInserted(edits, meta.ref);
+			selectedRef = null;
+			intervalEnd = null;
+		}
+	}
+
+	/** The name was left as it was (nothing typed, or clicked away from): the interval stays, unlabeled if it was. */
+	function keepIntervalName() {
+		editingId = null;
+		justAdded = null;
+	}
+
+	/** The name could not be typed because the interval is out of view: one just cut stays, unlabeled, and the reader is told. */
+	function intervalNameUnshown() {
+		const id = editingId;
+		editingId = null;
+		const meta = id ? labelMeta[id] : undefined;
+		if (meta && isJustAdded('interval', meta.ref)) {
+			saveNote = { text: 'The interval was cut and has no label: it is out of view; scroll to it, click it and press F2 to name it.', failed: false };
+		}
+		justAdded = null;
 	}
 
 	/** The rules of the level on screen, for what moves with a boundary (null: none loaded, one lane at a time). */
@@ -596,10 +645,11 @@
 		const rate = timeline.sampleRate;
 		const group = [{ item, bound }, ...(alone ? [] : linksFor(item, bound))];
 		const moves = group.flatMap((g) => {
-			const original = set.tiers.find((t) => t.item === g.item)?.intervals[g.bound - 1]?.t1_s;
+			// a boundary made by cutting an interval has no place in the file: where it is now is all it has
+			const original = g.bound < 0 ? 0 : set.tiers.find((t) => t.item === g.item)?.intervals[g.bound - 1]?.t1_s;
 			if (original === undefined) return [];
 			// Back on the file's own sample is no move, and takes the file's own time (not a rounding of it).
-			const t = sample === Math.round(original * rate) ? original : sample / rate;
+			const t = g.bound > 0 && sample === Math.round(original * rate) ? original : sample / rate;
 			return [{ ref: { source: set.source, item: g.item, index: g.bound }, original, t }];
 		});
 		if (moves.length === 0) return;
@@ -653,6 +703,7 @@
 		const set = tierSets[tierSetIndex];
 		const original = index < 0 ? '' : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.text;
 		editingPoint = false;
+		justAdded = null;
 		if (!set || original === undefined || saving) return;
 		const ref = { source: set.source, item, index };
 		edits = index < 0 ? nameInserted(edits, ref, text) : setLabel(edits, ref, original, text);
@@ -661,17 +712,26 @@
 	/** The name could not be typed because the landmark is out of view: one just added stays, as "?", and the reader is told. */
 	function landmarkLabelUnshown() {
 		editingPoint = false;
-		if (selectedPoint && selectedPoint.index < 0) {
+		if (selectedPoint && isJustAdded('point', selectedPoint)) {
 			saveNote = { text: 'The landmark was added as "?", out of view: scroll to it, click it and press F2 to name it.', failed: false };
 		}
+		justAdded = null;
 	}
 
-	/** The name of a landmark just added is dropped (Escape): the landmark goes too. */
+	/** The name was left as it was: the landmark stays. */
+	function keepLandmarkLabel() {
+		editingPoint = false;
+		justAdded = null;
+	}
+
+	/** Escape on a name: a landmark just added is not added after all; any other only closes the field. */
 	function cancelLandmarkLabel() {
 		editingPoint = false;
 		const sel = selectedPoint;
 		const set = tierSets[tierSetIndex];
-		if (sel && set && sel.index < 0 && !saving) {
+		const fresh = sel !== null && isJustAdded('point', sel);
+		justAdded = null;
+		if (sel && set && fresh && !saving) {
 			edits = cancelInserted(edits, { source: set.source, item: sel.item, index: sel.index });
 			selectedPoint = null;
 		}
@@ -881,7 +941,7 @@
 		if (event.altKey) return;
 		if (event.key === 'Insert' && selected && editMode) {
 			event.preventDefault();
-			insertLandmark();
+			insertHere();
 			return;
 		}
 		if (event.key === 'Delete' && selected && editMode) {
@@ -1165,14 +1225,22 @@
 		const set = tierSets[tierSetIndex];
 		if (!set || !timeline.sampleRate) return [];
 		const rate = timeline.sampleRate;
+		// Every lane's intervals that are left (some may be deleted), where each is now, with the label as edited.
+		const lives = new Map(set.tiers.map((t) => [t.item, liveIntervals(edits, set.source, t)]));
+		// What else may hold a landmark, for a boundary that would leave one (tiers/strand.ts): the labelled intervals of
+		// every lane, at the samples the containment rules see them at.
+		const snap = (t: number) => Math.round(t * rate) / rate;
+		const intervalLanes: CLane[] = set.tiers.map((t) => ({
+			name: t.name,
+			items: lives.get(t.item)!.filter((iv) => iv.text.trim() !== '').map((iv) => ({ start: snap(iv.t0), end: snap(iv.t1), label: iv.text }))
+		}));
 		return set.tiers.map((tier) => {
 			const ref = (index: number) => ({ source: set.source, item: tier.item, index });
-			// The intervals that are left (some may be deleted), where each is now, with the label as edited.
-			const live = liveIntervals(edits, set.source, tier);
+			const live = lives.get(tier.item)!;
 			const shown = (iv: { text: string }) => (iv.text.trim() === '' ? emptyName(emptyWord(linkRules, tier.name)) : iv.text.trim());
 			const interval = (iv: (typeof live)[number], j: number) => {
 				const lref = ref(iv.index);
-				const was = tier.intervals[iv.index - 1];
+				const was = iv.index > 0 ? tier.intervals[iv.index - 1] : undefined; // one cut from another is not in the file
 				return {
 					// The file's own numbers: which tier, which interval. A save names them, and unlike a
 					// position in this filtered list they do not move when the empty ones are left out.
@@ -1181,10 +1249,10 @@
 					end_sample: Math.round(iv.t1 * rate),
 					label: iv.text,
 					// Its label changed, or it was made longer by a deletion next to it.
-					edited: isEdited(edits, lref) || iv.t0 !== was.t0_s || iv.t1 !== was.t1_s,
-					// The boundaries at its two ends, by their numbers in the file; none at the tier's own ends.
-					startBound: j > 0 ? iv.index - 1 : null,
-					endBound: j < live.length - 1 ? live[j + 1].index - 1 : null
+					edited: isEdited(edits, lref) || !was || iv.t0 !== was.t0_s || iv.t1 !== was.t1_s,
+					// The boundaries at its two ends, by their numbers; none at the tier's own ends.
+					startBound: iv.startBound,
+					endBound: j < live.length - 1 ? live[j + 1].startBound : null
 				};
 			};
 			return {
@@ -1198,13 +1266,27 @@
 				// intervals either side of it, drawn or not.
 				boundaries: live.slice(1).map((next, j) => {
 					const prev = live[j];
-					const k = next.index - 1;
+					const k = next.startBound as number;
+					const sample = Math.round(prev.t1 * rate);
+					// the neighbours either side, and the landmarks the schema says an interval must hold: the boundary
+					// stops at one rather than leave it outside (tiers/strand.ts)
+					const keep = strandRoom({
+						rules: linkRules,
+						landmarks: landmarkLanes,
+						lanes: intervalLanes,
+						lane: tier.name,
+						prev: { start: snap(prev.t0), end: snap(prev.t1), label: prev.text },
+						next: { start: snap(next.t0), end: snap(next.t1), label: next.text }
+					});
+					const lo = Math.round(prev.t0 * rate) + 1;
+					const hi = Math.round(next.t1 * rate) - 1;
 					return {
 						id: `${set.source}:${tier.item}:b${k}`,
 						bound: k,
-						sample: Math.round(prev.t1 * rate),
-						lo: Math.round(prev.t0 * rate) + 1,
-						hi: Math.round(next.t1 * rate) - 1,
+						sample,
+						// never a room that leaves out the place it is at
+						lo: Math.min(keep ? Math.max(lo, Math.ceil(keep.lo * rate - 1e-6)) : lo, sample),
+						hi: Math.max(keep ? Math.min(hi, Math.floor(keep.hi * rate + 1e-6)) : hi, sample),
 						moved: isMoved(edits, ref(k)),
 						label: `${shown(prev)} and ${shown(next)}`
 					};
@@ -1278,6 +1360,10 @@
 					original: iv.text
 				};
 			});
+			// intervals cut from these and not yet saved: they have no label in the file, and a number below zero
+			for (const c of insertedPoints(edits, set.source, tier.item)) {
+				out[`${set.source}:${tier.item}:${c.index}`] = { ref: { source: set.source, item: tier.item, index: c.index }, original: '' };
+			}
 		}
 		return out;
 	});
@@ -1317,6 +1403,19 @@
 					...insertedPoints(edits, set.source, t.item).map((a) => ({ index: a.index, t_s: a.t, text: a.text, edited: true }))
 				])
 			}));
+	});
+
+	/** The landmark lanes as the containment rules see them: every item a point, where it is now. */
+	let landmarkLanes = $derived.by((): CLane[] => {
+		const rate = timeline.sampleRate;
+		if (!rate) return [];
+		return pointTiers.map((t) => ({
+			name: t.name,
+			items: t.points.map((p) => {
+				const at = Math.round(p.t_s * rate) / rate;
+				return { start: at, end: at, label: p.text, point: true };
+			})
+		}));
 	});
 
 	// Find in the labels. The query, matches and current place are the page's; SearchBar only shows them.
@@ -1494,6 +1593,49 @@
 		};
 	}
 
+	// Insert: in the lane being edited, at the cursor. A landmark lane gets a landmark; an interval lane has the interval
+	// under the cursor cut in two there. The first part keeps its label, the second is new and unlabeled, and its name is
+	// typed straight away (Escape cuts nothing). A place that cannot be cut is refused with the reason. A cut makes a
+	// boundary in this lane only: another lane's boundary at the same instant is not made.
+	function insertHere() {
+		if (pointTiers.some((t) => t.item === editLane)) insertLandmark();
+		else cutIntervalHere();
+	}
+
+	function cutIntervalHere() {
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null) return;
+		const set = tierSets[tierSetIndex];
+		const lane = labelTiers.find((t) => t.item === editLane);
+		const file = set?.tiers.find((t) => t.item === editLane);
+		if (!set || !lane || !file) {
+			saveNote = { text: 'Choose the lane to cut in first (click its name), then put the cursor where the new boundary goes.', failed: false };
+			return;
+		}
+		if (cursorSample === null) {
+			saveNote = { text: 'Click in the waveform to put the cursor where the new boundary goes.', failed: false };
+			return;
+		}
+		const rate = timeline.sampleRate;
+		const t = cursorSample / rate;
+		const minGap = minPieceSeconds(rate); // a part is at least a sample long
+		const cut = splitInterval(edits, set.source, file, t, minGap);
+		if (!cut) {
+			saveNote = { text: `Not cut: ${splitProblem(edits, set.source, file, t, minGap) ?? 'there is nothing to cut here.'}`, failed: true };
+			return;
+		}
+		saveNote = null;
+		edits = cut.edits;
+		const piece = liveIntervals(cut.edits, set.source, file).find((x) => x.index === cut.ref.index);
+		const id = `${set.source}:${file.item}:${cut.ref.index}`;
+		activeTier = lane.name;
+		selectedPoint = null;
+		editingPoint = false;
+		selectedRef = { item: file.item, id };
+		intervalEnd = piece ? { start: cursorSample, end: Math.round(piece.t1 * rate) } : null;
+		justAdded = { kind: 'interval', item: file.item, index: cut.ref.index };
+		editInterval(id, true);
+	}
+
 	// Insert a landmark. In Edit mode, in the landmark lane being edited, at the cursor; its name is typed straight
 	// away (Escape drops the landmark again), and a place the rules forbid is refused with the reason.
 	function insertLandmark() {
@@ -1520,6 +1662,7 @@
 		selectedRef = null;
 		intervalEnd = null;
 		selectedPoint = { item: lane.item, index: ref.index };
+		justAdded = { kind: 'point', item: lane.item, index: ref.index };
 		editingPoint = true;
 	}
 
@@ -1987,7 +2130,8 @@
 						<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
 						<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
 						<button type="button" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
-						<button type="button" onclick={insertLandmark} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add landmark</button>
+						<button type="button" onclick={insertHere} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add landmark</button>
+						<button type="button" onclick={insertHere} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Cut the interval under the cursor in two, in the lane being edited (Insert)' : 'Switch to Edit mode to cut an interval'}>Cut interval</button>
 						<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
 						<span class="status" role="status" class:failed={saveNote?.failed}>
 							{#if editMode && editLane !== null}
@@ -2084,7 +2228,9 @@
 									requestEdit(tier.item, iv.id);
 								}}
 								onEditCommit={(iv, text) => commitLabel(iv.id, text)}
-								onEditCancel={() => (editingId = null)}
+								onEditCancel={cancelIntervalName}
+								onEditKeep={keepIntervalName}
+								onEditUnshown={intervalNameUnshown}
 								boundaries={shownBoundaries(tier)}
 								roomFor={roomOfBoundary(tier.item)}
 								onBoundaryDrag={(bd, sample, alone) => dragBoundary(tier.item, bd, sample, alone)}
@@ -2137,7 +2283,7 @@
 								}}
 								onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
 								onEditCancel={cancelLandmarkLabel}
-								onEditKeep={() => (editingPoint = false)}
+								onEditKeep={keepLandmarkLabel}
 								onEditUnshown={landmarkLabelUnshown}
 							/>
 						{/each}

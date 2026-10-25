@@ -26,7 +26,7 @@ package schemas
 
 import (
 	"embed"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -126,7 +126,7 @@ func parse(raw []byte) (Schema, error) {
 	str := func(key string) string {
 		var v string
 		if r, ok := top[key]; ok {
-			_ = json.Unmarshal(r, &v) // not a string reads as empty, and is refused below
+			_ = json.Unmarshal(r, &v, lenient) // not a string reads as empty, and is refused below
 		}
 		return v
 	}
@@ -140,10 +140,10 @@ func parse(raw []byte) (Schema, error) {
 	}
 	var id string
 	if r, ok := field["const"]; ok {
-		_ = json.Unmarshal(r, &id)
+		_ = json.Unmarshal(r, &id, lenient)
 	}
 	var required []string
-	_ = json.Unmarshal(top["required"], &required)
+	_ = json.Unmarshal(top["required"], &required, lenient)
 	requiresSchema := false
 	for _, name := range required {
 		requiresSchema = requiresSchema || name == "schema"

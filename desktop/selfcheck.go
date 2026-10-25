@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -749,6 +749,11 @@ const selfCheckScript = `
       res.insert_field_open = !!field();
       await typeAndEnter('Q');
       res.insert_one_edit = unsaved() === base + 1 && !field();
+      // F2 and Escape on the name of a landmark added earlier only close the field: they do not take the landmark back
+      key('F2'); await until('insert_rename', () => !!field(), 3000);
+      const renameOpened = !!field() && field().value === 'Q';
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+      res.insert_escape_on_rename = renameOpened && !field() && unsaved() === base + 1;
       key('Insert'); await sleep(300);
       res.insert_refused_here = /landmark here already/.test(stat()) && !field() && unsaved() === base + 1;
       key('z', { ctrlKey: true }); await sleep(300);
@@ -846,6 +851,184 @@ const selfCheckScript = `
       fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // Cutting an interval: Insert in an interval lane being edited, at the cursor, cuts the interval under it in two. The
+    // first part keeps its label; the second is new and unlabeled, shown as a dashed stretch with its name field open.
+    // A place that has a boundary is refused; naming it is part of the same step (one Undo takes both); Escape cuts
+    // nothing; Enter on the name as it opened leaves it unlabeled; saved, the file has one more, the parts meeting.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const field = () => lane('ipa').querySelector('input.label-field');
+      const boxes = () => lane('ipa').querySelectorAll('button.interval').length;
+      const ghosts = () => Array.from(lane('ipa').querySelectorAll('button.interval.empty'));
+      const typeEnter = async (text) => { const f = field(); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); };
+      const counts = (sv) => Object.fromEntries(sv.sets.map(x => [x.source, [(x.tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.length, (x.tiers.find(t => t.name === 'xsampa') || { intervals: [] }).intervals.length]]));
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      const first = Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'))[0];
+      first.click(); await sleep(400);
+      key('Insert'); await sleep(300);
+      res.cut_refused_on_boundary = /boundary here already/.test(stat()) && !field();
+      key('f'); key('f'); key('f'); await sleep(300); // 30 ms into the interval
+      const base = unsaved(), before = boxes();
+      key('Insert');
+      await until('cut_field', () => !!field(), 3000);
+      res.cut_field_open = !!field() && ghosts().length >= 1 && boxes() === before + 1;
+      await typeEnter('zz');
+      res.cut_named_one_edit = unsaved() === base + 1 && !field() && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz');
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cut_one_undo = unsaved() === base && boxes() === before;
+      key('z', { ctrlKey: true, shiftKey: true }); await sleep(300);
+      res.cut_redo = unsaved() === base + 1 && boxes() === before + 1;
+      // F2 and Escape on the name of an interval cut earlier only close the field: the cut stays
+      Array.from(lane('ipa').querySelectorAll('button.interval')).find(b => b.textContent.trim() === 'zz').click(); await sleep(300);
+      key('F2'); await until('cut_rename', () => !!field(), 3000);
+      const cutRenameOpened = !!field() && field().value === 'zz';
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+      res.cut_escape_on_rename = cutRenameOpened && !field() && unsaved() === base + 1 && boxes() === before + 1 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz');
+      // Escape: nothing is cut
+      key('f'); key('f'); await sleep(200);
+      key('Insert'); await until('cut_field2', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+      res.cut_escape_cuts_nothing = unsaved() === base + 1 && boxes() === before + 1 && !field();
+      // the name as it opened: the interval stays, unlabeled
+      key('f'); key('f'); await sleep(200);
+      key('Insert'); await until('cut_field3', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300);
+      res.cut_unlabeled_kept = unsaved() === base + 2 && boxes() === before + 2 && ghosts().length >= 1 && !field();
+      // and F2 then Escape on that one, still unlabeled, leaves it too
+      ghosts()[0].click(); await sleep(300);
+      key('F2'); await until('cut_rename2', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+      res.cut_escape_on_unlabeled = !field() && unsaved() === base + 2 && boxes() === before + 2;
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cut_unlabeled_kept = res.cut_unlabeled_kept && unsaved() === base + 1;
+      // saved: the file has one more, and the parts meet
+      const recName = document.querySelector('header select').value;
+      const filesBefore = counts(await (await fetch('/api/tiers/' + recName)).json());
+      key('s', { ctrlKey: true });
+      await until('cut_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
+      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
+      await until('cut_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
+      await sleep(600);
+      const served = await (await fetch('/api/tiers/' + recName)).json();
+      const now = counts(served);
+      const src2 = Object.keys(now).find(k => filesBefore[k] && now[k][0] === filesBefore[k][0] + 1 && now[k][1] === filesBefore[k][1]);
+      const iv = src2 ? served.sets.find(x => x.source === src2).tiers.find(t => t.name === 'ipa').intervals : [];
+      res.cut_saved = !!src2 && iv.some(x => x.text === 'zz') && iv.every((x, i) => i === 0 || x.t0_s === iv[i - 1].t1_s);
+      // leave a landmark selected, in its lane, as the next check expects
+      key('f', { ctrlKey: true });
+      await until('cut_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select'); sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // A boundary stops at a landmark rather than leave it outside the interval the schema says must hold it: with the
+    // interval after the boundary unlabeled (it cannot take the landmark), the end of the interval that holds the
+    // landmark may not go before it. Labelled again, it can.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const ivs = () => Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'));
+      const rectOf = (el) => el.getBoundingClientRect();
+      const field = () => lane('ipa').querySelector('input.label-field');
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      // a landmark, selected with the find bar, and where it is
+      key('f', { ctrlKey: true });
+      await until('strand_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select'); sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      const want = { Aa: false, Whole: false, '.*': true };
+      Array.from(document.querySelectorAll('[role=search] button.toggle')).forEach(b => { if ((b.getAttribute('aria-pressed') === 'true') !== want[b.textContent.trim()]) b.click(); });
+      fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
+      const lmH = q('.pointlane[data-tier=LM] .handle');
+      const lmMs = parseFloat(lmH.getAttribute('aria-valuetext'));
+      const lmX = rectOf(lmH).left + rectOf(lmH).width / 2;
+      const holder = () => ivs().find(b => rectOf(b).left <= lmX && lmX < rectOf(b).right);
+      const after = (b) => ivs().find(o => Math.abs(rectOf(o).left - rectOf(b).right) < 1.5);
+      const endHandle = (b) => Array.from(lane('ipa').querySelectorAll('.boundary[role=slider]')).find(h => Math.abs(rectOf(h).left + rectOf(h).width / 2 - rectOf(b).right) < 3);
+      const base = unsaved();
+      holder().click(); await sleep(300);
+      const lowBefore = Number(endHandle(holder()).getAttribute('aria-valuemin'));
+      // the interval after is made unlabeled: it can no longer take the landmark
+      after(holder()).click(); await sleep(300);
+      key('F2'); await until('strand_field', () => !!field(), 3000);
+      field().value = ''; field().dispatchEvent(new Event('input', { bubbles: true }));
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      holder().click(); await sleep(300);
+      const h = endHandle(holder());
+      const lowAfter = Number(h.getAttribute('aria-valuemin'));
+      res.strand_room = lowAfter > lowBefore && Math.abs(lowAfter - lmMs) <= 1.5;
+      // dragged past it, the boundary stops at the landmark (as at any limit)
+      const hr = rectOf(h), x0 = hr.left + hr.width / 2;
+      const nowBefore = Number(h.getAttribute('aria-valuenow'));
+      fire(h, 'pointerdown', x0); fire(h, 'pointermove', lmX - 60); await sleep(200); fire(h, 'pointerup', lmX - 60); await sleep(400);
+      const nowAfter = Number(h.getAttribute('aria-valuenow'));
+      res.strand_stops_at_landmark = nowAfter < nowBefore && Math.abs(nowAfter - lmMs) <= 1.5;
+      // put everything back: the room is the neighbours' again
+      for (let i = 0; i < 6 && unsaved() > base; i++) { key('z', { ctrlKey: true }); await sleep(250); }
+      holder().click(); await sleep(300);
+      res.strand_room_back = unsaved() === base && Number(endHandle(holder()).getAttribute('aria-valuemin')) === lowBefore;
+      // and the other way: with the interval BEFORE the holder unlabeled, the start of the holder may not go past the landmark
+      const before = (b) => ivs().find(o => Math.abs(rectOf(o).right - rectOf(b).left) < 1.5);
+      const startHandle = (b) => Array.from(lane('ipa').querySelectorAll('.boundary[role=slider]')).find(hh => Math.abs(rectOf(hh).left + rectOf(hh).width / 2 - rectOf(b).left) < 3);
+      let startOk = false;
+      if (holder() && before(holder())) {
+        holder().click(); await sleep(300);
+        const highBefore = Number(startHandle(holder()).getAttribute('aria-valuemax'));
+        before(holder()).click(); await sleep(300);
+        key('F2'); await until('strand_field2', () => !!field(), 3000);
+        field().value = ''; field().dispatchEvent(new Event('input', { bubbles: true }));
+        field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+        holder().click(); await sleep(300);
+        const highAfter = Number(startHandle(holder()).getAttribute('aria-valuemax'));
+        startOk = highAfter < highBefore && Math.abs(highAfter - lmMs) <= 1.5;
+        for (let i = 0; i < 4 && unsaved() > base; i++) { key('z', { ctrlKey: true }); await sleep(250); }
+        holder().click(); await sleep(300);
+        startOk = startOk && unsaved() === base && Number(startHandle(holder()).getAttribute('aria-valuemax')) === highBefore;
+      }
+      res.strand_other_way = startOk;
+      // a lane the rule also names may hold the landmark: in xsampa (named by "[ix]*", with ipa, which holds it), the
+      // same unlabeled neighbour limits nothing, because the landmark is not stranded
+      const xs = () => Array.from(lane('xsampa').querySelectorAll('button.interval:not(.empty)'));
+      const xHolder = () => xs().find(b => rectOf(b).left <= lmX && lmX < rectOf(b).right);
+      const xAfter = (b) => xs().find(o => Math.abs(rectOf(o).left - rectOf(b).right) < 1.5);
+      const xEnd = (b) => Array.from(lane('xsampa').querySelectorAll('.boundary[role=slider]')).find(hh => Math.abs(rectOf(hh).left + rectOf(hh).width / 2 - rectOf(b).right) < 3);
+      const xField = () => lane('xsampa').querySelector('input.label-field');
+      let heldOk = false;
+      if (xHolder() && xAfter(xHolder())) {
+        xHolder().click(); await sleep(300);
+        const lowX0 = Number(xEnd(xHolder()).getAttribute('aria-valuemin'));
+        xAfter(xHolder()).click(); await sleep(300);
+        key('F2'); await until('strand_xfield', () => !!xField(), 3000);
+        xField().value = ''; xField().dispatchEvent(new Event('input', { bubbles: true }));
+        xField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+        xHolder().click(); await sleep(300);
+        const lowX1 = Number(xEnd(xHolder()).getAttribute('aria-valuemin'));
+        heldOk = lowX1 === lowX0 && lowX0 < lmMs - 1.5;
+        for (let i = 0; i < 4 && unsaved() > base; i++) { key('z', { ctrlKey: true }); await sleep(250); }
+        heldOk = heldOk && unsaved() === base;
+      }
+      res.strand_held_elsewhere = heldOk;
+      // leave a landmark selected, in its lane, as the next check expects
+      key('f', { ctrlKey: true });
+      await until('strand_bar2', () => !!q('[role=search]'), 3000);
+      const fb2 = q('[role=search] input.text:not(.with)');
+      fb2.value = '.'; fb2.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
     }
     // Closing the window with an edit not saved: the shell refuses, the page asks; "Keep editing" leaves the
     // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window

@@ -3,6 +3,7 @@ package server
 import (
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -56,9 +57,7 @@ var bearer = map[string]string{"Authorization": "Bearer " + secret}
 
 func with(base map[string]string, kv ...string) map[string]string {
 	m := map[string]string{}
-	for k, v := range base {
-		m[k] = v
-	}
+	maps.Copy(m, base)
 	for i := 0; i+1 < len(kv); i += 2 {
 		m[kv[i]] = kv[i+1]
 	}

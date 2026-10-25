@@ -138,8 +138,7 @@ func Parse(data []byte, source string) (*Schema, error) {
 		return nil, &Error{Source: source, Err: err}
 	}
 	if err := s.Validate(); err != nil {
-		var ke *keyError
-		if errors.As(err, &ke) {
+		if ke, ok := errors.AsType[*keyError](err); ok {
 			return nil, &Error{Source: source, Key: ke.key, Err: ke.err}
 		}
 		return nil, &Error{Source: source, Err: err}

@@ -793,7 +793,7 @@ func TestS3ASmallPutDoesNotAllocateAWholePart(t *testing.T) {
 	f := s3fake.New(t)
 	s := storeFor(t, f, MaxS3PartSize) // the largest part size there is
 	got := bytesAllocated(func() {
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if _, err := s.Put(context.Background(), fmt.Sprintf("k/%d", i), strings.NewReader(strings.Repeat("x", 200))); err != nil {
 				t.Fatal(err)
 			}

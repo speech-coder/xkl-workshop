@@ -24,7 +24,7 @@ type item struct {
 	Kind     string    `json:"kind"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
-	Rev      int64     `json:"rev,omitempty"`
+	Rev      int64     `json:"rev,omitzero"`
 	SHA256   string    `json:"sha256,omitempty"`
 }
 
@@ -102,7 +102,7 @@ func (a *ObjectAPI) changes(c call) {
 	}
 	out := make([]change, 0, len(es))
 	for _, e := range es {
-		out = append(out, change{Seq: e.Seq, Deleted: e.Deleted, item: item{Key: c.rel(e.Key), Kind: string(e.Kind), Size: e.Size, Modified: e.Modified, Rev: e.Rev, SHA256: e.SHA256}})
+		out = append(out, change{Seq: e.Seq, Deleted: e.Deleted, Key: c.rel(e.Key), Kind: string(e.Kind), Size: e.Size, Modified: e.Modified, Rev: e.Rev, SHA256: e.SHA256})
 	}
 	writeJSON(c.w, http.StatusOK, map[string]any{"epoch": a.cat.Epoch(), "changes": out, "cursor": cursor, "more": more})
 }

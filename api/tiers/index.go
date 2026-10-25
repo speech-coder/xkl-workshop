@@ -44,8 +44,8 @@ func index(s string) ([]itemIndex, error) {
 		lead := len(line) - len(strings.TrimLeft(line, " \t\r\f\v"))
 
 		key, hasEq := "", false
-		if i := strings.IndexByte(trimmed, '='); i >= 0 {
-			key, hasEq = strings.TrimSpace(trimmed[:i]), true
+		if before, _, ok := strings.Cut(trimmed, "="); ok {
+			key, hasEq = strings.TrimSpace(before), true
 		}
 
 		// valueStart: the first byte after "=" and its spaces.

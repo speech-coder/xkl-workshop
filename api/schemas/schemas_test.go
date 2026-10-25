@@ -2,7 +2,7 @@ package schemas
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -32,7 +32,7 @@ func TestBuiltinHasTheStartingSet(t *testing.T) {
 		if s.ID != id || s.Title == "" || !strings.HasSuffix(s.URI, "/"+id) {
 			t.Errorf("%s: %+v", id, Schema{ID: s.ID, URI: s.URI, Title: s.Title})
 		}
-		if !json.Valid(s.JSON) {
+		if !jsontext.Value(s.JSON).IsValid() {
 			t.Errorf("%s: JSON is not valid", id)
 		}
 	}

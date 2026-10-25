@@ -129,8 +129,8 @@ func (p *prefixed) List(ctx context.Context, prefix string) ([]Info, error) {
 	l, err := p.Store.List(ctx, full)
 	var out []Info
 	for _, i := range l {
-		if strings.HasPrefix(i.Key, p.prefix) {
-			i.Key = strings.TrimPrefix(i.Key, p.prefix)
+		if after, ok := strings.CutPrefix(i.Key, p.prefix); ok {
+			i.Key = after
 			out = append(out, i)
 		}
 	}

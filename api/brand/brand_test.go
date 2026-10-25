@@ -37,7 +37,7 @@ func TestDataDirFollowsEachSystemsConvention(t *testing.T) {
 		}
 	}
 	// "mxklab" contains "xklab", so the old names are looked for as whole path segments.
-	for _, seg := range strings.Split(DataDir("linux", "", "/h", ""), "/") {
+	for seg := range strings.SplitSeq(DataDir("linux", "", "/h", ""), "/") {
 		if seg == "xkl-workshop" || seg == "xklab" {
 			t.Errorf("the folder still carries the old name %q", seg)
 		}

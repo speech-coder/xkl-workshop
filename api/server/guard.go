@@ -189,7 +189,7 @@ func launchToken(raw string) (token, rest string, found bool) {
 		return "", "", false
 	}
 	var keep []string
-	for _, part := range strings.Split(raw, "&") {
+	for part := range strings.SplitSeq(raw, "&") {
 		name, value, _ := strings.Cut(part, "=")
 		if name == "token" {
 			if !found {
@@ -313,7 +313,7 @@ func GuardFromConfig(cfg config.Config, getenv func(string) string, log *slog.Lo
 		return nil, err
 	}
 	origins := append([]string(nil), cfg.Desktop.AllowedOrigins...)
-	for _, o := range strings.Split(getenv("XKL_ALLOWED_ORIGINS"), ",") {
+	for o := range strings.SplitSeq(getenv("XKL_ALLOWED_ORIGINS"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			origins = append(origins, o)
 		}

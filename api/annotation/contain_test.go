@@ -1,7 +1,8 @@
 package annotation
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"path"
 	"strings"
@@ -24,7 +25,7 @@ func TestContainmentCasesSharedWithThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []map[string]json.RawMessage
+	var cases []map[string]jsontext.Value
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
