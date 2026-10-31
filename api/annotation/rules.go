@@ -15,6 +15,7 @@ var defaultsYAML []byte
 type Rules struct {
 	SameInstantMs    float64
 	MinIntervalSamps int
+	NestingCheck     string // Advice or Enforced
 	InferNesting     bool
 	InferMinShare    float64
 	Nests            []Nest
@@ -43,6 +44,9 @@ func (r Rules) With(s *Schema) (Rules, error) {
 	}
 	if s.MinIntervalSamps != nil {
 		r.MinIntervalSamps = *s.MinIntervalSamps
+	}
+	if s.NestingCheck != nil {
+		r.NestingCheck = *s.NestingCheck
 	}
 	if s.OverflowLanes != nil {
 		re, err := regexp.Compile(*s.OverflowLanes)

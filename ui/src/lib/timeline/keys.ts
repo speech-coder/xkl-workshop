@@ -443,8 +443,32 @@ export const BINDINGS: Binding[] = [
 	{
 		group: 'Annotation',
 		keys: [],
+		display: 'F8 / Shift+F8',
+		action: 'Go to the next / previous place where nested lanes disagree (a word boundary with no phone boundary of its lane near it); the Nesting button above the lanes lists them'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
 		display: 'Insert',
-		action: 'In Edit mode, at the cursor, in the lane being edited: add a landmark, or cut the interval under the cursor in two (the first part keeps its label); type the name, Esc drops it'
+		action: 'In Edit mode, at the cursor, in the lane being edited: add a landmark, or split the interval under the cursor in two (the first part keeps its label); type the name, Esc drops it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+C / Ctrl+V',
+		action: 'Copy the selected label or landmark; paste in Edit mode into the lane being edited: a landmark at the cursor, an interval into the selected one (a labelled one takes the label; one with no label takes the label and the copied length)'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+X',
+		action: 'Cut the selected label or landmark in Edit mode, in the lane being edited: a label is copied and cleared (the interval stays, with no label); a landmark is copied and deleted; Ctrl+V pastes it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+J',
+		action: 'Merge the selected interval with the one after it, in Edit mode (the boundary between them goes; if both are labelled and differ you choose which label is kept)'
 	},
 	{
 		group: 'Annotation',

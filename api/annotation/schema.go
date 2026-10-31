@@ -18,6 +18,12 @@ import (
 // change without an old file being misread.
 const Version = 1
 
+// The two ways a check of the schema can be held to: said, or asked about before saving.
+const (
+	Advice   = "advice"
+	Enforced = "enforced"
+)
+
 // Limits that keep a typo from becoming a behaviour: a tolerance of 5 s would link every boundary.
 const (
 	MaxSameInstantMs = 50
@@ -33,6 +39,9 @@ type Schema struct {
 	SameInstantMs    *float64 `yaml:"same_instant_ms"`
 	MinIntervalSamps *int     `yaml:"min_interval_samples"`
 	OverflowLanes    *string  `yaml:"overflow_lanes"`
+	// NestingCheck says how a place where nested lanes disagree is treated: Advice (the default) lists it, and Enforced
+	// asks before a file with one is saved. Neither moves anything: boundaries are linked by W58 as before.
+	NestingCheck *string `yaml:"nesting_check"`
 
 	Infer    *Infer     `yaml:"infer"`
 	Nests    []Nest     `yaml:"nests"`
@@ -202,6 +211,9 @@ func (s *Schema) Validate() error {
 	}
 	if v := s.MinIntervalSamps; v != nil && (*v < 1 || *v > MaxMinInterval) {
 		return bad("min_interval_samples", "is %d; it must be at least 1 (an interval cannot be empty) and at most %d", *v, MaxMinInterval)
+	}
+	if v := s.NestingCheck; v != nil && *v != Advice && *v != Enforced {
+		return bad("nesting_check", "is %q; it is %q (lists where nested lanes disagree) or %q (and asks before saving a file that has one)", *v, Advice, Enforced)
 	}
 	if v := s.OverflowLanes; v != nil {
 		re, err := regexp.Compile(*v)

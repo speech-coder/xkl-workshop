@@ -173,6 +173,16 @@ func run() error {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})
+		// The corpus's schema as a person would write it between two looks at a recording (the page reads the rules again
+		// when it loads a recording's tiers).
+		mux.HandleFunc("POST /__check/schema", func(w http.ResponseWriter, r *http.Request) {
+			body, rerr := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			if rerr != nil || os.WriteFile(filepath.Join(cfg.Corpus, "schema.yaml"), body, 0o600) != nil {
+				http.Error(w, "could not write the schema", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
 		// The page asks for the window to be closed the way the X does, to see the question and what comes of the answer.
 		mux.HandleFunc("POST /__check/close", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)

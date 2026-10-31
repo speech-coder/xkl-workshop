@@ -221,3 +221,42 @@ func TestWhatAnEmptyIntervalMeansReachesThePage(t *testing.T) {
 		t.Errorf("%s", w.Body)
 	}
 }
+
+func TestTheNestingRulesReachThePage(t *testing.T) {
+	root, srv := saveSetup(t)
+	yaml := "schema: 1\nnesting_check: enforced\ninfer: {nesting: false, min_share: 0.9}\nnests:\n  - {parent: words, child: 'phon*'}\nsiblings:\n  - [ipa, xsampa]\n"
+	if err := os.WriteFile(filepath.Join(root, "schema.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	var got struct {
+		Rules *struct {
+			NestingCheck string `json:"nesting_check"`
+			Nests        []struct {
+				Parent string `json:"parent"`
+				Child  string `json:"child"`
+			} `json:"nests"`
+			Siblings [][]string `json:"siblings"`
+			Infer    struct {
+				Nesting  bool    `json:"nesting"`
+				MinShare float64 `json:"min_share"`
+			} `json:"infer"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Rules == nil {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	r := got.Rules
+	if r.NestingCheck != "enforced" || len(r.Nests) != 1 || r.Nests[0].Parent != "words" || r.Nests[0].Child != "phon*" ||
+		len(r.Siblings) != 1 || len(r.Siblings[0]) != 2 || r.Infer.Nesting || r.Infer.MinShare != 0.9 {
+		t.Errorf("%+v", r)
+	}
+	// nothing said: the defaults, and lists that are empty, not null
+	_ = os.Remove(filepath.Join(root, "schema.yaml"))
+	w = hit(srv.Routes(), "GET", "/api/tiers/a", nil)
+	for _, want := range []string{`"nesting_check":"advice"`, `"nests":[]`, `"siblings":[]`, `"nesting":true`, `"min_share":0.8`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("no %s in %s", want, w.Body)
+		}
+	}
+}

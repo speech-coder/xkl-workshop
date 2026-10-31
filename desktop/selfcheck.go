@@ -852,6 +852,157 @@ const selfCheckScript = `
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
     }
+    // Copy and paste (Ctrl+C, Ctrl+V; Edit mode): an interval's label and length, and a landmark's label. A labelled
+    // interval takes only the label; one with no label takes the label and the copied length (the rest is left
+    // unlabeled); a landmark goes in at the cursor, and not where there is one. Each is one step to undo. The cursor is
+    // put back where it was: the checks after this one count on it.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const all = () => Array.from(lane('ipa').querySelectorAll('button.interval'));
+      const labelled = () => all().filter(b => !b.classList.contains('empty'));
+      const ghosts = () => all().filter(b => b.classList.contains('empty'));
+      const field = () => lane('ipa').querySelector('input.label-field');
+      const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => b.textContent.trim() === t);
+      const left = (b) => b.getBoundingClientRect().left, width = (b) => b.getBoundingClientRect().width;
+      const cur = () => parseFloat(((q('.timelane .value') || {}).textContent) || 'NaN');
+      const goTo = async (ms) => { for (let i = 0; i < 300 && !(Math.abs(cur() - ms) < 5); i++) { const d = ms - cur(); key(d > 0 ? (d >= 50 ? 'F' : 'f') : (d <= -50 ? 'B' : 'b')); await sleep(25); } };
+      const wasEditing = /Editing/.test(stat());
+      if (!wasEditing) q('.toolbar button.mode').click();
+      await sleep(300);
+      const cursor0 = cur();
+      const base = unsaved(), n0 = all().length;
+      res.cp_buttons = !!btn('Copy') && !!btn('Paste') && btn('Paste').disabled === true;
+      // the interval under the cursor, cut 30 ms in, the new part left unlabeled: a short labelled interval and a long ghost
+      labelled()[0].click(); await sleep(300);
+      await goTo(530); // 30 ms into the long interval that runs from 0.5 s
+      key('Insert'); await until('cp_field', () => !!field(), 3000);
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      const short = labelled().sort((a, b) => width(a) - width(b))[0];
+      const label0 = short.textContent.trim(), copiedW = width(short);
+      short.click(); await sleep(300);
+      key('c', { ctrlKey: true }); await sleep(300);
+      res.cp_copied = /Copied/.test(stat()) && btn('Paste').disabled === false && unsaved() === base + 1 && width(short) < 40;
+      const ghost = ghosts()[0], ghostLeft = left(ghost), ghostW = width(ghost);
+      ghost.click(); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(500);
+      res.cp_into_unlabeled = /Pasted/.test(stat()) && all().length === n0 + 2 && labelled().some(b => b !== short && b.textContent.trim() === label0 && Math.abs(left(b) - ghostLeft) < 2 && Math.abs(width(b) - copiedW) < 1.5) && ghosts().length === 1 && Math.abs(left(ghosts()[0]) - (ghostLeft + copiedW)) < 2 && Math.abs(width(ghosts()[0]) - (ghostW - copiedW)) < 2;
+      // the same label again into the interval that has it: nothing is pasted, nothing to undo
+      const pasted = labelled().find(b => b !== short && b.textContent.trim() === label0 && Math.abs(left(b) - ghostLeft) < 2);
+      const u1 = unsaved();
+      pasted.click(); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(400);
+      res.cp_same_label = /already labelled/.test(stat()) && !/Pasted/.test(stat()) && unsaved() === u1;
+      // into one with a label: the label only, the length stays
+      const target = labelled().find(b => b !== short && b.textContent.trim() !== label0 && width(b) > 200);
+      const tw = width(target), tl = left(target), tname = target.textContent.trim();
+      target.click(); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(500);
+      res.cp_into_labelled = all().length === n0 + 2 && labelled().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5 && b.textContent.trim() === label0) && tname !== label0;
+      key('z', { ctrlKey: true }); await sleep(300);
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cp_ghost_back = all().length === n0 + 1 && ghosts().length === 1 && Math.abs(width(ghosts()[0]) - ghostW) < 2 && unsaved() === base + 1;
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cp_undone = all().length === n0 && ghosts().length === 0 && unsaved() === base;
+      // a landmark: copied, refused where one is, pasted at the cursor
+      key('f', { ctrlKey: true });
+      await until('cp_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select');
+      const sb0 = sb.value, fb0 = fb.value;
+      sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = 'V'; // a literal search: the bar's options are left as they were
+      fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
+      const h = () => q('.pointlane[data-tier=LM] .handle');
+      const at0 = parseFloat(h().getAttribute('aria-valuetext')), name0 = h().getAttribute('aria-label');
+      key('c', { ctrlKey: true }); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(300);
+      res.cp_point_refused_here = /landmark here already/.test(stat()) && unsaved() === base;
+      key('f'); key('f'); key('f'); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(500);
+      res.cp_point_pasted = unsaved() === base + 1 && !!h() && Math.abs(parseFloat(h().getAttribute('aria-valuetext')) - (at0 + 30)) <= 1.5 && h().getAttribute('aria-label') === name0;
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cp_point_undone = unsaved() === base;
+      await goTo(cursor0);
+      res.cp_cursor_back = Math.abs(cur() - cursor0) < 5;
+      // leave the page as it was found: the bar's kind and text, and the mode
+      key('f', { ctrlKey: true });
+      await until('cp_bar2', () => !!q('[role=search]'), 3000);
+      const fb2 = q('[role=search] input.text:not(.with)'), sb2 = q('[role=search] select');
+      sb2.value = sb0; sb2.dispatchEvent(new Event('change', { bubbles: true }));
+      fb2.value = fb0; fb2.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
+      if (!wasEditing) { q('.toolbar button.mode').click(); await sleep(300); }
+    }
+    // Cut (Ctrl+X; Edit mode): an interval's label goes to the clipboard and the interval stays, with no label; a
+    // landmark goes to the clipboard and is deleted. One step each; Undo gives it back, and pasting puts it again.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const all = () => Array.from(lane('ipa').querySelectorAll('button.interval'));
+      const labelled = () => all().filter(b => !b.classList.contains('empty'));
+      const ghosts = () => all().filter(b => b.classList.contains('empty'));
+      const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => b.textContent.trim() === t);
+      const left = (b) => b.getBoundingClientRect().left, width = (b) => b.getBoundingClientRect().width;
+      const cur = () => parseFloat(((q('.timelane .value') || {}).textContent) || 'NaN');
+      const goTo = async (ms) => { for (let i = 0; i < 300 && !(Math.abs(cur() - ms) < 5); i++) { const d = ms - cur(); key(d > 0 ? (d >= 50 ? 'F' : 'f') : (d <= -50 ? 'B' : 'b')); await sleep(25); } };
+      const cursor0 = cur();
+      const wasEditing = /Editing/.test(stat());
+      if (!wasEditing) q('.toolbar button.mode').click();
+      await sleep(300);
+      const base = unsaved(), n0 = all().length, g0 = ghosts().length;
+      const target = labelled().find(b => width(b) > 200);
+      const tl = left(target), tw = width(target), tname = target.textContent.trim();
+      target.click(); await sleep(300);
+      res.cx_button = !!btn('Cut') && btn('Cut').disabled === false && !!btn('Add') && !btn('Add landmark');
+      key('x', { ctrlKey: true }); await sleep(500);
+      res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5) && btn('Paste').disabled === false;
+      // pasted back into the stretch it left
+      const hole = ghosts().find(b => Math.abs(left(b) - tl) < 2);
+      hole.click(); await sleep(300);
+      key('v', { ctrlKey: true }); await sleep(500);
+      res.cx_pasted_back = ghosts().length === g0 && labelled().some(b => Math.abs(left(b) - tl) < 2 && b.textContent.trim() === tname) && all().length === n0;
+      key('z', { ctrlKey: true }); await sleep(300);
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cx_interval_undone = unsaved() === base && ghosts().length === g0 && labelled().some(b => Math.abs(left(b) - tl) < 2 && b.textContent.trim() === tname);
+      // a landmark: found with the bar, cut, and brought back by Undo
+      key('f', { ctrlKey: true });
+      await until('cut_bar', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select');
+      const sb0 = sb.value, fb0 = fb.value;
+      sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = 'V'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
+      const h = () => q('.pointlane[data-tier=LM] .handle');
+      const at0 = h() && h().getAttribute('aria-valuetext');
+      key('x', { ctrlKey: true }); await sleep(500);
+      res.cx_point = !!at0 && /Cut the landmark/.test(stat()) && unsaved() === base + 1 && !h();
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.cx_point_undone = unsaved() === base;
+      // leave a landmark selected and the bar and mode as they were found
+      key('f', { ctrlKey: true });
+      await until('cut_bar2', () => !!q('[role=search]'), 3000);
+      const fb2 = q('[role=search] input.text:not(.with)'), sb2 = q('[role=search] select');
+      sb2.value = 'LM'; sb2.dispatchEvent(new Event('change', { bubbles: true }));
+      fb2.value = '.'; fb2.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      sb2.value = sb0; sb2.dispatchEvent(new Event('change', { bubbles: true }));
+      fb2.value = fb0; fb2.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
+      await goTo(cursor0);
+      res.cx_cursor_back = Math.abs(cur() - cursor0) < 5;
+      if (!wasEditing) { q('.toolbar button.mode').click(); await sleep(300); }
+    }
     // Cutting an interval: Insert in an interval lane being edited, at the cursor, cuts the interval under it in two. The
     // first part keeps its label; the second is new and unlabeled, shown as a dashed stretch with its name field open.
     // A place that has a boundary is refused; naming it is part of the same step (one Undo takes both); Escape cuts
@@ -928,6 +1079,47 @@ const selfCheckScript = `
       fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // Merging: the selected interval with the one after it (Ctrl+J or the Merge button, Edit mode). With two labels that
+    // differ the reader is asked which is kept; one step to undo; Cancel changes nothing; the last interval has none after.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const all = () => Array.from(lane('ipa').querySelectorAll('button.interval'));
+      const dlg = () => q('dialog[open]');
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => b.textContent.trim() === t);
+      res.merge_buttons = !!btn('Split') && !!btn('Merge') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
+      const base = unsaved(), before = all().length;
+      const [a, b] = all(); const ta = a.textContent.trim(), tb = b.textContent.trim();
+      a.click(); await sleep(300);
+      key('j', { ctrlKey: true }); await until('merge_dialog', () => !!dlg(), 3000);
+      res.merge_asks_which = !!dlg() && ta !== tb && dlg().textContent.includes(ta) && dlg().textContent.includes(tb) && unsaved() === base && all().length === before;
+      dlg().querySelector('[data-choice=cancel]').click(); await sleep(300);
+      res.merge_cancel_changes_nothing = !dlg() && unsaved() === base && all().length === before;
+      all()[0].click(); await sleep(300);
+      key('j', { ctrlKey: true }); await until('merge_dialog2', () => !!dlg(), 3000);
+      dlg().querySelector('[data-choice=join]').click(); await sleep(400);
+      res.merge_joined = all().length === before - 1 && unsaved() > base && all()[0].textContent.trim() === ta + ' ' + tb;
+      key('z', { ctrlKey: true }); await sleep(300);
+      res.merge_one_undo = all().length === before && unsaved() === base && all()[0].textContent.trim() === ta && all()[1].textContent.trim() === tb;
+      key('z', { ctrlKey: true, shiftKey: true }); await sleep(300);
+      res.merge_redo = all().length === before - 1 && all()[0].textContent.trim() === ta + ' ' + tb;
+      key('z', { ctrlKey: true }); await sleep(300);
+      // while the question is open the page's shortcuts wait: a redo behind it changes nothing
+      all()[0].click(); await sleep(300);
+      key('j', { ctrlKey: true }); await until('merge_dialog3', () => !!dlg(), 3000);
+      key('z', { ctrlKey: true, shiftKey: true }); key('j', { ctrlKey: true }); await sleep(400);
+      res.merge_modal_isolated = !!dlg() && all().length === before && unsaved() === base;
+      dlg().querySelector('[data-choice=cancel]').click(); await sleep(300);
+      // the last interval has no interval after it
+      const last = all()[all().length - 1]; last.click(); await sleep(300);
+      key('j', { ctrlKey: true }); await sleep(300);
+      res.merge_last_refused = !dlg() && /no interval after/.test(stat()) && all().length === before && unsaved() === base;
     }
     // A boundary stops at a landmark rather than leave it outside the interval the schema says must hold it: with the
     // interval after the boundary unlabeled (it cannot take the landmark), the end of the interval that holds the
@@ -1030,7 +1222,134 @@ const selfCheckScript = `
       fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
       fb2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
     }
-    // Closing the window with an edit not saved: the shell refuses, the page asks; "Keep editing" leaves the
+    // Where nested lanes disagree: the schema says ipa and xsampa are siblings (one segmentation shown twice). Moving a
+    // boundary of one alone, 10 ms, makes a disagreement: the Nesting button counts it, the bar goes through them as search
+    // results are gone through (F8, wrapping, each said in words), zoom to each if asked; undone, it is gone. With the schema
+    // saying nesting_check: enforced, a save asks first (Cancel saves nothing, "Go to the first" opens the bar, "Save
+    // anyway" saves).
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const stat = () => (q('.toolbar .status') || {}).textContent || '';
+      const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
+      const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const nesting = () => Number((((q('.toolbar button.nesting') || {}).textContent || '').match(/(\d+)/) || [])[1] || 0);
+      const bar = () => q('[role=region][aria-label="Nesting check"]');
+      const sentence = () => ((bar() || {}).querySelector ? (bar().querySelector('.sentence') || {}).textContent : null) || '';
+      const summary = () => ((bar() || {}).querySelector ? (bar().querySelector('.summary') || {}).textContent : null) || '';
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      const base = unsaved();
+      const n0 = nesting();
+      res.nest_button = !!q('.toolbar button.nesting');
+      const ivs = () => Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'));
+      const first = ivs()[1] || ivs()[0];
+      first.click(); await sleep(300);
+      const r = first.getBoundingClientRect();
+      const handle = Array.from(lane('ipa').querySelectorAll('.boundary[role=slider]')).find(h => Math.abs(h.getBoundingClientRect().left + h.getBoundingClientRect().width / 2 - r.right) < 3);
+      handle.focus();
+      // 1 ms off is within the tolerance (2 ms): not a disagreement
+      handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true })); await sleep(400);
+      res.nest_within_tolerance = nesting() === n0 && unsaved() === base + 1;
+      handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, ctrlKey: true, bubbles: true, cancelable: true })); await sleep(400);
+      const n1 = nesting();
+      res.nest_counts_it = n1 === n0 + 1 && unsaved() === base + 1; // two nudges, one boundary: one edit
+      q('.toolbar button.nesting').click(); await sleep(300);
+      res.nest_bar_open = !!bar() && /\d+ (of \d+ )?disagreement/.test(summary());
+      // through them: each said in words, all different, and round again
+      const said = [];
+      for (let i = 0; i < n1; i++) { key('F8'); await sleep(350); said.push(sentence()); }
+      const distinct = new Set(said).size;
+      key('F8'); await sleep(350);
+      res.nest_goes_through = n1 >= 1 && said.every(t => /nearest boundary of (ipa|xsampa) is [\d.]+ ms (before|after)|has no boundary/.test(t)) && distinct === n1 && sentence() === said[0];
+      key('F8', { shiftKey: true }); await sleep(350);
+      res.nest_back = n1 === 1 ? sentence() === said[0] : sentence() === said[n1 - 1];
+      // zoom to it
+      const spp0 = sppOf();
+      bar().querySelector('input[type=checkbox]').click(); await sleep(100);
+      key('F8'); await sleep(500);
+      res.nest_zoom = sppOf() < spp0;
+      bar().querySelector('input[type=checkbox]').click(); await sleep(100);
+      // undone, it is gone
+      for (let i = 0; i < 4 && unsaved() > base; i++) { key('z', { ctrlKey: true }); await sleep(300); }
+      res.nest_undone = nesting() === n0 && unsaved() === base;
+      bar().querySelector('button.close').click(); await sleep(200);
+      res.nest_bar_closed = !bar();
+      // enforced: a save asks first
+      let enforcedOk = false;
+      if (unsaved() === 0) {
+        const schema = 'schema: 1\ncontain:\n  - {child: loose, parent: ipa}\n  - {child: LM, parent: ipa}\n  - {child: LM, parent: "[ix]*"}\nsiblings:\n  - [ipa, xsampa]\nempty_means:\n  - {lane: ipa, means: silence}\n';
+        const recSel = document.querySelector('header select');
+        const here = recSel.value, other = Array.from(recSel.options).map(o => o.value).find(v => v !== here);
+        const reload = async (schemaText) => {
+          await fetch('/__check/schema', { method: 'POST', body: schemaText });
+          recSel.value = other; recSel.dispatchEvent(new Event('change', { bubbles: true }));
+          await until('nest_other', () => recSel.value === other && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
+          await sleep(500);
+          recSel.value = here; recSel.dispatchEvent(new Event('change', { bubbles: true }));
+          await until('nest_here', () => recSel.value === here && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
+          await sleep(700);
+        };
+        // no lanes related, declared or inferred: there is nothing to list, and no button
+        await reload('schema: 1\ninfer: {nesting: false, min_share: 0.8}\n');
+        res.nest_none_no_button = !q('.toolbar button.nesting');
+        await reload(schema + 'nesting_check: enforced\n');
+        res.nest_enforced_shown = nesting() >= 0;
+        if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+        await sleep(300);
+        const f2 = ivs()[1] || ivs()[0];
+        f2.click(); await sleep(300);
+        const r2 = f2.getBoundingClientRect();
+        const h2 = Array.from(lane('ipa').querySelectorAll('.boundary[role=slider]')).find(h => Math.abs(h.getBoundingClientRect().left + h.getBoundingClientRect().width / 2 - r2.right) < 3);
+        h2.focus();
+        h2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, ctrlKey: true, bubbles: true, cancelable: true })); await sleep(400);
+        const dirty = unsaved();
+        key('s', { ctrlKey: true });
+        await until('nest_dialog', () => !!q('dialog[open]'), 4000);
+        const title = (q('dialog[open] h2') || {}).textContent;
+        q('dialog[open] [data-choice=cancel]').click(); await sleep(300);
+        const cancelled = !q('dialog[open]') && unsaved() === dirty;
+        key('s', { ctrlKey: true });
+        await until('nest_dialog2', () => !!q('dialog[open]'), 4000);
+        q('dialog[open] [data-choice=show]').click(); await sleep(500);
+        const shown = !!bar() && unsaved() === dirty && sentence() !== '';
+        bar().querySelector('button.close').click(); await sleep(200);
+        key('s', { ctrlKey: true });
+        await until('nest_dialog3', () => !!q('dialog[open]'), 4000);
+        q('dialog[open] [data-choice=save]').click();
+        await until('nest_saved', () => !/unsaved/.test(stat()) && /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000).catch(() => {});
+        await sleep(500);
+        enforcedOk = title === 'Save with nesting disagreements?' && cancelled && shown && unsaved() === 0;
+        // advice again
+        await reload(schema);
+        // and with the schema saying advice (or nothing), a save asks nothing about it
+        if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+        await sleep(300);
+        const f3 = ivs()[1] || ivs()[0];
+        f3.click(); await sleep(300);
+        const r3 = f3.getBoundingClientRect();
+        const h3 = Array.from(lane('ipa').querySelectorAll('.boundary[role=slider]')).find(h => Math.abs(h.getBoundingClientRect().left + h.getBoundingClientRect().width / 2 - r3.right) < 3);
+        h3.focus();
+        h3.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, ctrlKey: true, bubbles: true, cancelable: true })); await sleep(400);
+        key('s', { ctrlKey: true });
+        await sleep(600);
+        const asked = !!q('dialog[open]') && /nesting/i.test((q('dialog[open] h2') || {}).textContent || '');
+        await until('nest_advice_saved', () => !/unsaved/.test(stat()) && /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000).catch(() => {});
+        res.nest_advice_saves = !asked && unsaved() === 0;
+      }
+      res.nest_enforced_asks = enforcedOk;
+      // leave a landmark selected, in its lane, in Edit mode (a recording opened again is viewed), as the next check expects
+      if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
+      await sleep(300);
+      key('f', { ctrlKey: true });
+      await until('nest_bar2', () => !!q('[role=search]'), 3000);
+      const fb = q('[role=search] input.text:not(.with)');
+      const sb = q('[role=search] select'); sb.value = 'LM'; sb.dispatchEvent(new Event('change', { bubbles: true }));
+      fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
+    }
+    // Closing the window with an edit not saved: the shell refuses, the page asks; Cancel leaves the
     // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window
     // (the shell notes that it did, in the report).
     const edited = document.querySelector('.pointlane[data-tier=LM] .handle'); edited.focus();
@@ -1042,7 +1361,7 @@ const selfCheckScript = `
     const cd = document.querySelector('dialog[open]');
     res.close_title = cd ? (cd.querySelector('h2') || {}).textContent : null;
     res.close_choices = cd ? Array.from(cd.querySelectorAll('[data-choice]')).map(b => b.getAttribute('data-choice')) : [];
-    if (cd) cd.querySelector('[data-choice=keep]').click();
+    if (cd) cd.querySelector('[data-choice=cancel]').click();
     await sleep(4000); // longer than the shell's time limit for a page that does not answer
     res.close_kept = !document.querySelector('dialog[open]') && /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
   } catch (e) { res.exception = String(e && e.message || e); }

@@ -37,7 +37,7 @@ func TestDefaultsAreTheDocumentedOnes(t *testing.T) {
 func TestDefaultsFileSetsEveryKey(t *testing.T) {
 	s := mustParse(t, string(defaultsYAML))
 	if s.SameInstantMs == nil || s.MinIntervalSamps == nil || s.OverflowLanes == nil ||
-		s.Infer == nil || s.Infer.Nesting == nil || s.Infer.MinShare == nil || s.Nests == nil || s.Siblings == nil || s.EmptyMeans == nil {
+		s.Infer == nil || s.Infer.Nesting == nil || s.Infer.MinShare == nil || s.Nests == nil || s.Siblings == nil || s.EmptyMeans == nil || s.NestingCheck == nil {
 		t.Errorf("defaults.yaml leaves a key out: %+v", s)
 	}
 }
@@ -115,6 +115,9 @@ func TestValuesAreBounded(t *testing.T) {
 		{"nests: [{parent: 'a[', child: b}]", "nests[0].parent"},
 		{"siblings: [[words]]", "siblings[0]"},
 		{"siblings: [[words, '']]", "siblings[0][1]"},
+		{"nesting_check: strict", "nesting_check"},
+		{"nesting_check: ''", "nesting_check"},
+		{"nesting_check: Advice", "nesting_check"},
 		{"empty_means: [{means: silence}]", "empty_means[0].lane"},
 		{"empty_means: [{lane: 'a[', means: silence}]", "empty_means[0].lane"},
 		{"empty_means: [{lane: words}]", "empty_means[0].means"},
@@ -418,5 +421,25 @@ func TestMeansIsTrimmedAndTheLimitCountsWhatIsLeft(t *testing.T) {
 	_, _ = base.With(sch)
 	if sch.EmptyMeans[0].Means != " x " {
 		t.Errorf("the schema was changed: %q", sch.EmptyMeans[0].Means)
+	}
+}
+
+func TestNestingCheckIsAdviceUnlessTheSchemaSaysEnforced(t *testing.T) {
+	base, err := Defaults()
+	if err != nil || base.NestingCheck != Advice {
+		t.Fatalf("%q %v", base.NestingCheck, err)
+	}
+	r, err := base.With(mustParse(t, "schema: 1\nnesting_check: enforced\n"))
+	if err != nil || r.NestingCheck != Enforced {
+		t.Errorf("%q %v", r.NestingCheck, err)
+	}
+	// a layer that says nothing keeps it; one that says advice puts it back
+	r2, _ := r.With(mustParse(t, "schema: 1\nsame_instant_ms: 1\n"))
+	if r2.NestingCheck != Enforced {
+		t.Errorf("an absent key changed it: %q", r2.NestingCheck)
+	}
+	r3, _ := r2.With(mustParse(t, "schema: 1\nnesting_check: advice\n"))
+	if r3.NestingCheck != Advice {
+		t.Errorf("%q", r3.NestingCheck)
 	}
 }

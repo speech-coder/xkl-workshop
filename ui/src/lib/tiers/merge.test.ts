@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { canUndo, editsFor, liveBoundaries, liveIntervals, noEdits, setLabel, splitInterval, undo, type Edits, type FileTier, type Ref } from './edits';
+import { mergedLabel, mergeIntervals, needsChoice, pairAfter } from './merge';
+
+const src = 'a_LEXI.TextGrid';
+const tier: FileTier = {
+	item: 1,
+	intervals: [
+		{ t0_s: 0, t1_s: 1, text: 'a' },
+		{ t0_s: 1, t1_s: 2, text: 'b' },
+		{ t0_s: 2, t1_s: 3, text: '' },
+		{ t0_s: 3, t1_s: 4, text: 'a' }
+	]
+};
+const r = (index: number): Ref => ({ source: src, item: 1, index });
+const live = (e: Edits) => liveIntervals(e, src, tier).map((iv) => [iv.index, iv.t0, iv.t1, iv.text]);
+
+describe('which label is kept', () => {
+	const pair = (a: string, b: string) => ({ first: { index: 1, startBound: null, t0: 0, t1: 1, text: a }, second: { index: 2, startBound: 1, t0: 1, t1: 2, text: b } });
+
+	it('asks only when both are labelled and they differ', () => {
+		expect(needsChoice(pair('a', 'b'))).toBe(true);
+		expect(needsChoice(pair('a', 'a'))).toBe(false);
+		expect(needsChoice(pair('a', ' a '))).toBe(false);
+		expect(needsChoice(pair('a', ''))).toBe(false);
+		expect(needsChoice(pair(' ', 'b'))).toBe(false);
+	});
+
+	it('takes the one that is there, or the one they share', () => {
+		expect(mergedLabel(pair('', 'b'))).toBe('b');
+		expect(mergedLabel(pair('a', ''))).toBe('a');
+		expect(mergedLabel(pair('a', 'a'), 'second')).toBe('a');
+	});
+
+	it('follows the reader\'s choice when they differ', () => {
+		expect(mergedLabel(pair('a', 'b'), 'first')).toBe('a');
+		expect(mergedLabel(pair('a', 'b'), 'second')).toBe('b');
+		expect(mergedLabel(pair('a', 'b'), 'join')).toBe('a b');
+	});
+});
+
+describe('mergeIntervals', () => {
+	it('joins an interval with the one after it, which is gone with its boundary', () => {
+		const e = mergeIntervals(noEdits(), src, tier, 1, 'join')!;
+		expect(live(e)).toEqual([[1, 0, 2, 'a b'], [3, 2, 3, ''], [4, 3, 4, 'a']]);
+		expect(liveBoundaries(e, src, tier)).toEqual([2, 3]);
+	});
+
+	it('is one step to undo, label and boundary together', () => {
+		const e = mergeIntervals(noEdits(), src, tier, 1, 'second')!;
+		expect(live(e)[0]).toEqual([1, 0, 2, 'b']);
+		const back = undo(e);
+		expect(live(back)).toEqual(live(noEdits()));
+		expect(canUndo(back)).toBe(false);
+	});
+
+	it('keeps the label that is there when the other is empty, and leaves no label edit when it is the first\'s own', () => {
+		const e = mergeIntervals(noEdits(), src, tier, 2)!;
+		expect(live(e)[1]).toEqual([2, 1, 3, 'b']);
+		expect(editsFor(e, src, [tier]).filter((x) => 'text' in x && x.index === 2)).toEqual([]);
+		const f = mergeIntervals(noEdits(), src, tier, 3)!; // empty + "a": the empty one is first, so it takes "a"
+		expect(live(f)[2]).toEqual([3, 2, 4, 'a']);
+	});
+
+	it('merges the last interval with nothing: there is none after it', () => {
+		expect(mergeIntervals(noEdits(), src, tier, 4)).toBeNull();
+		expect(pairAfter(noEdits(), src, tier, 4)).toBeNull();
+		expect(pairAfter(noEdits(), src, tier, 99)).toBeNull();
+	});
+
+	it('goes by the lane as it is now: an interval that was edited, one that was cut, one whose neighbour was deleted', () => {
+		const edited = setLabel(noEdits(), r(2), 'b', 'bb');
+		expect(live(mergeIntervals(edited, src, tier, 1, 'join')!)[0]).toEqual([1, 0, 2, 'a bb']);
+		const { edits, ref } = splitInterval(noEdits(), src, tier, 1.5)!; // b is cut: b (1-1.5) and a new, unlabeled part
+		expect(ref.index).toBe(-1);
+		const named = setLabel(edits, ref, '', 'c');
+		const m = mergeIntervals(named, src, tier, 2, 'second')!; // b (1-1.5) with the cut part (1.5-2)
+		expect(live(m).filter((x) => x[0] === 2 || x[0] === -1)).toEqual([[2, 1, 2, 'c']]);
+		const both = mergeIntervals(named, src, tier, -1)!; // the cut part with the empty interval after it
+		expect(live(both).find((x) => x[0] === -1)).toEqual([-1, 1.5, 3, 'c']);
+	});
+
+	it('changes only this lane\'s numbers: the saved edits name this tier\'s intervals', () => {
+		const e = mergeIntervals(noEdits(), src, tier, 1, 'join')!;
+		expect(editsFor(e, src, [tier]).every((x) => x.item === 1)).toBe(true);
+	});
+});

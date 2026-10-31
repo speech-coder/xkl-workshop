@@ -435,7 +435,14 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	if rerr != nil {
 		out.RulesError = rerr.Error()
 	} else {
-		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}, EmptyMeans: []emptyMean{}}
+		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}, EmptyMeans: []emptyMean{}, NestingCheck: rules.NestingCheck, Nests: []nestRule{}, Siblings: [][]string{}}
+		lr.Infer.Nesting, lr.Infer.MinShare = rules.InferNesting, rules.InferMinShare
+		for _, n := range rules.Nests {
+			lr.Nests = append(lr.Nests, nestRule{Parent: n.Parent, Child: n.Child})
+		}
+		for _, g := range rules.Siblings {
+			lr.Siblings = append(lr.Siblings, append([]string(nil), g...))
+		}
 		for _, m := range rules.EmptyMeans {
 			lr.EmptyMeans = append(lr.EmptyMeans, emptyMean{Lane: m.Lane, Means: m.Means})
 		}
@@ -471,6 +478,21 @@ type linkRules struct {
 	Contain []containRule `json:"contain"`
 	// EmptyMeans names what an empty interval is in a lane (annotation.EmptyMeans), the first match winning.
 	EmptyMeans []emptyMean `json:"empty_means"`
+	// NestingCheck is "advice" or "enforced" (annotation.Rules): how a place where nested lanes disagree is treated.
+	NestingCheck string `json:"nesting_check"`
+	// Nests and Siblings are the schema's declared relations between lanes (lane patterns); Infer says how one nobody
+	// declared is found. The page checks that nested lanes agree.
+	Nests    []nestRule `json:"nests"`
+	Siblings [][]string `json:"siblings"`
+	Infer    struct {
+		Nesting  bool    `json:"nesting"`
+		MinShare float64 `json:"min_share"`
+	} `json:"infer"`
+}
+
+type nestRule struct {
+	Parent string `json:"parent"`
+	Child  string `json:"child"`
 }
 
 type emptyMean struct {

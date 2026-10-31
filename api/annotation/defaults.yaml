@@ -13,6 +13,11 @@ min_interval_samples: 1
 # not a child of it.
 overflow_lanes: '^(.*) [0-9]+$'
 
+# How a place where nested lanes disagree (a word boundary far from every phone boundary of its lane) is treated:
+# advice lists it in the toolbar, to be gone through; enforced also asks before a file that has one is saved. Neither
+# moves anything, and neither stops an edit.
+nesting_check: advice
+
 infer:
   # With no nests listed, lane A is taken to be a parent of lane C when at least min_share of A's
   # labelled intervals are runs of C's intervals, both ends within same_instant_ms.

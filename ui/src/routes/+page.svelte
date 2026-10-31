@@ -23,6 +23,8 @@
 	import { findMatches, compile, matchKey, noQuery, position, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
 	import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
 	import { strandRoom } from '$lib/tiers/strand';
+	import { describe as describeIssue, disagreements, issueKey, pairsOf, type CheckLane, type Disagreement } from '$lib/tiers/nesting';
+	import CheckBar from '$lib/components/CheckBar.svelte';
 	import { applyDelete, linkedChoices, planDelete, promptFor, type DeleteContext, type DeletePick, type DeletePlan } from '$lib/tiers/remove';
 	import ChoiceDialog from '$lib/components/ChoiceDialog.svelte';
 	import {
@@ -59,8 +61,11 @@
 		splitProblem,
 		minPieceSeconds,
 		isDeleted,
+		intervalLabelProblem,
 		type Ref
 	} from '$lib/tiers/edits';
+	import { mergedLabel, mergeIntervals, needsChoice, pairAfter, type MergeHow } from '$lib/tiers/merge';
+	import { copyInterval, copyPoint, cutInterval, cutPoint, pasteInterval, type Clip } from '$lib/tiers/clipboard';
 	import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
 	import { endMarkAfterMove, followInterval, otherOf, type EndMark } from '$lib/tiers/endmark';
 	import SpectrumLane from '$lib/components/SpectrumLane.svelte';
@@ -761,9 +766,18 @@
 	}
 
 	/** The annotation files with unsaved edits, saved one after another; the first that cannot be asked about waits. */
-	async function saveEdits() {
+	async function saveEdits(nestingAccepted: string | null = null) {
 		if (saving || !selected || !dirty) return;
 		const source = sourcesEdited(edits)[0];
+		// The schema asks before a file with a place where nested lanes disagree is saved: the file being saved, which
+		// is not always the one on show, and each file in its turn (the reader's "save anyway" is for one file).
+		if (nestingEnforced && source !== nestingAccepted) {
+			const n = nestingIssuesFor(source).length;
+			if (n > 0) {
+				askNesting = { source, count: n };
+				return;
+			}
+		}
 		// The working copy is saved in place and a remembered choice is followed; otherwise ask (edits.ts).
 		const mode = saveModeFor(source, rememberedMode(selected));
 		if (mode) return saveTo(source, mode);
@@ -840,7 +854,9 @@
 			askWhere !== null ||
 			askDiscard !== null ||
 			askOverwrite !== null ||
-			askClose;
+			askClose ||
+			askMerge !== null ||
+			askNesting !== null;
 		if (!cfg.enabled || !item || !dirty || busy || e === autosaveFailedFor) return;
 		const target = autosaveTarget(
 			sourcesEdited(e),
@@ -848,6 +864,8 @@
 			tierSets.map((x) => x.source)
 		);
 		if (!target) return;
+		// The schema asks first, and an autosave asks nothing: a file with a disagreement is left for the reader to save.
+		if (nestingEnforced && nestingIssuesFor(target.source).length > 0) return;
 		const timer = setTimeout(async () => {
 			await saveTo(target.source, target.mode, false, false);
 			if (saveNote?.failed) autosaveFailedFor = edits;
@@ -913,6 +931,9 @@
 	 * audio element.
 	 */
 	function onKeydown(event: KeyboardEvent) {
+		// A question is open (a native modal dialog): the page's own shortcuts wait for the answer. Otherwise Ctrl+Z, Ctrl+S,
+		// Ctrl+J, Insert or Delete would change the annotations behind a question that is about how they were.
+		if (document.querySelector('dialog[open]')) return;
 		// Never steal a keystroke aimed at a control. Without this, choosing a
 		// file with the keyboard would zoom the waveform instead.
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (labelTiers.length || pointTiers.length)) {
@@ -935,10 +956,29 @@
 			} else if (k === 'y' && !event.altKey && !event.shiftKey) {
 				event.preventDefault();
 				undoLabel(true);
+			} else if (k === 'j' && !event.altKey && !event.shiftKey && editMode) {
+				event.preventDefault();
+				mergeSelected();
+			} else if (k === 'c' && !event.altKey && !event.shiftKey && (selectedRef || selectedPoint) && !window.getSelection()?.toString()) {
+				// text selected on the page is the browser's to copy; otherwise a selected label or landmark is ours
+				event.preventDefault();
+				copySelected();
+			} else if (k === 'x' && !event.altKey && !event.shiftKey && canChangeNow() && (selectedRef || selectedPoint) && !window.getSelection()?.toString()) {
+				event.preventDefault();
+				cutSelected();
+			} else if (k === 'v' && !event.altKey && !event.shiftKey && editMode && clip) {
+				event.preventDefault();
+				pasteHere();
 			}
 			return;
 		}
 		if (event.altKey) return;
+		if (event.key === 'F8' && selected && nestingPairs > 0) {
+			event.preventDefault();
+			if (!nestingOpen) nestingOpen = true;
+			stepNesting(event.shiftKey ? -1 : 1);
+			return;
+		}
 		if (event.key === 'Insert' && selected && editMode) {
 			event.preventDefault();
 			insertHere();
@@ -1221,8 +1261,7 @@
 	 * as an unlabelled interval, and drawing those would fill the lane with
 	 * empty boxes that look like annotations.
 	 */
-	let labelTiers = $derived.by(() => {
-		const set = tierSets[tierSetIndex];
+	function labelTiersFor(set: (typeof tierSets)[number] | undefined) {
 		if (!set || !timeline.sampleRate) return [];
 		const rate = timeline.sampleRate;
 		// Every lane's intervals that are left (some may be deleted), where each is now, with the label as edited.
@@ -1262,6 +1301,10 @@
 				// The ones with no label: not drawn, except in the lane being edited, where they can be named,
 				// deleted, or have their boundaries moved. They are not annotations, and no rule counts them.
 				empties: live.flatMap((iv, j) => (iv.text.trim() === '' ? [{ ...interval(iv, j), empty: emptyWord(linkRules, tier.name) }] : [])),
+				// Where the tier starts and ends, and how many intervals it has: what the nesting check needs of it.
+				// (A tier with no intervals is valid, and has no extent: the check leaves it out.)
+				edges: (live.length > 0 ? [Math.round(live[0].t0 * rate), Math.round(live[live.length - 1].t1 * rate)] : [0, 0]) as [number, number],
+				count: live.length,
 				// Every boundary that is left, the empty intervals' included: how far each may go is up to the
 				// intervals either side of it, drawn or not.
 				boundaries: live.slice(1).map((next, j) => {
@@ -1293,7 +1336,8 @@
 				})
 			};
 		});
-	});
+	}
+	let labelTiers = $derived(labelTiersFor(tierSets[tierSetIndex]));
 
 	/**
 	 * The intervals a lane draws: its labelled ones, and, in Edit mode in the lane being edited, those with no label too, so
@@ -1599,11 +1643,11 @@
 	// boundary in this lane only: another lane's boundary at the same instant is not made.
 	function insertHere() {
 		if (pointTiers.some((t) => t.item === editLane)) insertLandmark();
-		else cutIntervalHere();
+		else splitIntervalHere();
 	}
 
-	function cutIntervalHere() {
-		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null) return;
+	function splitIntervalHere() {
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null || askMerge !== null) return;
 		const set = tierSets[tierSetIndex];
 		const lane = labelTiers.find((t) => t.item === editLane);
 		const file = set?.tiers.find((t) => t.item === editLane);
@@ -1636,10 +1680,219 @@
 		editInterval(id, true);
 	}
 
+	// Merge: the selected interval, in the lane being edited, with the one after it. The boundary between them goes and
+	// they are one step to undo. With one label, or two that read the same, that is the label; with two that differ the
+	// reader chooses (tiers/merge.ts). Only this lane changes.
+	let askMerge = $state<{ item: number; index: number; first: string; second: string; join: boolean } | null>(null);
+
+	function canChangeNow(): boolean {
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null;
+	}
+
+	function mergeSelected() {
+		if (!canChangeNow()) return;
+		const set = tierSets[tierSetIndex];
+		const file = set?.tiers.find((t) => t.item === editLane);
+		if (!set || !file) {
+			saveNote = { text: 'Choose the lane to merge in first (click its name), then click the interval.', failed: false };
+			return;
+		}
+		if (!selectedRef || selectedRef.item !== file.item) {
+			saveNote = { text: 'Click the interval in the lane being edited first: it is merged with the one after it.', failed: false };
+			return;
+		}
+		const index = Number(selectedRef.id.split(':').pop());
+		const pair = pairAfter(edits, set.source, file, index);
+		if (!pair) {
+			saveNote = { text: 'Not merged: there is no interval after this one.', failed: true };
+			return;
+		}
+		saveNote = null;
+		if (needsChoice(pair)) {
+			askMerge = { item: file.item, index, first: pair.first.text.trim(), second: pair.second.text.trim(), join: intervalLabelProblem(mergedLabel(pair, 'join')) === null };
+			return;
+		}
+		doMerge(index, file.item, 'first');
+	}
+
+	function doMerge(index: number, item: number, how: MergeHow, asked?: { first: string; second: string }) {
+		const set = tierSets[tierSetIndex];
+		const file = set?.tiers.find((t) => t.item === item);
+		if (!set || !file || saving) return;
+		// What the reader answered is about the two labels they were shown: if the pair has changed since, say so.
+		const now = pairAfter(edits, set.source, file, index);
+		if (asked && (!now || now.first.text.trim() !== asked.first || now.second.text.trim() !== asked.second)) {
+			saveNote = { text: 'Not merged: the two intervals have changed since you were asked.', failed: true };
+			return;
+		}
+		const merged = mergeIntervals(edits, set.source, file, index, how);
+		if (!merged) return;
+		edits = merged;
+		// the interval stays selected, now as long as both were
+		const iv = liveIntervals(merged, set.source, file).find((x) => x.index === index);
+		const rate = timeline.sampleRate;
+		selectedPoint = null;
+		editingPoint = false;
+		intervalEnd = iv ? { start: Math.round(iv.t0 * rate), end: Math.round(iv.t1 * rate) } : null;
+	}
+
+	// Copy and paste (tiers/clipboard.ts). The page's own clipboard: a label, and for an interval how long it was. Copy
+	// works in View mode too; paste is Edit mode, in the lane being edited, and only of the same kind (an interval into an
+	// interval lane, a landmark into a landmark lane). A landmark goes in at the cursor, as Insert adds one. An interval
+	// goes into the selected one (else the one under the cursor): a labelled one takes the label only; one with no label
+	// takes the label and the copied length, the rest left unlabeled. One step to undo; this lane only.
+	let clip = $state<Clip | null>(null);
+
+	/** The selected interval or landmark, as something to copy (View mode too, in any lane). */
+	function copySelected() {
+		const set = tierSets[tierSetIndex];
+		if (!set) return;
+		const rate = timeline.sampleRate;
+		let made: Clip | { problem: string } | null = null;
+		if (selectedRef) {
+			const tier = labelTiers.find((t) => t.item === selectedRef!.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === selectedRef!.id);
+			if (iv) made = copyInterval({ t0: iv.start_sample / rate, t1: iv.end_sample / rate, text: iv.label });
+		} else if (selectedPoint) {
+			const p = pointTiers.find((t) => t.item === selectedPoint!.item)?.points.find((x) => x.index === selectedPoint!.index);
+			if (p) made = copyPoint(p.text);
+		}
+		if (!made) {
+			saveNote = { text: 'Click a label or a landmark first, then copy it.', failed: false };
+			return;
+		}
+		if ('problem' in made) {
+			saveNote = { text: `Not copied: ${made.problem}`, failed: true };
+			return;
+		}
+		clip = made;
+		saveNote = { text: made.kind === 'interval' ? `Copied "${made.label}" (${(made.duration * 1000).toFixed(0)} ms).` : `Copied the landmark "${made.label}".`, failed: false };
+	}
+
+	/** Ctrl+X: the selected label or landmark, in the lane being edited, is copied and taken out of it (one Undo). */
+	function cutSelected() {
+		if (!canChangeNow()) return;
+		const set = tierSets[tierSetIndex];
+		if (!set) return;
+		const pick = selectedRef ? { item: selectedRef.item } : selectedPoint ? { item: selectedPoint.item } : null;
+		if (!pick) {
+			saveNote = { text: 'Click a label or a landmark first, then cut it.', failed: false };
+			return;
+		}
+		if (pick.item !== editLane) {
+			saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		if (selectedRef) {
+			const file = set.tiers.find((t) => t.item === selectedRef!.item);
+			if (!file) return;
+			const done = cutInterval(edits, set.source, file, Number(selectedRef.id.split(':').pop()));
+			if ('problem' in done) {
+				saveNote = { text: `Not cut: ${done.problem}`, failed: true };
+				return;
+			}
+			clip = done.clip;
+			edits = done.edits;
+			justAdded = null;
+			saveNote = { text: `Cut "${done.clip.label}" (${(done.clip.duration * 1000).toFixed(0)} ms): the interval stays, with no label.`, failed: false };
+			return;
+		}
+		const lane = pointTiers.find((t) => t.item === selectedPoint!.item);
+		const p = lane?.points.find((x) => x.index === selectedPoint!.index);
+		if (!lane || !p) return;
+		const done = cutPoint(edits, { source: set.source, item: lane.item, index: p.index }, p.text);
+		if ('problem' in done) {
+			saveNote = { text: `Not cut: ${done.problem}`, failed: true };
+			return;
+		}
+		clip = done.clip;
+		edits = done.edits;
+		justAdded = null;
+		selectedPoint = null;
+		editingPoint = false;
+		saveNote = { text: `Cut the landmark "${done.clip.label}".`, failed: false };
+	}
+
+	function pasteHere() {
+		if (!canChangeNow()) return;
+		const set = tierSets[tierSetIndex];
+		if (!set) return;
+		if (!clip) {
+			saveNote = { text: 'Nothing copied yet: click a label or a landmark and copy it (Ctrl+C).', failed: false };
+			return;
+		}
+		const rate = timeline.sampleRate;
+		if (clip.kind === 'point') {
+			const lane = pointTiers.find((t) => t.item === editLane);
+			if (!lane) {
+				saveNote = { text: 'A copied landmark goes into a landmark lane: click the name of one, then put the cursor where it goes.', failed: false };
+				return;
+			}
+			if (cursorSample === null) {
+				saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+				return;
+			}
+			const why =
+				labelProblem(clip.label) ??
+				insertProblem({ rules: linkRules, lanes: containLanes, lane: lane.name, sample: cursorSample, sampleRate: rate, endSample: lastSampleInside(set.xmax_s, rate) });
+			if (why) {
+				saveNote = { text: `Not pasted: ${why}`, failed: true };
+				return;
+			}
+			const ref = { source: set.source, item: lane.item, index: nextInsertIndex(edits, set.source, lane.item) };
+			edits = insertPoint(edits, ref, cursorSample / rate, clip.label);
+			justAdded = null;
+			selectedRef = null;
+			intervalEnd = null;
+			selectedPoint = { item: lane.item, index: ref.index };
+			saveNote = { text: `Pasted the landmark "${clip.label}".`, failed: false };
+			return;
+		}
+		const lane = labelTiers.find((t) => t.item === editLane);
+		const file = set.tiers.find((t) => t.item === editLane);
+		if (!lane || !file) {
+			saveNote = { text: 'A copied interval goes into an interval lane: click the name of one, then the interval to paste into.', failed: false };
+			return;
+		}
+		// the selected interval if it is in this lane, else the one under the cursor
+		const all = [...lane.intervals, ...lane.empties];
+		if (selectedRef && selectedRef.item !== lane.item) {
+			saveNote = { text: 'The selected interval is in another lane: click the interval to paste into in the lane being edited.', failed: false };
+			return;
+		}
+		const here =
+			(selectedRef ? all.find((x) => x.id === selectedRef!.id) : undefined) ??
+			(cursorSample === null ? undefined : all.find((x) => x.start_sample <= cursorSample! && cursorSample! < x.end_sample));
+		if (!here) {
+			saveNote = { text: 'Click the interval to paste into, or put the cursor in it.', failed: false };
+			return;
+		}
+		const index = Number(here.id.split(':').pop());
+		const done = pasteInterval(edits, set.source, file, index, clip, rate);
+		if ('problem' in done) {
+			saveNote = { text: `Not pasted: ${done.problem}`, failed: true };
+			return;
+		}
+		if (done.edits === edits) {
+			saveNote = { text: `Nothing pasted: that interval is already labelled "${clip.label}".`, failed: false };
+			return;
+		}
+		edits = done.edits;
+		justAdded = null;
+		const iv = liveIntervals(done.edits, set.source, file).find((x) => x.index === index);
+		activeTier = lane.name;
+		selectedPoint = null;
+		editingPoint = false;
+		selectedRef = { item: lane.item, id: here.id };
+		intervalEnd = iv ? { start: Math.round(iv.t0 * rate), end: Math.round(iv.t1 * rate) } : null;
+		const what = done.how === 'label' ? 'the label' : done.how === 'label and length' ? `the label and its length (${(clip.duration * 1000).toFixed(0)} ms), the rest left unlabeled` : 'the label (the interval is no longer than the copy)';
+		saveNote = { text: `Pasted "${clip.label}": ${what}.`, failed: false };
+	}
+
 	// Insert a landmark. In Edit mode, in the landmark lane being edited, at the cursor; its name is typed straight
 	// away (Escape drops the landmark again), and a place the rules forbid is refused with the reason.
 	function insertLandmark() {
-		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null) return;
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null || askMerge !== null) return;
 		const set = tierSets[tierSetIndex];
 		const lane = pointTiers.find((t) => t.item === editLane);
 		if (!set || !lane) {
@@ -1667,7 +1920,7 @@
 	}
 
 	function canDeleteNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null;
 	}
 
 	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
@@ -1754,6 +2007,105 @@
 		if (!r) return;
 		searchNote = r.wrapped ? 'started again from the beginning' : null;
 		goToMatch(r.match);
+	}
+
+	// Where nested lanes disagree (tiers/nesting.ts): a word boundary with no phone boundary of its lane near it. Said, not
+	// forbidden; gone through with a step to the next and the previous as search results are. The schema's `nesting_check`
+	// decides whether a save then asks first.
+	let nestingOpen = $state(false);
+	let nestingZoom = $state(false);
+	/** The file a save is waiting on, and how many disagreements it has. */
+	let askNesting = $state<{ source: string; count: number } | null>(null);
+	/** The finding the reader is at, by lane and boundary: stepping goes on from it while it is still a finding. */
+	let nestingAt = $state<string | null>(null);
+
+	const checkLanesOf = (tiers: typeof labelTiers): CheckLane[] =>
+		tiers.map((t) => ({
+			name: t.name,
+			edges: t.edges,
+			count: t.count,
+			labelled: t.intervals.map((iv) => ({ start: iv.start_sample, end: iv.end_sample })),
+			boundaries: t.boundaries.map((b) => ({ bound: b.bound, sample: b.sample, label: b.label }))
+		}));
+	function issuesOf(lanes: CheckLane[]): Disagreement[] {
+		const rules = linkRules;
+		const rate = timeline.sampleRate;
+		if (!rules || !rate || lanes.length < 2) return [];
+		const tol = Math.round((rules.same_instant_ms / 1000) * rate);
+		return disagreements(pairsOf({ bases: rules.bases, nests: rules.nests, siblings: rules.siblings, infer: rules.infer }, lanes, tol), lanes, tol);
+	}
+	let checkLanes = $derived(checkLanesOf(labelTiers));
+	let nestingIssues = $derived(issuesOf(checkLanes));
+	/** The disagreements of one annotation file, as its edits leave it: the file a save is for, which may not be on show. */
+	function nestingIssuesFor(source: string): Disagreement[] {
+		const set = tierSets.find((x) => x.source === source);
+		if (!set) return [];
+		return set === tierSets[tierSetIndex] ? nestingIssues : issuesOf(checkLanesOf(labelTiersFor(set)));
+	}
+	let nestingPairs = $derived.by(() => {
+		const rules = linkRules;
+		const rate = timeline.sampleRate;
+		if (!rules || !rate || checkLanes.length < 2) return 0;
+		return pairsOf({ bases: rules.bases, nests: rules.nests, siblings: rules.siblings, infer: rules.infer }, checkLanes, Math.round((rules.same_instant_ms / 1000) * rate)).length;
+	});
+	let nestingEnforced = $derived(linkRules?.nesting_check === 'enforced');
+	const issueAsMatch = (d: Disagreement): Match => ({
+		lane: d.parent,
+		item: labelTiers.find((t) => t.name === d.parent)?.item ?? 0,
+		kind: 'interval',
+		id: issueKey(d),
+		index: 0,
+		start: d.sample,
+		end: null,
+		label: d.label
+	});
+	let nestingMatches = $derived(nestingIssues.map(issueAsMatch));
+	let nestingCurrent = $derived(nestingIssues.find((d) => issueKey(d) === nestingAt) ?? null);
+
+	function openNesting() {
+		nestingOpen = true;
+		if (nestingAt === null && nestingIssues.length > 0) stepNesting(1);
+	}
+
+	function closeNesting() {
+		nestingOpen = false;
+	}
+
+	/** Go to a disagreement as to a search result: the interval after its boundary is selected, the cursor is on the boundary. */
+	function goToIssue(d: Disagreement) {
+		const tier = labelTiers.find((t) => t.name === d.parent);
+		const iv = tier ? [...tier.intervals, ...tier.empties].find((x) => x.startBound === d.bound) : undefined;
+		nestingAt = issueKey(d);
+		activeTier = d.parent;
+		selectedPoint = null;
+		editingPoint = false;
+		if (tier && iv) {
+			selectedRef = { item: tier.item, id: iv.id };
+			intervalEnd = { start: d.sample, end: iv.end_sample };
+			if (editMode) chooseEditLane(tier.item);
+		}
+		let tl = timeline;
+		if (nestingZoom) tl = zoomAroundPoint(tl, d.sample, laneWidth, 0.1);
+		const before: NavState = { timeline, cursorSample: cursorSample ?? 0, selectionStart, selectionEnd };
+		applyNav(moveCursorSamples({ ...before, timeline: tl, cursorSample: d.sample }, 0, laneWidth), before.cursorSample);
+	}
+
+	function stepNesting(direction: 1 | -1) {
+		if (editingId !== null || editingPoint) {
+			saveNote = { text: 'Finish the label being edited first.', failed: false };
+			return;
+		}
+		const r = stepMatch(nestingMatches, { key: nestingAt === null ? null : matchKey({ kind: 'interval', item: nestingMatches.find((m) => m.id === nestingAt)?.item ?? 0, id: nestingAt }), sample: cursorSample ?? 0 }, direction);
+		if (!r) return;
+		const d = nestingIssues.find((x) => issueKey(x) === r.match.id);
+		if (d) goToIssue(d);
+	}
+
+	function nestingSummary(): string {
+		const n = nestingIssues.length;
+		if (n === 0) return 'Nested lanes agree.';
+		const i = nestingCurrent ? nestingIssues.indexOf(nestingCurrent) + 1 : 0;
+		return i > 0 ? `${i} of ${n} disagreements` : `${n} ${n === 1 ? 'disagreement' : 'disagreements'}`;
 	}
 
 	function stepSearch(direction: 1 | -1) {
@@ -2130,8 +2482,15 @@
 						<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
 						<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
 						<button type="button" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
-						<button type="button" onclick={insertHere} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add landmark</button>
-						<button type="button" onclick={insertHere} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Cut the interval under the cursor in two, in the lane being edited (Insert)' : 'Switch to Edit mode to cut an interval'}>Cut interval</button>
+						<button type="button" onclick={insertHere} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add</button>
+						<button type="button" onclick={insertHere} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Split the interval under the cursor in two, in the lane being edited (Insert)' : 'Switch to Edit mode to split an interval'}>Split</button>
+						<button type="button" onclick={cutSelected} disabled={saving || !editMode || (!selectedRef && !selectedPoint)} title={editMode ? 'Cut the selected label (it stays as an interval with no label) or landmark (it is deleted), in the lane being edited (Ctrl+X)' : 'Switch to Edit mode to cut'}>Cut</button>
+						<button type="button" onclick={copySelected} disabled={!selectedRef && !selectedPoint} title="Copy the selected label or landmark (Ctrl+C)">Copy</button>
+						<button type="button" onclick={pasteHere} disabled={saving || !editMode || !clip} title={editMode ? (clip ? `Paste "${clip.label}" (Ctrl+V): a landmark at the cursor; an interval into the selected one` : 'Nothing copied yet') : 'Switch to Edit mode to paste'}>Paste</button>
+						<button type="button" onclick={mergeSelected} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Merge the selected interval with the one after it, in the lane being edited (Ctrl+J)' : 'Switch to Edit mode to merge intervals'}>Merge</button>
+						{#if nestingPairs > 0}
+							<button type="button" class="nesting" class:warn={nestingIssues.length > 0} aria-pressed={nestingOpen} onclick={() => (nestingOpen ? closeNesting() : openNesting())} title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it (F8: next)">Nesting{nestingIssues.length > 0 ? `: ${nestingIssues.length}` : ''}</button>
+						{/if}
 						<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
 						<span class="status" role="status" class:failed={saveNote?.failed}>
 							{#if editMode && editLane !== null}
@@ -2168,6 +2527,17 @@
 							{#if saveNote}· <span class="note">{saveNote.text}</span>{/if}
 						</span>
 					</div>
+					{#if nestingOpen && nestingPairs > 0}
+						<CheckBar
+							label="Nesting"
+							summary={nestingSummary()}
+							sentence={nestingCurrent ? describeIssue(nestingCurrent, timeline.sampleRate) : null}
+							enforced={nestingEnforced}
+							bind:zoom={nestingZoom}
+							onStep={stepNesting}
+							onClose={closeNesting}
+						/>
+					{/if}
 					{#if searchOpen}
 						<SearchBar
 							bind:this={searchBar}
@@ -2406,6 +2776,26 @@
 	onClose={() => (askWhere = null)}
 />
 <ChoiceDialog
+	open={askMerge !== null}
+	title="Merge: which label is kept?"
+	body={askMerge ? `The two intervals have different labels: "${askMerge.first}" and "${askMerge.second}".` : ''}
+	choices={askMerge
+		? [
+				{ value: 'first', label: `Keep "${askMerge.first}"`, hint: 'The label of the first interval.' },
+				{ value: 'second', label: `Keep "${askMerge.second}"`, hint: 'The label of the second interval.' },
+				...(askMerge.join ? [{ value: 'join', label: `Join: "${askMerge.first} ${askMerge.second}"`, hint: 'Both, with a space between.' }] : [])
+			]
+		: []}
+	cancelPrimary
+	note="One step: Undo puts both intervals back. Cancel changes nothing."
+	onChoose={(v) => {
+		const ask = askMerge;
+		askMerge = null;
+		if (ask && (v === 'first' || v === 'second' || v === 'join')) doMerge(ask.index, ask.item, v, { first: ask.first, second: ask.second });
+	}}
+	onClose={() => (askMerge = null)}
+/>
+<ChoiceDialog
 	open={askReplace !== null}
 	title={askReplace ? `Replace in ${askReplace.changes.length} ${askReplace.changes.length === 1 ? 'label' : 'labels'}?` : ''}
 	body={askReplace ? replacePrompt(askReplace) : ''}
@@ -2444,11 +2834,36 @@
 	onClose={() => (askDelete = null)}
 />
 <ChoiceDialog
+	open={askNesting !== null}
+	title="Save with nesting disagreements?"
+	body={`${askNesting?.count ?? 0} ${askNesting?.count === 1 ? 'place where' : 'places where'} nested lanes disagree ${askNesting?.count === 1 ? 'is' : 'are'} left (the schema asks before saving a file with one).`}
+	choices={[
+		{ value: 'show', label: 'Go to the first', hint: 'Open the check at the first disagreement; nothing is saved.' },
+		{ value: 'save', label: 'Save anyway', hint: 'The disagreements stay in the file as they are.' }
+	]}
+	cancelPrimary
+	note="Cancel saves nothing."
+	onChoose={(v) => {
+		const source = askNesting?.source ?? null;
+		askNesting = null;
+		if (v === 'save') void saveEdits(source);
+		else if (v === 'show') {
+			// The check goes through the lanes on show: bring up the file the save was waiting on.
+			const at = tierSets.findIndex((x) => x.source === source);
+			if (at >= 0) tierSetIndex = at;
+			nestingAt = null;
+			openNesting();
+		}
+	}}
+	onClose={() => (askNesting = null)}
+/>
+<ChoiceDialog
 	open={askClose}
 	title="Close with unsaved edits?"
 	body={`${editCount(edits)} ${editCount(edits) === 1 ? 'edit is' : 'edits are'} not saved. Closing the window drops ${editCount(edits) === 1 ? 'it' : 'them'}.`}
+	cancelPrimary
+	note="Cancel keeps the window open and the edits as they are."
 	choices={[
-		{ value: 'keep', label: 'Keep editing', hint: 'The window stays open.', primary: true },
 		{ value: 'save', label: 'Save first', hint: 'Then close the window again.' },
 		{ value: 'discard', label: 'Close without saving' }
 	]}
@@ -2463,10 +2878,9 @@
 	open={askDiscard !== null}
 	title="Unsaved edits"
 	body={`${editCount(edits)} label ${editCount(edits) === 1 ? 'edit is' : 'edits are'} not saved. Opening ${askDiscard ?? ''} drops ${editCount(edits) === 1 ? 'it' : 'them'}.`}
-	choices={[
-		{ value: 'keep', label: 'Keep editing', hint: 'Stay on this recording.', primary: true },
-		{ value: 'discard', label: 'Discard the edits and open it' }
-	]}
+	cancelPrimary
+	note="Cancel stays on this recording, with the edits."
+	choices={[{ value: 'discard', label: 'Discard the edits and open it' }]}
 	onChoose={(v) => {
 		const next = askDiscard;
 		askDiscard = null;
@@ -2483,10 +2897,9 @@
 	body={askOverwrite
 		? `${copyName(askOverwrite)} already exists. Saving a copy of ${askOverwrite} writes over it, and its edits are lost unless they are in this file too.`
 		: ''}
-	choices={[
-		{ value: 'keep', label: 'Do not save', hint: 'Keep editing; nothing is written.', primary: true },
-		{ value: 'overwrite', label: 'Replace the earlier copy' }
-	]}
+	cancelPrimary
+	note="Cancel saves nothing; you keep editing."
+	choices={[{ value: 'overwrite', label: 'Replace the earlier copy' }]}
 	onChoose={(v) => {
 		const source = askOverwrite;
 		askOverwrite = null;

@@ -35,13 +35,26 @@ reasoning is recorded.
   (W28).
 - **Levelled request logging** in both back ends (W29): the level filters
   requests, never startup, and a request's severity comes from the request.
+- **Annotation editing** (W55–W83), in Edit mode, one lane at a time (W60), every step undoable and saved
+  by patching the TextGrid's own bytes (W56), with autosave optional (W65): edit a label (W57); move a
+  boundary, with the others at the same instant (W59) or alone (W64); add and delete landmarks (W63, W74)
+  and intervals (W73); intervals with no label (W75); **Split** and **Merge** (W77–W78, W81);
+  **Copy, Paste and Cut** inside the app (W82–W83: Ctrl+C / Ctrl+V / Ctrl+X); find, replace and delete in
+  the labels (W70–W73, Ctrl+F). Rules come from the annotation schema in YAML (W55): containment (W62)
+  is enforced; nesting between lanes is listed, not enforced (W80); a boundary stops at a landmark it
+  would strand (W79). Closing the desktop window with unsaved edits asks first (W61). `?` lists the keys.
+- **The desktop app** (Wails v3, `desktop/`; W51, W53): the real SPA in a native window with the `xkl-ws`
+  sidecar, bundled fonts (W52), a settings file with zoom and font size (W65, W69). Linux only so far;
+  `desktop/check.sh` drives the real window (see its README).
 - **`./dev.sh`** starts all three services in one terminal.
 
 ### What is a placeholder
 
-- **Annotation tiers** are read from Praat `TextGrid` sidecars **for display
-  only**. Nothing on that path mints an identifier, because that is O1 and W8
-  records that stable per-annotation ids cannot be retrofitted.
+- **Annotation identity.** Tiers are read from and saved to Praat `TextGrid` files by patching their bytes
+  (W56). Nothing on that path mints an identifier, because that is O1 and W8 records that stable
+  per-annotation ids cannot be retrofitted.
+- **Not done:** the system clipboard (the app's own is used), macOS and Windows desktop builds, packaging
+  and signing, cloud sign-in in the desktop, an xkl-ws result cache, CI.
 
 ### Habits this project has paid for
 

@@ -21,6 +21,12 @@ export interface LinkRules {
 	contain?: ContainRule[];
 	/** What an empty interval is called in a lane, the first match winning (empty.ts). */
 	empty_means?: { lane: string; means: string }[];
+	/** The schema's declared relations between lanes, and how one nobody declared is found (nesting.ts). */
+	nests?: { parent: string; child: string }[];
+	siblings?: string[][];
+	infer?: { nesting: boolean; min_share: number };
+	/** "advice": where nested lanes disagree is listed. "enforced": and a save asks first. */
+	nesting_check?: 'advice' | 'enforced';
 }
 
 export interface LaneBounds {
