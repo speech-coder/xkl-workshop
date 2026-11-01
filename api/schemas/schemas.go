@@ -13,16 +13,12 @@
 // Schema and runs in the client (design 07); the server enforces what the
 // schema says and nothing else.
 //
-// The starting set is built into the binary (Builtin). The schemas are
-// GENERATED from the Zod definitions in packages/annotation-schema, which are
-// the source, and copied here because a Go embed cannot reach outside its own
-// module. `go generate ./schemas` does the copy, and a test fails if the copies
-// ever differ from the originals, so the gateway cannot quietly validate
-// against yesterday's schema. The same fixtures that test the TypeScript side
-// are run through this validator: the Go half of the equivalence gate.
+// The starting set is built into the binary (Builtin). The schemas live in the xkl-schemas repository, apart from
+// this program (W85), where they are generated from their Zod definitions; scripts/sync-schemas.sh copies them into
+// data/ because a Go embed cannot reach outside its own module, and drift_test.go fails if the copies ever differ
+// from xkl-schemas, so the gateway cannot quietly validate against yesterday's schema. The same fixtures that test the
+// TypeScript side (copied to fixtures/) are run through this validator: the Go half of the equivalence gate.
 package schemas
-
-//go:generate go run ./gen
 
 import (
 	"embed"

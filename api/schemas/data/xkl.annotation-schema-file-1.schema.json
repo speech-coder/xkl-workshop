@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.officinavoce.it/xkl.annotation-schema-file/1",
+  "title": "The lanes of an annotation and the rules between them, as a file people write",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "xkl.annotation-schema-file/1"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "short_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "export_tag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "interval",
+              "point"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "predicted",
+              "modification"
+            ]
+          },
+          "modifies": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "same_instant_ms": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "min_interval_samples": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "overflow_lanes": {
+      "type": "string"
+    },
+    "nesting_check": {
+      "type": "string",
+      "enum": [
+        "advice",
+        "enforced"
+      ]
+    },
+    "infer": {
+      "type": "object",
+      "properties": {
+        "nesting": {
+          "type": "boolean"
+        },
+        "min_share": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "nests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "child": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "parent",
+          "child"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "siblings": {
+      "type": "array",
+      "items": {
+        "minItems": 2,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "contain": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "child": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "slack_ms": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "child_label": {
+            "type": "string"
+          },
+          "parent_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "child",
+          "parent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "empty_means": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lane": {
+            "type": "string",
+            "minLength": 1
+          },
+          "means": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[^\\p{Cc}\\p{Zl}\\p{Zp}]+$"
+          }
+        },
+        "required": [
+          "lane",
+          "means"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "_provenance": {
+      "type": "object",
+      "properties": {
+        "saved_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "saved_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "base_rev": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "device_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "client": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "saved_by",
+        "saved_at",
+        "rev",
+        "base_rev",
+        "content_sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "additionalProperties": false
+}

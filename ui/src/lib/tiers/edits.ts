@@ -252,96 +252,10 @@ export function dropSource(e: Edits, source: string): Edits {
 	return { current, undone, redone };
 }
 
-/** One change as the server's save takes it: an interval, named as the file counts, and what changes in it. */
-export interface SaveEdit {
-	item: number;
-	index: number;
-	text?: string;
-	t0_s?: number;
-	t1_s?: number;
-	/** A landmark's time, seconds: for an item of a point tier, where the others have t0_s and t1_s. */
-	t_s?: number;
-	/** This interval or landmark is removed (the server numbers the rest down). */
-	delete?: boolean;
-	/**
-	 * Something added. A landmark: `t_s` and `text`, and `index` 0 (it has no number in the file yet). An interval cut
-	 * from another: `t0_s`, `t1_s` and `text`, and `index` the interval of the file it goes after.
-	 */
-	insert?: boolean;
-}
-
-/** The intervals of a tier as the file has them, for working out what a deletion leaves. */
+/** The intervals of a tier as the annotation had them when the page read it: what the edits are made against. */
 export interface FileTier {
 	item: number;
 	intervals: { t0_s: number; t1_s: number; text: string }[];
-}
-
-/**
- * What the server's save takes for one file, in file order. A moved boundary is two changes to the same time,
- * the end of the interval it follows and the start of the one after it, because the file holds it twice.
- *
- * Where intervals are deleted, `tiers` (the file's own, before any edit) says where the ones left now meet: each
- * interval that is left is written with the start and end it has now, wherever that is not the file's own, and each
- * deleted one is written as a deletion (liveIntervals says which, and how they meet).
- */
-export function editsFor(e: Edits, source: string, tiers: readonly FileTier[] = []): SaveEdit[] {
-	const byInterval = new Map<string, SaveEdit>();
-	const at = (item: number, index: number) => {
-		const k = `${item}:${index}`;
-		let x = byInterval.get(k);
-		if (!x) byInterval.set(k, (x = { item, index }));
-		return x;
-	};
-	const added: SaveEdit[] = [];
-	const cuts: SaveEdit[] = [];
-	const cut = new Set<number>(); // the interval tiers that have a deletion
-	for (const x of Object.values(e.current)) {
-		if (x.source !== source) continue;
-		if (x.kind === 'delete') {
-			at(x.item, x.index).delete = true;
-			if (tiers.some((t) => t.item === x.item)) cut.add(x.item);
-		} else if (x.kind === 'insert' && x.parent !== undefined) {
-			// an interval cut from another can only be written with the tier it was cut from: without it the cut would
-			// be dropped, and a save would say it had written what it had not
-			if (!tiers.some((t) => t.item === x.item)) throw new Error(`cannot write the interval cut in tier ${x.item}: its tier was not given`);
-			cut.add(x.item);
-		}
-	}
-	for (const x of Object.values(e.current)) {
-		if (x.source !== source) continue;
-		if (x.kind === 'label') at(x.item, x.index).text = x.text;
-		else if (x.kind === 'point') at(x.item, x.index).t_s = x.t;
-		else if (x.kind === 'insert' && x.parent === undefined) added.push({ item: x.item, index: 0, insert: true, t_s: x.t, text: x.text });
-		else if (x.kind === 'bound' && !cut.has(x.item)) {
-			at(x.item, x.index).t1_s = x.t;
-			at(x.item, x.index + 1).t0_s = x.t;
-		}
-	}
-	// A tier with a deletion: every interval left says where it is now, if that is not where the file has it.
-	for (const item of cut) {
-		const tier = tiers.find((t) => t.item === item)!;
-		for (const iv of liveIntervals(e, source, tier)) {
-			if (iv.index < 0) {
-				// one cut from another: written as a new interval after the one it was cut from
-				const made = e.current[insertKey({ source, item, index: iv.index })] as InsertEdit;
-				cuts.push({ item, index: parentIn(made.parent!, tier), insert: true, t0_s: iv.t0, t1_s: iv.t1, text: iv.text });
-				continue;
-			}
-			const was = tier.intervals[iv.index - 1];
-			if (iv.t0 !== was.t0_s) at(item, iv.index).t0_s = iv.t0;
-			if (iv.t1 !== was.t1_s) at(item, iv.index).t1_s = iv.t1;
-		}
-	}
-	for (const x of byInterval.values()) {
-		if (x.delete) {
-			delete x.text;
-			delete x.t_s;
-		}
-	}
-	return [...byInterval.values()]
-		.sort((a, b) => a.item - b.item || a.index - b.index)
-		.concat(cuts.sort((a, b) => a.item - b.item)) // within a tier they are already in the order of the file
-		.concat(added.sort((a, b) => a.item - b.item || a.t_s! - b.t_s!));
 }
 
 export function isDeleted(e: Edits, ref: Ref): boolean {
@@ -560,28 +474,6 @@ export function deletePoint(e: Edits, ref: Ref): Edits {
 	delete next[labelKey(ref)];
 	delete next[pointKey(ref)];
 	return { current: next, undone: [...e.undone, e.current], redone: [] };
-}
-
-/** Whether a file is itself an `_edited` copy, which is saved in place, without asking where. */
-export function isEditedCopy(source: string): boolean {
-	return /_edited\.[^./]*$/.test(source) || /_edited$/.test(source);
-}
-
-/** The file a copy of this one is written to: `a.TextGrid` is copied to `a_edited.TextGrid`. */
-export function copyName(source: string): string {
-	if (isEditedCopy(source)) return source;
-	const dot = source.lastIndexOf('.');
-	const slash = source.lastIndexOf('/');
-	return dot > slash ? `${source.slice(0, dot)}_edited${source.slice(dot)}` : `${source}_edited`;
-}
-
-/**
- * How to save one file, or null when the reader has to be asked. A file that is itself an `_edited` copy is the
- * working copy and is written in place whatever was chosen for the recording (replacing it would leave a `.bak`
- * of a copy); otherwise the choice remembered for the recording, if there is one.
- */
-export function saveModeFor(source: string, remembered: 'replace' | 'copy' | null): 'replace' | 'copy' | null {
-	return isEditedCopy(source) ? 'copy' : remembered;
 }
 
 /**

@@ -252,26 +252,37 @@ export async function spectrogram(
 }
 
 export interface TierInterval {
+	/** The interval's identity in the annotation document (W8); absent for one that is not stored. */
+	id?: string;
 	t0_s: number;
 	t1_s: number;
 	text: string;
 }
 
 export interface TierPoint {
+	id?: string;
 	t_s: number;
 	text: string;
 }
 
 export interface TierSet {
-	/** The sidecar it came from, e.g. "MGDB_001_v1_LEXI.TextGrid". */
+	/** The annotation it is, e.g. "MGDB_001_v1.LEXI_LM.annot.json": what a save names it by. */
 	source: string;
+	/** Which of the recording's annotations it is (the label in its file name): "LEXI_LM". */
+	variant: string;
+	/** The revision the page read: a save is made on top of it, and refused if the file has moved on (409). */
+	revision: number;
+	/** The rate its times are counted on, samples per second: what a save converts to. */
+	sample_rate: number;
+	/** Why the page may not edit it ("" or absent when it may): a folder that cannot be written to, the hosted corpus. */
+	read_only?: string;
+	/** What the import of a TextGrid had to change, in words. */
+	notes?: string;
 	/** `item` is the tier's number among ALL the file's tiers, counted from 1: what a save names it by. */
-	tiers: { item: number; name: string; intervals: TierInterval[] }[];
-	/** Praat TextTiers: annotations at an instant. In this corpus they carry
-	 *  the Klatt/Stevens landmark alphabet, and the richest LaMIT level has
-	 *  EIGHT of them against two interval tiers - so a reader that skipped
-	 *  them saw two annotations out of ten. */
-	point_tiers: { item: number; name: string; points: TierPoint[] }[];
+	tiers: { id?: string; item: number; name: string; intervals: TierInterval[] }[];
+	/** Landmark lanes: annotations at an instant. In this corpus they carry the Klatt/Stevens
+	 *  landmark alphabet, and the richest LaMIT level has EIGHT of them against two interval tiers. */
+	point_tiers: { id?: string; item: number; name: string; points: TierPoint[] }[];
 	xmax_s: number;
 	/** How boundaries link across lanes, from the schema (null when the schema files did not load). */
 	rules?: LinkRules | null;
@@ -279,20 +290,25 @@ export interface TierSet {
 	rules_error?: string;
 }
 
+/** A TextGrid that could not be made into an annotation, and why. */
+export interface SkippedTextGrid {
+	source: string;
+	reason: string;
+}
+
 /**
- * Annotation tiers beside an item, read from its Praat sidecars.
- *
- * PROVISIONAL, and the times come back in SECONDS - the TextGrid's own unit.
- * Converting to samples is the caller's, because the caller has the manifest
- * rate and this does not. It is also where identity will eventually matter:
- * the real importer (O1) has to decide stable per-annotation ids, and nothing
- * here mints one.
+ * The annotations of an item. A recording's Praat TextGrids are imported the first time it is opened (the server
+ * writes `<recording>.<variant>.annot.json` and never touches the TextGrid again); what could not be imported is in
+ * `skipped`, with the reason, so it is never just missing. Times come back in SECONDS and are the page's to convert.
  */
-export async function tiersFor(item: string): Promise<TierSet[]> {
+export async function tiersFor(item: string): Promise<{ sets: TierSet[]; skipped: SkippedTextGrid[] }> {
 	const res = await apiFetch(`/api/tiers/${item}`);
-	const body = await json<{ sets: TierSet[]; rules?: LinkRules | null; rules_error?: string }>(res);
+	const body = await json<{ sets: TierSet[]; skipped?: SkippedTextGrid[]; rules?: LinkRules | null; rules_error?: string }>(res);
 	// The rules are the recording's, one for all its files; each set carries them to where it is used.
-	return (body.sets ?? []).map((s) => withLists({ ...s, rules: body.rules ?? null, rules_error: body.rules_error }));
+	return {
+		sets: (body.sets ?? []).map((s) => withLists({ ...s, rules: body.rules ?? null, rules_error: body.rules_error })),
+		skipped: body.skipped ?? []
+	};
 }
 
 /** The user's preferences (the settings file); `error` says why a file that is wrong was not used. */
@@ -314,43 +330,68 @@ export async function userSettings(): Promise<{ settings: UserSettings; error?: 
 	}
 }
 
-export type SaveMode = 'replace' | 'copy';
+/** One interval of a saved tier, in samples at the set's rate. No `id` is a new interval: the server gives it one. */
+export interface SaveInterval {
+	id?: string;
+	start_sample: number;
+	end_sample: number;
+	label: string;
+}
 
-/**
- * One change to the annotation file, to the interval named by tier item and interval number (1-based): its
- * label, or where it starts or ends, in seconds. A moved boundary is two of these to the same time.
- */
-export interface SaveEdit {
+export interface SavePoint {
+	id?: string;
+	sample: number;
+	label: string;
+}
+
+/** A tier as it now is, whole: an interval tier sends `intervals`, a landmark tier `points`. */
+export interface SaveTier {
 	item: number;
-	index: number;
-	text?: string;
-	t0_s?: number;
-	t1_s?: number;
-	/** A landmark's time: for an item of a point tier. */
-	t_s?: number;
+	intervals?: SaveInterval[];
+	points?: SavePoint[];
 }
 
-/** Paths are relative to the recording's folder, as `TierSet.source` is. */
 export interface SavedTiers {
-	/** The file written. */
+	/** The annotation written. */
 	saved: string;
-	/** The `.bak` made when replacing, or ''. */
-	backup: string;
-	/** An existing `.bak` that was left as it was, or ''. */
-	kept: string;
+	/** Its new revision. */
+	revision: number;
+}
+
+/** The annotation changed since the page read it (409): `current` is the revision it is at now. */
+export class ConflictError extends ApiError {
+	constructor(
+		message: string,
+		readonly current: number
+	) {
+		super(409, message);
+		this.name = 'ConflictError';
+	}
 }
 
 /**
- * Writes edits to one of the item's annotation files: interval labels, and where intervals start and end
- * (a moved boundary is two edits to the same time). Over the file (keeping the original as `.bak`) or as a
- * `_edited` copy beside it. The server refuses what would not leave a valid file and changes nothing then.
+ * Saves the tiers that changed of one annotation, each whole, on top of the revision the page read. The server
+ * checks the result (no gap or overlap in an interval lane, nothing past the audio, the document's schema) and
+ * changes nothing if it is not right; a revision that is no longer current is a `ConflictError`.
  */
-export async function saveTiers(item: string, source: string, mode: SaveMode, edits: SaveEdit[]): Promise<SavedTiers> {
+export async function saveTiers(item: string, source: string, baseRevision: number, tiers: SaveTier[]): Promise<SavedTiers> {
 	const res = await apiFetch(`/api/tiers/${item}`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ source, mode, edits })
+		body: JSON.stringify({ source, base_revision: baseRevision, tiers })
 	});
+	if (res.status === 409) {
+		let current = 0;
+		let detail = 'the annotation was changed since it was read';
+		try {
+			const body = await res.json();
+			current = Number(body.current_revision) || 0;
+			detail = [body.error, body.detail].filter(Boolean).join(' — ') || detail;
+		} catch {
+			/* not JSON */
+		}
+		throw new ConflictError(`409: ${detail}`, current);
+	}
 	return json<SavedTiers>(res);
 }
 

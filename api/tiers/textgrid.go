@@ -1,15 +1,9 @@
 // Package tiers reads Praat TextGrid annotations.
 //
-// PROVISIONAL, and deliberately so. This reads a TextGrid for DISPLAY: it
-// mints no identifiers and writes nothing back. The real importer is O1 in
-// docs/decisions.md, still open, because a round-trip has to reconcile Praat's
-// model with W8's stable per-annotation UUIDs and provenance - and W8 records
-// that those ids CANNOT be retrofitted. Minting them here would settle that
-// question by accident, and the ids invented would be the ones the corpus was
-// then stuck with.
-//
-// So: intervals come back with times and text, and nothing that looks like an
-// identity. When the importer is written it decides identity from scratch.
+// A TextGrid is the legacy format (W84): it is read here, and `api/praat` turns what is read into an annotation
+// document, once, the first time a recording is opened. Nothing is written back to a TextGrid by this package or by
+// the editor; an export is `api/praat`'s. Intervals and points come back with times in seconds and their text, and no
+// identity: ids are minted by the store when the document is saved.
 package tiers
 
 import (
@@ -32,9 +26,9 @@ type Interval struct {
 
 // Tier is one interval tier: labelled spans.
 type Tier struct {
-	// Item is the tier's place among ALL the file's items (interval and point tiers), counted from 1:
-	// what an edit names (tiers.Edit), because a name can repeat and the two lists below are
-	// numbered apart.
+	// Item is the tier's place among ALL the file's items (interval and point tiers), counted from 1: the
+	// order the tiers had in the file, which the import keeps, because a name can repeat and the two lists
+	// below are numbered apart.
 	Item      int        `json:"item"`
 	Name      string     `json:"name"`
 	Intervals []Interval `json:"intervals"`

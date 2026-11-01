@@ -6,6 +6,8 @@
 	import { checkContain, unreadableRules, type CLane } from '$lib/tiers/contain';
 	import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
 	import { autosaveTarget, NO_AUTOSAVE } from '$lib/tiers/autosave';
+	import { tiersToSave } from '$lib/tiers/document';
+	import { mergeSets } from '$lib/tiers/sets';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
 	import { resolveTierName } from '$lib/tiers/names';
@@ -43,12 +45,8 @@
 		pointOf,
 		isPointMoved,
 		editCount,
-		editsFor,
 		sourcesEdited,
 		dropSource,
-		saveModeFor,
-		copyName,
-		isEditedCopy,
 		labelProblem,
 		liveIntervals,
 		insertPoint,
@@ -106,9 +104,9 @@
 		userSettings,
 		sliceWindowFits,
 		spectralSlice,
+		ConflictError,
 		tiersFor,
 		saveTiers,
-		type SaveMode,
 		type CorpusItem,
 		type Layer,
 		type TierSet
@@ -216,6 +214,8 @@
 	 */
 	let tierSets = $state<TierSet[]>([]);
 	let tierSetIndex = $state(0);
+	/** Why the annotation on screen cannot be edited (a folder that cannot be written to, the hosted corpus), or ''. */
+	let setReadOnly = $derived(tierSets[tierSetIndex]?.read_only ?? '');
 
 	/**
 	 * Label edits not yet saved (tiers/edits.ts), with their undo and redo. They are kept per annotation file, so
@@ -227,12 +227,10 @@
 	let saving = $state(false);
 	/** What the last save did, or why not. */
 	let saveNote = $state<{ text: string; failed: boolean } | null>(null);
-	/** Which file a "where to save" question is about, while it is open. */
-	let askWhere = $state<string | null>(null);
+	/** The annotation that was changed since the page read it (409), while the reader is asked what to do. */
+	let askConflict = $state<{ source: string; current: number } | null>(null);
 	/** The recording the reader asked for while edits were unsaved, until they decide. */
 	let askDiscard = $state<string | null>(null);
-	/** A copy that would write over an earlier `_edited` file: which source's, until the reader decides. */
-	let askOverwrite = $state<string | null>(null);
 	/** The desktop window was asked to close while edits were unsaved: the question is open. */
 	let askClose = $state(false);
 	let dirty = $derived(editCount(edits) > 0);
@@ -412,16 +410,21 @@
 		selectionEnd = null;
 		const wanted = selected;
 		tiersFor(wanted)
-			.then((sets) => {
+			.then(({ sets, skipped }) => {
 				// A slower answer for a recording the reader has already left must not
 				// replace the levels of the one now on screen.
 				if (wanted !== selected) return;
 				tierSets = sets;
 				tierSetIndex = defaultSetIndex(sets);
 				const why = sets.find((x) => x.rules_error)?.rules_error;
-				if (why) {
-					saveNote = { text: `The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`, failed: true };
+				const notes: string[] = [];
+				if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
+				if (skipped.length > 0) {
+					// never just missing: which TextGrid, and why it could not be made an annotation
+					const list = skipped.slice(0, 3).map((x) => `${x.source} (${x.reason})`).join('; ');
+					notes.push(`Not shown: ${list}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`);
 				}
+				if (notes.length > 0) saveNote = { text: notes.join(' '), failed: true };
 			})
 			.catch(() => (tierSets = []));
 
@@ -515,8 +518,17 @@
 		editInterval(id);
 	}
 
+	// Moving to an annotation that cannot be edited (another level, a folder that cannot be written to) ends Edit mode.
+	$effect(() => {
+		if (setReadOnly && editMode) setEditMode(false);
+	});
+
 	function setEditMode(on: boolean) {
 		if (on === editMode || saving) return;
+		if (on && setReadOnly) {
+			saveNote = { text: `This annotation cannot be edited: ${setReadOnly}.`, failed: false };
+			return;
+		}
 		editMode = on;
 		editingId = null;
 		editingPoint = false;
@@ -747,24 +759,6 @@
 		edits = redo ? redoEdit(edits) : undoEdit(edits);
 	}
 
-	/** Where to save, remembered for the recording: asked once, and again only when the reader clears it. */
-	const SAVE_MODE_KEY = 'mxklab.saveMode.';
-	function rememberedMode(item: string): SaveMode | null {
-		try {
-			const v = localStorage.getItem(SAVE_MODE_KEY + item);
-			return v === 'copy' || v === 'replace' ? v : null;
-		} catch {
-			return null;
-		}
-	}
-	function rememberMode(item: string, mode: SaveMode) {
-		try {
-			localStorage.setItem(SAVE_MODE_KEY + item, mode);
-		} catch {
-			/* kept for this session only, by asking again */
-		}
-	}
-
 	/** The annotation files with unsaved edits, saved one after another; the first that cannot be asked about waits. */
 	async function saveEdits(nestingAccepted: string | null = null) {
 		if (saving || !selected || !dirty) return;
@@ -778,45 +772,58 @@
 				return;
 			}
 		}
-		// The working copy is saved in place and a remembered choice is followed; otherwise ask (edits.ts).
-		const mode = saveModeFor(source, rememberedMode(selected));
-		if (mode) return saveTo(source, mode);
-		askWhere = source;
+		return saveTo(source);
 	}
 
-	async function saveTo(source: string, mode: SaveMode, overwriteOk = false, andTheRest = true) {
+	/** Saves the annotation `source` (its edited tiers, whole) as its next revision. */
+	async function saveTo(source: string, andTheRest = true) {
 		const item = selected;
 		if (!item || saving) return;
-		// A copy is written over an earlier copy of the same file. The lanes may be showing the original, not
-		// that copy, so the edits would replace the earlier ones: say so and let the reader decide.
-		if (mode === 'copy' && !overwriteOk && !isEditedCopy(source) && tierSets.some((x) => x.source === copyName(source))) {
-			askOverwrite = source;
+		const set = tierSets.find((x) => x.source === source);
+		if (!set || set.read_only) {
+			saveNote = { text: `Not saved: ${set?.read_only || `${source} is not one of this recording's annotations`}.`, failed: true };
 			return;
 		}
 		saving = true;
 		saveNote = null;
 		let saved = false;
 		try {
-			const res = await saveTiers(item, source, mode, editsFor(edits, source, tierSets.find((x) => x.source === source)?.tiers ?? []));
+			const res = await saveTiers(item, source, set.revision, tiersToSave(edits, source, set.tiers, set.point_tiers, set.sample_rate));
 			if (item !== selected) return;
-			const sets = await tiersFor(item);
+			const { sets } = await tiersFor(item);
 			if (item !== selected) return;
 			edits = dropSource(edits, source);
-			tierSets = sets;
+			tierSets = mergeSets(tierSets, sets, sourcesEdited(edits));
 			const at = sets.findIndex((x) => x.source === res.saved);
 			tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
-			const kept = res.kept ? ` The original was already kept as ${res.kept}.` : '';
-			const bak = res.backup ? ` The original is kept as ${res.backup}.` : '';
-			saveNote = { text: `Saved ${res.saved}.${bak}${kept}`, failed: false };
+			saveNote = { text: `Saved ${res.saved} (revision ${res.revision}).`, failed: false };
 			saved = true;
 		} catch (e) {
+			if (e instanceof ConflictError) askConflict = { source, current: e.current };
 			saveNote = { text: `Not saved: ${e instanceof Error ? e.message : String(e)}`, failed: true };
 		} finally {
 			saving = false;
 		}
 		// Edits in another file wait their turn: after `saving` is cleared, which the next save needs.
-		// (An autosave leaves it: the next file is the effect's to take if its destination is settled, never a question.)
+		// (An autosave leaves it: the next file is the effect's to take, so a failure stops it.)
 		if (saved && dirty && andTheRest) await saveEdits();
+	}
+
+	/** The reader chose to reload an annotation that changed under them: its edits are dropped, its new content read. */
+	async function reloadAnnotation(source: string) {
+		const item = selected;
+		if (!item || saving) return;
+		try {
+			const { sets } = await tiersFor(item);
+			if (item !== selected) return;
+			edits = dropSource(edits, source);
+			tierSets = mergeSets(tierSets, sets, sourcesEdited(edits));
+			const at = sets.findIndex((x) => x.source === source);
+			tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			saveNote = { text: `Reloaded ${source}; your edits to it were dropped.`, failed: false };
+		} catch (e) {
+			saveNote = { text: `Not reloaded: ${e instanceof Error ? e.message : String(e)}`, failed: true };
+		}
 	}
 
 	// Autosave (the settings file, opt-in): a while after the last change, and only where the destination is already
@@ -851,23 +858,21 @@
 			editingId !== null ||
 			editingPoint ||
 			dragging !== null ||
-			askWhere !== null ||
+			askConflict !== null ||
 			askDiscard !== null ||
-			askOverwrite !== null ||
 			askClose ||
 			askMerge !== null ||
 			askNesting !== null;
 		if (!cfg.enabled || !item || !dirty || busy || e === autosaveFailedFor) return;
 		const target = autosaveTarget(
 			sourcesEdited(e),
-			rememberedMode(item),
-			tierSets.map((x) => x.source)
+			tierSets.filter((x) => x.read_only).map((x) => x.source)
 		);
 		if (!target) return;
 		// The schema asks first, and an autosave asks nothing: a file with a disagreement is left for the reader to save.
-		if (nestingEnforced && nestingIssuesFor(target.source).length > 0) return;
+		if (nestingEnforced && nestingIssuesFor(target).length > 0) return;
 		const timer = setTimeout(async () => {
-			await saveTo(target.source, target.mode, false, false);
+			await saveTo(target, false);
 			if (saveNote?.failed) autosaveFailedFor = edits;
 		}, cfg.seconds * 1000);
 		return () => clearTimeout(timer);
@@ -1686,7 +1691,7 @@
 	let askMerge = $state<{ item: number; index: number; first: string; second: string; join: boolean } | null>(null);
 
 	function canChangeNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null && askConflict === null;
 	}
 
 	function mergeSelected() {
@@ -1920,7 +1925,7 @@
 	}
 
 	function canDeleteNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null && askConflict === null;
 	}
 
 	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
@@ -2473,8 +2478,12 @@
 							type="button"
 							class="mode"
 							aria-pressed={editMode}
-							disabled={saving}
-							title={editMode ? 'Back to viewing: nothing can be changed by accident' : 'Edit the labels and boundaries of one lane'}
+							disabled={saving || (!editMode && setReadOnly !== '')}
+							title={editMode
+								? 'Back to viewing: nothing can be changed by accident'
+								: setReadOnly
+									? `This annotation cannot be edited: ${setReadOnly}`
+									: 'Edit the labels and boundaries of one lane'}
 							onclick={() => setEditMode(!editMode)}
 						>
 							{editMode ? 'Editing' : 'Viewing'}
@@ -2662,12 +2671,21 @@
 
 				</div>
 
+				{#if setReadOnly}
+					<p class="hint readonly" role="note">Read-only: {setReadOnly}.</p>
+				{/if}
+				{#if tierSets[tierSetIndex]?.notes}
+					<details class="hint import-notes">
+						<summary>This annotation was made from a TextGrid, and the import changed some of it</summary>
+						<p>{tierSets[tierSetIndex].notes}</p>
+					</details>
+				{/if}
 				{#if tierSets.length > 1}
 					<p class="hint">
 						{tierSets.length} annotation levels ·
 						<select bind:value={tierSetIndex}>
 							{#each tierSets as set, i (set.source)}
-								<option value={i}>{set.source}</option>
+								<option value={i}>{set.variant || set.source}{set.read_only ? ' (read-only)' : ''}</option>
 							{/each}
 						</select>
 						· {labelTiers.length + pointTiers.length} tiers
@@ -2746,34 +2764,20 @@
 </main>
 
 <ChoiceDialog
-	open={askWhere !== null}
-	title="Save the changes"
-	body={askWhere ? `Your edits are to ${askWhere}.` : ''}
-	choices={askWhere
-		? [
-				{
-					value: 'copy',
-					label: 'Save a copy',
-					hint: `Writes ${askWhere.replace(/(\.[^./]*)?$/, '_edited$1')} and leaves the original as it is.`,
-					primary: true
-				},
-				{
-					value: 'replace',
-					label: 'Replace the file',
-					hint: `Writes over ${askWhere}; the original is kept as ${askWhere}.bak.`
-				}
-			]
-		: []}
-	note="The choice is remembered for this recording."
-	onChoose={(mode) => {
-		const source = askWhere;
-		askWhere = null;
-		if (source && selected && (mode === 'copy' || mode === 'replace')) {
-			rememberMode(selected, mode);
-			void saveTo(source, mode);
-		}
+	open={askConflict !== null}
+	title="The annotation was changed"
+	body={askConflict
+		? `${askConflict.source} is at revision ${askConflict.current} now: it was changed since this page read it (by another program, or by hand). Your edits were made on the older one and were not saved.`
+		: ''}
+	cancelPrimary
+	note="Cancel keeps your edits; saving stays refused until you reload."
+	choices={[{ value: 'reload', label: 'Reload it', hint: 'Reads the annotation as it is now and drops your unsaved edits to it.' }]}
+	onChoose={(v) => {
+		const ask = askConflict;
+		askConflict = null;
+		if (v === 'reload' && ask) void reloadAnnotation(ask.source);
 	}}
-	onClose={() => (askWhere = null)}
+	onClose={() => (askConflict = null)}
 />
 <ChoiceDialog
 	open={askMerge !== null}
@@ -2890,22 +2894,6 @@
 		}
 	}}
 	onClose={() => (askDiscard = null)}
-/>
-<ChoiceDialog
-	open={askOverwrite !== null}
-	title="Replace the earlier copy?"
-	body={askOverwrite
-		? `${copyName(askOverwrite)} already exists. Saving a copy of ${askOverwrite} writes over it, and its edits are lost unless they are in this file too.`
-		: ''}
-	cancelPrimary
-	note="Cancel saves nothing; you keep editing."
-	choices={[{ value: 'overwrite', label: 'Replace the earlier copy' }]}
-	onChoose={(v) => {
-		const source = askOverwrite;
-		askOverwrite = null;
-		if (v === 'overwrite' && source) void saveTo(source, 'copy', true);
-	}}
-	onClose={() => (askOverwrite = null)}
 />
 <KeyHelp open={helpOpen} onClose={() => (helpOpen = false)} />
 <GoToTime

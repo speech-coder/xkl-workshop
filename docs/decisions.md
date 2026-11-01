@@ -8,7 +8,7 @@ Decisions are numbered **W1…** to avoid collision with `xkl-ws`'s **C1–C15**
 which remain authoritative in their own repository. Where this document cites a
 `C` number, it is deferring to a decision already made there, not restating it.
 
-**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) and W64 (moving one boundary alone) and W65 (autosave, and the settings file begins) decided 2026-11-18; W66 (the app's icon in the task bar) and W67 (the cursor goes with what is moved), W68 (slices are remembered by the page), W69 (zoom and font size in the settings file), W70 (finding text in the labels), W71 (replace in the labels), W72 (taking an interval or a landmark out: the save and the model), W73 (deleting from the page), W74 (adding a landmark), W75 (intervals with no label), W76 (the Go code uses `encoding/json/v2`), W77 (cutting an interval in two: the save and the model), W78 (cutting an interval in two, from the page), W79 (a boundary stops at a landmark it would strand) W80 (where nested lanes disagree: listed, not enforced), W81 (Split and Merge), W82 (copy and paste) and W83 (Cut) decided 2026-11-19 to 2026-11-26; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
+**Status:** W1–W33 decided; W34–W47 decided 2026-11-01 from the designs in `design/`; W48 added with the first gateway slice; W49–W51 decided 2026-11-11 (licences for new cloud services, the proxy repository, the shared application module and the Wails desktop); W52 (bundled fonts), W53 (the name mxklab, and where the desktop keeps files) and W54 (open on the last annotation level) decided 2026-11-14; W55 (annotation rules in YAML), W56 (saving patches the file's own bytes) W57 (editing a label) and W58 (moving a boundary in one lane) decided 2026-11-15; W59 (boundaries that are one instant move together) and W60 (View and Edit modes, one lane at a time) decided 2026-11-17; W61 (closing the desktop window with unsaved edits) and W62 (containment rules in the annotation schema) and W63 (editing landmarks) and W64 (moving one boundary alone) and W65 (autosave, and the settings file begins) decided 2026-11-18; W66 (the app's icon in the task bar) and W67 (the cursor goes with what is moved), W68 (slices are remembered by the page), W69 (zoom and font size in the settings file), W70 (finding text in the labels), W71 (replace in the labels), W72 (taking an interval or a landmark out: the save and the model), W73 (deleting from the page), W74 (adding a landmark), W75 (intervals with no label), W76 (the Go code uses `encoding/json/v2`), W77 (cutting an interval in two: the save and the model), W78 (cutting an interval in two, from the page), W79 (a boundary stops at a landmark it would strand) W80 (where nested lanes disagree: listed, not enforced), W81 (Split and Merge), W82 (copy and paste) W83 (Cut) decided 2026-11-19 to 2026-11-26, and W84 to W86 (annotating from scratch: the JSON annotation is the editor's format, schemas carry lanes, the toolbar) W87 (how the editor moves onto it) and W88 (the schemas live in their own repository, xkl-schemas) decided 2026-11-27; W49's open points were settled on 2026-11-12 (`tiny-auth-ui` and `tiny-auth-lib` MIT, `tiny-auth-ws` AGPL-3.0-only). Open items are in §3. Do not relitigate §2 without
 recording a superseding W number.
 
 ---
@@ -1256,6 +1256,8 @@ The rules an editor follows (which lanes nest in which, what counts as the same 
 
 #### W56 — Saving an edit patches the TextGrid's own bytes
 
+> **Superseded by W87 (J3, 2026-11-27).** A save now writes the annotation document and never the TextGrid; the save-mode questions (copy, replace, overwrite an earlier copy) and the `.bak` and `_edited` files are gone. What follows is how it was decided and is kept for the record; the patcher itself was removed in J4 (2026-11-27).
+
 Editing existing annotations writes them back to the TextGrid they came from. **Decided 2026-11-15.**
 
 - **No rewrite from a model.** `tiers.Patch` finds the value of each field to change in the file and replaces just that. Encoding and byte-order mark (UTF-8, UTF-8 BOM, UTF-16 either way), line endings, Praat's layout and number formats, trailing spaces, tiers the reader does not model and the 1e-16 differences in LaMIT's times all stay as they were. With no edits the result is the input; over all 882 TextGrids of the local corpus, rewriting every label as itself gives the identical file. A rewrite from a model would change what nobody asked to change.
@@ -1555,6 +1557,57 @@ The toolbar button that cut an interval in two (W78) is now called **Split**: it
 - **A landmark:** the label is copied and the landmark is **deleted**, this lane only (one with no label has nothing to cut: Delete removes it) (as W81 decided for linked lanes). There is no confirmation, unlike Delete: the step is undone with Ctrl+Z and the label is on the clipboard.
 - **Keys:** Ctrl+X acts only when no text field is focused and no text is selected on the page (the browser's to cut), and not behind a dialog (the page's guard from W81).
 - **Not done:** the system clipboard (W82); cutting a run of labels.
+
+#### W84 — The annotation of record is the JSON document; the editor is moved onto it first
+
+**Decided 2026-11-27** (design 13, answers to Q2, Q-N2, Q3, Q4, Q5). W34 already made `xkl.annotation/1` the file of record and TextGrid an import and export; the editor was built on TextGrid (W56 to W83) and is now moved to what W34 said.
+
+- **Order:** before any of the new feature, in steps: a design for the move (14), then J1 (the document in Go), J2 (TextGrid import and export, ids minted at import, the semantic round trip), J3 (the page and API read and save the JSON document; a recording with only a TextGrid is imported on first open). Every existing window check must pass unchanged: that is the proof the editor did not change.
+- **File name:** `<recording>.<variant>.annot.json` beside the audio, *variant* the header's label (`[A-Za-z0-9_-]{1,64}`, as the schema requires; default the schema's short name; refused if the recording has it). The name is a convenience: **what a file is lives in its header** (schema reference, variant, primary flag).
+- **Several annotations of one recording, under different schemas, coexist.** A corpus is not tied to one schema, nor a schema to one corpus.
+- **Schema identity:** each YAML schema has a fixed `id:` (a UUID) and a `revision:` the app raises on every write; an annotation names both.
+- **Annotator:** a name set once in the settings file, written into each annotation's header.
+- **Export:** TextGrid is export and legacy import only. A schema may declare an `export_tag` **only** for LaMIT-style names (`..._LEXI_LMm_VGm_C_N_G.TextGrid`, kept for backward compatibility); every other schema exports as `<recording>.<variant>.TextGrid`.
+- **No code assumes LaMIT or TextGrid.** Enforced by a test that scans the non-test sources for corpus-specific lane names and for TextGrid assumptions outside the importer, exporter and legacy reader.
+
+#### W85 — Schemas carry the lanes; four ship; the file is edited from the app or by hand
+
+**Decided 2026-11-27** (design 13, Q-N1, Q6 and the design comments).
+
+- **The schema file (W55) gains** `lanes:` (name, `kind: interval|point`, in screen order), `id`, `revision`, `short_name`, `export_tag` (W84). An annotation holds the lanes the user ticks when it is created; a rule that names a lane the annotation lacks is inert.
+- **Four ship, embedded, YAML, a comment on every key:** *default* (`words`, `phonemes`, `landmarks`; phonemes in words, landmarks in phonemes), *LaMIT* (the ten lanes of the fullest file, one schema, no prediction lanes), *TIMIT* (`text`, `words`, `words 2`, `phones`), *Buckeye* (`words`, `canonical`, `realized`, `pos`, `phones`, `events`). They are the examples for writing a schema and **the unit-test fixtures**: the same tests run over each.
+- **Editing:** the lane's *Properties* dialog changes the schema and writes the file at once, editing the YAML as a tree so comments survive; a change on disk is reloaded (an invalid file is not used, the last good one stays, the line is named); a write checks the file's hash first and asks rather than overwrite. *Open in editor* uses `MXKLAB_EDITOR`, `VISUAL`, `EDITOR`, then the system's; desktop only. **A shipped schema is copied to `~/.config/mxklab/schemas/` before it is edited.**
+- **Lanes, from the lane header:** Add lane, **Properties** (name, kind, nesting; replaces Rename and Nesting), Move up and down, Delete lane (asks, Cancel focused). A new interval lane starts as one unlabeled interval; a landmark lane empty.
+
+#### W86 — One Insert button; the toolbar by what it acts on
+
+**Decided 2026-11-27** (design 13, Q1, Q-N4).
+
+- **One button, *Insert*,** in place of *Add* and *Split*: it does what the Insert key does in the lane being edited (a landmark at the cursor in a landmark lane; cut the interval in two in an interval lane), and its tooltip says which. This replaces W81's name *Split* and the *Add* of W74/#90.
+- **Rule:** the toolbar acts on the selection or the cursor; the lane header on a lane; the File menu on files; nothing in two places; every command shows its key. A **Delete** button is added; it asks first and names the object and the lane. The layout is tried in practice and adjusted after use.
+- **Order of work:** J1 to J3, S1 (schemas), N2 and N3 (create), N4 (toolbar), N5 and N6 (lanes, the schema file); see design 13 §9.
+
+#### W87 — How the editor moves onto the JSON annotation
+
+**Decided 2026-11-27** (design 14, Q1 to Q6). It is the plan for W84's first step.
+
+- **Where it lives:** a **second `object.Service` over the corpus folder** (`store.OpenLocal`), used only for annotations, no catalog attached. A save is a revision with a base check, canonical JSON, the schema check, provenance and history in `<corpus>/.xkl/history/` (design 02's layout). The corpus folder stays as it is for audio and listing; making it a full store is later and moves no keys.
+- **Import:** one document per TextGrid, the variant being the file's tag, written the first time a recording is opened; the original is **never touched again** (a save writes only the document; a TextGrid comes from Export); a folder that cannot be written is opened read-only with the reason. What is snapped or differs is reported.
+- **Save:** the page sends the **whole document** with the base revision; the **server mints ids** (UUIDv7) for new items. The wire shape of `GET /api/tiers` and the page's `Edits` model stay (items gain ids, sets gain variant, revision and schema); lane positions change only with no edits pending.
+- **The Go side also refuses an interval lane with a gap or an overlap**, as a last defence against a page bug (W41's "structure only" is widened by this one cheap check).
+- **Hosted deployment:** annotations stay read-only there until sharing and ownership are decided.
+- **Goes:** the save-mode dialogs, `.bak` and `_edited`, then the TextGrid patcher (its own PR). History replaces `.bak`; a stale base is a conflict the page asks about.
+- **Steps:** J1 (the document and the service), J2 (import and export), J3 (the page reads and saves documents), J4 (remove the patcher). **Proof:** an equivalence test over every local corpus TextGrid, every existing window check unchanged, round trips, revisions, untouched originals, known-bad versions (design 14 §7).
+
+#### W88 — The schemas live in their own repository, xkl-schemas
+
+**Decided 2026-11-27.** The document types, their JSON Schemas, the specifications, the conformance fixtures and the annotation schemas that ship (default, LaMIT, TIMIT, Buckeye) are kept apart from the tools that use them, in a sibling repository, **`speech-coder/xkl-schemas`** (`~/xkl-schemas`), so that they belong to no one program and other tools, apps and languages can use them. The first user is this program, with no special standing there.
+
+- **Licence MIT for everything** in it (specifications, schemas, fixtures, code). **Private** on GitHub while incubating, public when `xkl` and `xkl-ws` are released as MIT.
+- **What moved:** `packages/annotation-schema` (the Zod definitions, generator, tests, fixtures, generated JSON Schemas) became xkl-schemas' `typescript/`, `fixtures/` and `json/`; the specifications are in its `specs/`; the new annotation schema type `xkl.annotation-schema-file/1` and the four YAML schemas are in its `annotation-schemas/`.
+- **How this program gets them:** copies, committed, from `scripts/sync-schemas.sh`: `json/` to `api/schemas/data`, `fixtures/` to `api/schemas/fixtures`, `annotation-schemas/` to `api/annotation/shipped`. The build and the tests need nothing outside this repository; `go test ./schemas -run Copies` fails if the copies differ from `../xkl-schemas` and says so loudly when it is not there. A schema is changed in xkl-schemas, never here.
+- **The Go side reads the new type** (`api/annotation`): `lanes`, `id`, `revision`, `description`, `short_name` and `export_tag`, with the rules JSON Schema cannot say (lane names unique, what a lane modifies is another lane, a modification lane says which); `schema:` is the type name or the number 1 this program wrote before (a tool's own compatibility, not part of the type); `annotation.ShippedSchemas()` lists the four, parsed by the same code as any user file. Run through the Go validator they validate against the published JSON Schema, the Go half of the equivalence the repository tests in TypeScript.
+- **Not done:** choosing a schema and making an annotation from it (design 13, N2 and N3).
 
 ---
 

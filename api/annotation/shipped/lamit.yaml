@@ -1,0 +1,107 @@
+# The LaMIT annotation schema: the ten lanes of the richest TextGrid of the LaMIT corpus
+# (<recording>_LEXI_LMm_VGm_C_N_G.TextGrid), as that file names and orders them.
+#
+# LaMIT (Di Benedetto et al., "The LaMIT database", Data in Brief 42, 2022) is Italian read speech with phoneme, word
+# and acoustic-landmark annotation. Its paper lists twelve tiers and no file has all twelve: the prediction tiers
+# `predLM` and `pred_vgplace` are the unadjusted versions of `LM` and `VG Place` and never sit beside them, so they are
+# not here. The spellings are the file's own; the corpus spells some of them in more than one way (`LmMods`, `LMMods`),
+# and a program that reads the other spellings needs a lane pattern for them, which this file does not claim.
+# Measured on the four speakers of the corpus (xkl-workshop docs/annotation-schema-defaults.md): 97.5 % of word
+# boundaries are exactly a phoneme boundary and 99.4 % within 5 ms, so the words nest over the phonemes.
+#
+# Every key is optional except `schema`; see default.yaml and specs/annotation-schema-file.md.
+
+# Which format this file is written for.
+schema: xkl.annotation-schema-file/1
+
+# A fixed identity (a UUIDv7).
+id: 0190a1c2-5b3e-7000-8000-0000000000d2
+
+# Raised by a program each time it changes the file.
+revision: 1
+
+# What the schema is called.
+name: LaMIT
+
+# What a person reads about it.
+description: The ten lanes of the richest LaMIT TextGrid; words over the LEXI phoneme tier and eight landmark lanes.
+
+# The variant an annotation made from this schema is given.
+short_name: lamit
+
+# A TextGrid export of an annotation made from this schema is written as <recording>_<export_tag>.TextGrid, which is how
+# the corpus names its files: the tag lists the tiers the file holds.
+export_tag: LEXI_LMm_VGm_C_N_G
+
+# The lanes, in the order the corpus's own file has them.
+lanes:
+  - name: words
+    kind: interval
+    description: The words of the sentence.
+  - name: LEXI phoneme
+    kind: interval
+    description: The phonemes, predicted from the phonetic form of the words and adjusted by hand.
+  - name: LM
+    kind: point
+    description: The acoustic landmarks (G, V, Nc, Sc, Fc and the others), regenerated from the adjusted phonemes.
+  - name: LmMods
+    kind: point
+    role: modification
+    modifies: LM
+    description: The manual corrections to the landmarks, with free notes.
+  - name: VG Place
+    kind: point
+    description: The place of articulation of the vowels and glides.
+  - name: VGMods
+    kind: point
+    role: modification
+    modifies: VG Place
+    description: The manual corrections to VG Place.
+  - name: pred_cplace
+    kind: point
+    description: The predicted place of articulation of the consonants.
+  - name: pred_nasal
+    kind: point
+    description: The predicted nasal property.
+  - name: pred_glottal
+    kind: point
+    description: The predicted glottal property.
+  - name: comments
+    kind: point
+    description: The annotator's comments.
+
+# Boundaries within 2 ms are one instant: 2 ms takes 91 to 100 % of the boundaries of every corpus measured, and beyond
+# it the match is mostly chance. 0 to 50.
+same_instant_ms: 2
+
+# No edit may leave an interval shorter than this many samples.
+min_interval_samples: 1
+
+# A lane named "X 2" overflows "X".
+overflow_lanes: '^(.*) [0-9]+$'
+
+# Lists where nested lanes disagree; does not ask before saving.
+nesting_check: advice
+
+# Looks for a nesting nobody declared, where at least 80 % of a parent's labelled intervals are runs of a child's.
+infer:
+  nesting: true
+  min_share: 0.8
+
+# The phonemes fill the words.
+nests:
+  - parent: words
+    child: LEXI phoneme
+
+# No lanes are the same segmentation shown twice.
+siblings: []
+
+# No containment rule is declared: a landmark's place in a phoneme is the corpus's data, not a rule of it.
+contain: []
+
+# An interval with no label is silence (the stretch before and after the sentence).
+empty_means:
+  - lane: words
+    means: silence
+  - lane: LEXI phoneme
+    means: silence

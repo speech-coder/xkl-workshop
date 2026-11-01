@@ -9,12 +9,8 @@ import {
 	labelOf,
 	isEdited,
 	editCount,
-	editsFor,
 	sourcesEdited,
-	isEditedCopy,
 	dropSource,
-	saveModeFor,
-	copyName,
 	moveBoundary,
 	moveBoundaries,
 	movePoint,
@@ -104,10 +100,6 @@ describe('label edits', () => {
 		let e = setLabel(noEdits(), b, 'w', 'two');
 		e = setLabel(e, a, 'hello', 'one');
 		e = setLabel(e, { source: 'other.TextGrid', item: 1, index: 1 }, 'x', 'y');
-		expect(editsFor(e, 'a_LEXI.TextGrid')).toEqual([
-			{ item: 1, index: 2, text: 'one' },
-			{ item: 3, index: 1, text: 'two' }
-		]);
 		expect(sourcesEdited(e)).toEqual(['a_LEXI.TextGrid', 'other.TextGrid']);
 	});
 
@@ -143,21 +135,6 @@ describe('label edits', () => {
 		expect(canUndo(d)).toBe(true);
 	});
 
-	it('a moved boundary is two changes to one time, merged with a label of the same interval', () => {
-		let e = moveBoundary(noEdits(), a, 1.25, 1.3); // boundary 2 of item 1: end of interval 2, start of 3
-		e = setLabel(e, a, 'hello', 'hullo');
-		expect(editsFor(e, 'a_LEXI.TextGrid')).toEqual([
-			{ item: 1, index: 2, text: 'hullo', t1_s: 1.3 },
-			{ item: 1, index: 3, t0_s: 1.3 }
-		]);
-		// a boundary next to another one's interval merges into that interval
-		e = moveBoundary(e, { ...a, index: 3 }, 2, 1.9);
-		expect(editsFor(e, 'a_LEXI.TextGrid')).toEqual([
-			{ item: 1, index: 2, text: 'hullo', t1_s: 1.3 },
-			{ item: 1, index: 3, t0_s: 1.3, t1_s: 1.9 },
-			{ item: 1, index: 4, t0_s: 1.9 }
-		]);
-	});
 
 	it('moves a boundary, takes it back, and counts it only while it is away from the file', () => {
 		let e = moveBoundary(noEdits(), a, 1.25, 1.3);
@@ -191,28 +168,6 @@ describe('label edits', () => {
 		expect(sourcesEdited(d)).toEqual(['other.TextGrid']);
 		expect(boundOf(d, a, 1.25)).toBe(1.25);
 		expect(boundOf(d, other, 1)).toBe(1.1);
-	});
-
-	it('knows an _edited copy from its source', () => {
-		expect(isEditedCopy('a_LEXI_edited.TextGrid')).toBe(true);
-		expect(isEditedCopy('sub/a_edited.TextGrid')).toBe(true);
-		expect(isEditedCopy('a_LEXI.TextGrid')).toBe(false);
-		expect(isEditedCopy('a_edited_v2.TextGrid')).toBe(false);
-	});
-
-	it('names the copy as the server does, beside the file', () => {
-		expect(copyName('a_LEXI.TextGrid')).toBe('a_LEXI_edited.TextGrid');
-		expect(copyName('sub.dir/a.TextGrid')).toBe('sub.dir/a_edited.TextGrid');
-		expect(copyName('sub.dir/noext')).toBe('sub.dir/noext_edited');
-		expect(copyName('a_edited.TextGrid')).toBe('a_edited.TextGrid');
-	});
-
-	it('saves a working copy in place whatever was remembered, and asks when nothing was', () => {
-		expect(saveModeFor('a_edited.TextGrid', 'replace')).toBe('copy');
-		expect(saveModeFor('a_edited.TextGrid', null)).toBe('copy');
-		expect(saveModeFor('a.TextGrid', 'replace')).toBe('replace');
-		expect(saveModeFor('a.TextGrid', 'copy')).toBe('copy');
-		expect(saveModeFor('a.TextGrid', null)).toBeNull();
 	});
 
 	it('refuses an empty label and a label of more than one line', () => {
@@ -268,7 +223,6 @@ describe('landmarks', () => {
 		expect(pointOf(e, lm, 1.25)).toBe(1.3);
 		expect(isPointMoved(e, lm)).toBe(true);
 		e = setLabel(e, lm, 'V', 'G');
-		expect(editsFor(e, 'a_LEXI.TextGrid')).toEqual([{ item: 4, index: 7, text: 'G', t_s: 1.3 }]);
 		expect(editCount(e)).toBe(2);
 	});
 	it('put back on the file\'s own time it is no edit, and each move is a step to undo', () => {
@@ -352,51 +306,41 @@ describe('deleting intervals and landmarks', () => {
 	const r = (index: number, item = 1): Ref => ({ source: src, item, index });
 	const del = (e: ReturnType<typeof noEdits>, index: number) => deleteInterval(e, src, tier, index);
 	const live = (e: ReturnType<typeof noEdits>) => liveIntervals(e, src, tier).map((iv) => [iv.index, iv.t0, iv.t1, iv.text]);
-	const wire = (e: ReturnType<typeof noEdits>) => editsFor(e, src, [tier]);
 
 	it('an interval deleted is absorbed by the one before it, which runs to where it ended', () => {
 		const e = del(noEdits(), 2);
 		expect(live(e)).toEqual([[1, 0, 2, 'a'], [3, 2, 3, 'c'], [4, 3, 4, 'd']]);
 		expect(liveBoundaries(e, src, tier)).toEqual([2, 3]);
-		expect(wire(e)).toEqual([{ item: 1, index: 1, t1_s: 2 }, { item: 1, index: 2, delete: true }]);
 	});
 
 	it('the first is absorbed by the next, which starts at the tier\'s start', () => {
 		const e = del(noEdits(), 1);
 		expect(live(e)).toEqual([[2, 0, 2, 'b'], [3, 2, 3, 'c'], [4, 3, 4, 'd']]);
 		expect(liveBoundaries(e, src, tier)).toEqual([2, 3]);
-		expect(wire(e)).toEqual([{ item: 1, index: 1, delete: true }, { item: 1, index: 2, t0_s: 0 }]);
 	});
 
 	it('the last: the one before it runs to the tier\'s end', () => {
 		const e = del(noEdits(), 4);
 		expect(live(e)).toEqual([[1, 0, 1, 'a'], [2, 1, 2, 'b'], [3, 2, 4, 'c']]);
-		expect(wire(e)).toEqual([{ item: 1, index: 3, t1_s: 4 }, { item: 1, index: 4, delete: true }]);
 	});
 
 	it('a run is absorbed whole, from either end', () => {
 		const mid = del(del(noEdits(), 2), 3);
 		expect(live(mid)).toEqual([[1, 0, 3, 'a'], [4, 3, 4, 'd']]);
-		expect(wire(mid)).toEqual([{ item: 1, index: 1, t1_s: 3 }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, delete: true }]);
 		const lead = del(del(noEdits(), 1), 2);
 		expect(live(lead)).toEqual([[3, 0, 3, 'c'], [4, 3, 4, 'd']]);
-		expect(wire(lead)).toEqual([{ item: 1, index: 1, delete: true }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, t0_s: 0 }]);
 		const tail = del(del(noEdits(), 4), 3);
 		expect(live(tail)).toEqual([[1, 0, 1, 'a'], [2, 1, 4, 'b']]);
 	});
 
 	it('the order of the deletions does not matter', () => {
 		expect(live(del(del(noEdits(), 3), 2))).toEqual(live(del(del(noEdits(), 2), 3)));
-		expect(wire(del(del(noEdits(), 3), 2))).toEqual(wire(del(del(noEdits(), 2), 3)));
 	});
 
 	it('the boundary where they now meet can be moved, and is written on both sides', () => {
 		const moved = moveBoundary(noEdits(), r(2), 3 - 1, 2.5); // boundary 2: the end of interval 2, the start of 3
 		const e = del(moved, 2);
 		expect(live(e)).toEqual([[1, 0, 2.5, 'a'], [3, 2.5, 3, 'c'], [4, 3, 4, 'd']]);
-		expect(wire(e)).toEqual([{ item: 1, index: 1, t1_s: 2.5 }, { item: 1, index: 2, delete: true }, { item: 1, index: 3, t0_s: 2.5 }]);
-		// the same when the move comes after the deletion
-		expect(wire(moveBoundary(del(noEdits(), 2), r(2), 2, 2.5))).toEqual(wire(e));
 	});
 
 	it('the moves of boundaries that go are dropped with it, the others stay', () => {
@@ -414,9 +358,7 @@ describe('deleting intervals and landmarks', () => {
 		const d = del(noEdits(), 2); // boundary 1 is gone with it
 		const moved = moveBoundary(d, r(1), 1, 1.4);
 		expect(live(moved)).toEqual(live(d));
-		expect(wire(moved)).toEqual(wire(d));
 		const named = setLabel(d, r(2), 'b', 'B');
-		expect(wire(named)).toEqual(wire(d));
 		expect(live(named)).toEqual(live(d));
 	});
 
@@ -447,32 +389,12 @@ describe('deleting intervals and landmarks', () => {
 		const e = del(setLabel(noEdits(), r(2), 'b', 'B'), 2);
 		expect(editCount(e)).toBe(1);
 		expect(isEdited(e, r(2))).toBe(false);
-		expect(wire(setLabel(del(noEdits(), 2), r(3), 'c', 'C'))).toContainEqual({ item: 1, index: 3, text: 'C' });
 	});
 
 	it('counts as an unsaved edit of its file, and leaves with the file', () => {
 		const e = del(noEdits(), 2);
 		expect(sourcesEdited(e)).toEqual([src]);
 		expect(editCount(dropSource(e, src))).toBe(0);
-		expect(editsFor(e, 'other.TextGrid', [tier])).toEqual([]);
-	});
-
-	it('a tier with nothing deleted is written as it always was, with or without the tiers', () => {
-		const e = moveBoundary(setLabel(noEdits(), r(1), 'a', 'A'), r(2), 2, 2.5);
-		const plain = editsFor(e, src);
-		expect(plain).toEqual([
-			{ item: 1, index: 1, text: 'A' },
-			{ item: 1, index: 2, t1_s: 2.5 },
-			{ item: 1, index: 3, t0_s: 2.5 }
-		]);
-		expect(editsFor(e, src, [tier])).toEqual(plain);
-	});
-
-	it('matches what the server takes (the example of its test, with the same times)', () => {
-		const grid: FileTier = { item: 1, intervals: [{ t0_s: 0, t1_s: 0.5000000000000001, text: '' }, { t0_s: 0.5, t1_s: 1.25, text: 'hello' }, { t0_s: 1.25, t1_s: 2, text: 'world' }] };
-		const e = deleteInterval(noEdits(), src, grid, 2);
-		// the boundary is the file's 0.5000000000000001 before interval 2 and goes; interval 1 runs to 1.25
-		expect(JSON.parse(JSON.stringify(editsFor(e, src, [grid])))).toEqual([{ item: 1, index: 1, t1_s: 1.25 }, { item: 1, index: 2, delete: true }]);
 	});
 
 	it('a landmark: deleted with its label and its move, one step', () => {
@@ -480,10 +402,7 @@ describe('deleting intervals and landmarks', () => {
 		const e = deletePoint(setLabel(movePoint(noEdits(), p, 1, 1.1), p, 'V', 'W'), p);
 		expect(isDeleted(e, p)).toBe(true);
 		expect(editCount(e)).toBe(1);
-		expect(editsFor(e, src)).toEqual([{ item: 3, index: 2, delete: true }]);
 		expect(deletePoint(e, p)).toBe(e);
-		// moved or named after it has gone: not written
-		expect(editsFor(movePoint(setLabel(e, p, 'V', 'Z'), p, 1, 1.3), src)).toEqual([{ item: 3, index: 2, delete: true }]);
 		const u = undo(e);
 		expect(isDeleted(u, p)).toBe(false);
 		expect(pointOf(u, p, 1)).toBe(1.1);
@@ -555,24 +474,9 @@ describe('landmarks added', () => {
 		const gone = deletePoint(a.e, a.ref);
 		expect(editCount(gone)).toBe(0);
 		expect(isDeleted(gone, a.ref)).toBe(false);
-		expect(editsFor(gone, src)).toEqual([]);
 		expect(insertedPoints(undo(gone), src, 3).length).toBe(1);
 	});
 
-	it('is written as an insertion with a time and a label and no number, after the other changes, in time order', () => {
-		const a = add(noEdits(), 2.5, 'W');
-		const b = add(a.e, 1.5, 'V');
-		const e = setLabel(b.e, { source: src, item: 3, index: 1 }, 'G', 'Gg');
-		expect(editsFor(e, src)).toEqual([
-			{ item: 3, index: 1, text: 'Gg' },
-			{ item: 3, index: 0, insert: true, t_s: 1.5, text: 'V' },
-			{ item: 3, index: 0, insert: true, t_s: 2.5, text: 'W' }
-		]);
-		expect(editsFor(e, 'other.TextGrid')).toEqual([]);
-		// the same shape as the server's own test takes
-		const one = add(noEdits(), 1.0, 'X', 2);
-		expect(JSON.parse(JSON.stringify(editsFor(one.e, src)))).toEqual([{ item: 2, index: 0, insert: true, t_s: 1, text: 'X' }]);
-	});
 
 	it('naming it right after adding it is part of the same step; later, it is a step of its own', () => {
 		const a = add(noEdits(), 1.5, '?');
@@ -634,7 +538,6 @@ describe('intervals cut in two', () => {
 	const r = (index: number): Ref => ({ source: src, item: 1, index });
 	const live = (e: ReturnType<typeof noEdits>) => liveIntervals(e, src, tier).map((iv) => [iv.index, iv.t0, iv.t1, iv.text]);
 	const cut = (e: ReturnType<typeof noEdits>, t: number) => splitInterval(e, src, tier, t)!;
-	const wire = (e: ReturnType<typeof noEdits>) => editsFor(e, src, [tier]);
 
 	it('keeps the label on the first part and makes a second with none, with a number below zero', () => {
 		const { edits, ref } = cut(noEdits(), 1.5);
@@ -663,18 +566,11 @@ describe('intervals cut in two', () => {
 
 	it('is written as a change to the first part and a new interval after the file\'s interval it was cut from', () => {
 		const { edits, ref } = cut(noEdits(), 1.5);
-		expect(wire(edits)).toEqual([
-			{ item: 1, index: 2, t1_s: 1.5 },
-			{ item: 1, index: 2, insert: true, t0_s: 1.5, t1_s: 2, text: '' }
-		]);
 		// named
 		const named = setLabel(edits, ref, '', 'x');
-		expect(wire(named)[1]).toEqual({ item: 1, index: 2, insert: true, t0_s: 1.5, t1_s: 2, text: 'x' });
 		expect(live(named)[2]).toEqual([-1, 1.5, 2, 'x']);
 		expect(Object.keys(named.current)).toHaveLength(1);
 		expect(labelOf(named, ref, '')).toBe('x');
-		// the same shape as the server's test takes
-		expect(JSON.parse(JSON.stringify(wire(edits)))).toEqual([{ item: 1, index: 2, t1_s: 1.5 }, { item: 1, index: 2, insert: true, t0_s: 1.5, t1_s: 2, text: '' }]);
 	});
 
 	it('the boundary it was cut at can be moved, and then so can the one at its end', () => {
@@ -688,7 +584,6 @@ describe('intervals cut in two', () => {
 		expect(live(undo(moved))[1][2]).toBe(1.5);
 		const both = moveBoundaries(edits, [{ ref, original: 0, t: 1.6 }, { ref: r(2), original: 2, t: 2.2 }]);
 		expect(live(both).slice(2, 4)).toEqual([[-1, 1.6, 2.2, ''], [3, 2.2, 3, 'c']]);
-		expect(wire(both)).toContainEqual({ item: 1, index: 3, t0_s: 2.2 });
 	});
 
 	it('can be cut again: the pieces are written in order, each after the interval of the file that they came from', () => {
@@ -696,10 +591,6 @@ describe('intervals cut in two', () => {
 		const second = cut(first.edits, 1.8);
 		expect(second.ref.index).toBe(-2);
 		expect(live(second.edits).slice(1, 4)).toEqual([[2, 1, 1.5, 'b'], [-1, 1.5, 1.8, ''], [-2, 1.8, 2, '']]);
-		expect(wire(second.edits).filter((x) => x.insert)).toEqual([
-			{ item: 1, index: 2, insert: true, t0_s: 1.5, t1_s: 1.8, text: '' },
-			{ item: 1, index: 2, insert: true, t0_s: 1.8, t1_s: 2, text: '' }
-		]);
 		// and a cut made in one order or the other
 		const rev = cut(cut(noEdits(), 1.8).edits, 1.5);
 		expect(live(rev.edits).map((x) => [x[1], x[2]])).toEqual(live(second.edits).map((x) => [x[1], x[2]]));
@@ -730,11 +621,6 @@ describe('intervals cut in two', () => {
 		const gone = deleteInterval(noEdits(), src, tier, 3);
 		const d = splitInterval(gone, src, tier, 2.5)!;
 		expect(live(d.edits)).toEqual([[1, 0, 1, 'a'], [2, 1, 2.5, 'b'], [-1, 2.5, 3, ''], [4, 3, 4, 'd']]);
-		expect(wire(d.edits)).toEqual([
-			{ item: 1, index: 2, t1_s: 2.5 },
-			{ item: 1, index: 3, delete: true },
-			{ item: 1, index: 2, insert: true, t0_s: 2.5, t1_s: 3, text: '' }
-		]);
 		// the first interval deleted: b runs from the start of the tier, and a cut at 0.5 is in b's stretch
 		const first = deleteInterval(noEdits(), src, tier, 1);
 		const f = splitInterval(first, src, tier, 0.5)!;
@@ -751,31 +637,9 @@ describe('intervals cut in two', () => {
 		// b (the first part) deleted: a takes its stretch, the piece stays
 		const b = deleteInterval(edits, src, tier, 2);
 		expect(live(b)).toEqual([[1, 0, 1.5, 'a'], [-1, 1.5, 2, ''], [3, 2, 3, 'c'], [4, 3, 4, 'd']]);
-		expect(wire(b)).toEqual([
-			{ item: 1, index: 1, t1_s: 1.5 },
-			{ item: 1, index: 2, delete: true },
-			{ item: 1, index: 2, insert: true, t0_s: 1.5, t1_s: 2, text: '' }
-		]);
 	});
 
-	it('cuts in two tiers are written tier by tier, whatever order they were made in', () => {
-		const other: FileTier = { item: 2, intervals: [{ t0_s: 0, t1_s: 4, text: 'w' }] };
-		const second = splitInterval(noEdits(), src, other, 3)!;
-		const both = splitInterval(second.edits, src, tier, 1.5)!;
-		expect(editsFor(both.edits, src, [tier, other]).filter((x) => x.insert).map((x) => x.item)).toEqual([1, 2]);
-	});
 
-	it('a cut is never dropped quietly: writing it without its tier is an error', () => {
-		const { edits } = cut(noEdits(), 1.5);
-		expect(() => editsFor(edits, src)).toThrow(/tier 1/);
-		expect(() => editsFor(edits, src, [])).toThrow(/not given/);
-		expect(() => editsFor(edits, src, [{ item: 9, intervals: [] }])).toThrow();
-		// another file's edits are not asked for it
-		expect(editsFor(edits, 'other.TextGrid')).toEqual([]);
-		// a landmark added needs no tier, as before
-		const lm = insertPoint(noEdits(), { source: src, item: 3, index: -1 }, 1.5, 'V');
-		expect(editsFor(lm, src)).toEqual([{ item: 3, index: 0, insert: true, t_s: 1.5, text: 'V' }]);
-	});
 
 	it('a boundary made by a cut counts as moved (unsaved), and the file\'s own does not until it is', () => {
 		const { edits, ref } = cut(noEdits(), 1.5);
@@ -794,17 +658,10 @@ describe('intervals cut in two', () => {
 		const orphan = { ...edits, current: Object.fromEntries(Object.entries(edits.current).map(([k, x]) => [k, x.kind === 'insert' ? { ...x, parent: 12, t: 1.7 } : x])) };
 		const shown = liveIntervals(orphan, src, stale).map((x) => [x.index, x.t0, x.t1]);
 		expect(shown).toEqual([[1, 0, 1], [2, 1, 1.7], [-1, 1.7, 2]]);
-		expect(editsFor(orphan, src, [stale]).filter((x) => x.insert)).toEqual([{ item: 1, index: 2, insert: true, t0_s: 1.7, t1_s: 2, text: '' }]);
 		const low = { ...orphan, current: Object.fromEntries(Object.entries(orphan.current).map(([k, x]) => [k, x.kind === 'insert' ? { ...x, parent: -3 } : x])) };
 		expect(liveIntervals(low, src, stale).map((x) => x.index)).toEqual([1, -1, 2]);
 	});
 
-	it('a tier with a cut is written whole, and one without is as it was', () => {
-		const other: FileTier = { item: 2, intervals: [{ t0_s: 0, t1_s: 4, text: 'w' }] };
-		const { edits } = cut(setLabel(noEdits(), { source: src, item: 2, index: 1 }, 'w', 'W'), 1.5);
-		expect(editsFor(edits, src, [tier, other])).toContainEqual({ item: 2, index: 1, text: 'W' });
-		expect(editsFor(edits, src, [tier, other]).filter((x) => x.item === 1)).toHaveLength(2);
-	});
 });
 
 describe('what was added or cut and is gone can no longer be edited', () => {

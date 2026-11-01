@@ -1,0 +1,10 @@
+{
+  "schema": "xkl.annotation-schema-file/1",
+  "nests": [
+    {
+      "parent": "a",
+      "child": "b",
+      "extra": 1
+    }
+  ]
+}

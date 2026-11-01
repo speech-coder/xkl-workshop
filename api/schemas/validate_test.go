@@ -28,7 +28,7 @@ type fixture struct {
 }
 
 func fixturesDir() string {
-	return filepath.Join("..", "..", "packages", "annotation-schema", "fixtures")
+	return "fixtures"
 }
 
 func manifest(t *testing.T) []fixture {

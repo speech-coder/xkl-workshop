@@ -105,7 +105,7 @@ func TestTheHashDoesNotDependOnProvenanceOrLayout(t *testing.T) {
 
 func fixtures(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
-	paths, err := filepath.Glob("../../packages/annotation-schema/fixtures/" + dir + "/*.json")
+	paths, err := filepath.Glob("../schemas/fixtures/" + dir + "/*.json")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no fixtures in %s (%v): the gate cannot run, so it fails", dir, err)
 	}
@@ -404,7 +404,7 @@ func TestTheInputIsNotModified(t *testing.T) {
 
 func FuzzCanonicalize(f *testing.F) {
 	for _, dir := range []string{"valid", "invalid"} {
-		paths, _ := filepath.Glob("../../packages/annotation-schema/fixtures/" + dir + "/*.json")
+		paths, _ := filepath.Glob("../schemas/fixtures/" + dir + "/*.json")
 		for _, p := range paths {
 			b, _ := os.ReadFile(p)
 			f.Add(b)

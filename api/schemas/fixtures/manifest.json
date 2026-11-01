@@ -1,0 +1,353 @@
+[
+  {
+    "file": "valid/annotation.minimal.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "a well-formed document"
+  },
+  {
+    "file": "valid/annotation.lamit-like.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "a well-formed document"
+  },
+  {
+    "file": "valid/annotation.with-provenance.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "a well-formed document"
+  },
+  {
+    "file": "valid/annotation-schema.lamit-like.json",
+    "schema": "xkl.annotation-schema/1",
+    "valid": true,
+    "why": "a well-formed document"
+  },
+  {
+    "file": "valid/recording-meta.lamit-like.json",
+    "schema": "xkl.recording-meta/1",
+    "valid": true,
+    "why": "a well-formed document"
+  },
+  {
+    "file": "valid/annotation.end-before-start.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "structurally valid: an interval ending before it starts is a rule for annotation-core, not part of the schema (a .refine() here would make Zod stricter than the JSON Schema it generates)"
+  },
+  {
+    "file": "valid/annotation.point-outside-parent.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "structurally valid: containment in a parent is a rule for annotation-core, not part of the schema"
+  },
+  {
+    "file": "valid/annotation.name-200-code-points.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "a name of exactly 200 code points, which is 400 UTF-16 code units: Zod and JSON Schema must both count code points"
+  },
+  {
+    "file": "invalid/annotation.no-schema.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "no schema field",
+    "pointer": "/schema"
+  },
+  {
+    "file": "invalid/annotation.wrong-schema-id.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "names a version this schema does not describe",
+    "pointer": "/schema"
+  },
+  {
+    "file": "invalid/annotation.v4-id.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a UUIDv4 where a UUIDv7 is required",
+    "pointer": "/id"
+  },
+  {
+    "file": "invalid/annotation.negative-sample.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a negative sample index",
+    "pointer": "/tiers/2/items/0/sample"
+  },
+  {
+    "file": "invalid/annotation.fractional-sample.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a fractional sample index",
+    "pointer": "/tiers/0/items/0/start_sample"
+  },
+  {
+    "file": "invalid/annotation.interval-item-in-point-tier.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "an interval item inside a point tier",
+    "pointer": "/tiers/2/items/0/start_sample"
+  },
+  {
+    "file": "invalid/annotation.misspelt-key.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a misspelt key is refused, not kept",
+    "pointer": "/tiers/0/items/0/labell"
+  },
+  {
+    "file": "invalid/annotation.unknown-tier-kind.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a tier kind that is neither interval nor point",
+    "pointer": "/tiers/0/kind"
+  },
+  {
+    "file": "invalid/annotation.bad-role.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a role outside manual, predicted, modification",
+    "pointer": "/tiers/2/role"
+  },
+  {
+    "file": "invalid/annotation.zero-revision.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a revision below 1 in the provenance block",
+    "pointer": "/_provenance/rev"
+  },
+  {
+    "file": "invalid/annotation.non-pair-attribute.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "an attribute that is not a key/value pair",
+    "pointer": "/tiers/1/items/3/attributes/0/key"
+  },
+  {
+    "file": "invalid/annotation-schema.bad-severity.json",
+    "schema": "xkl.annotation-schema/1",
+    "valid": false,
+    "why": "a severity that is not off, warn or enforce",
+    "pointer": "/rules/0/severity"
+  },
+  {
+    "file": "invalid/annotation-schema.unknown-rule-type.json",
+    "schema": "xkl.annotation-schema/1",
+    "valid": false,
+    "why": "a misspelt built-in rule type is not an extension (extensions start x-)",
+    "pointer": "/rules/0/type"
+  },
+  {
+    "file": "invalid/annotation-schema.no-encoding.json",
+    "schema": "xkl.annotation-schema/1",
+    "valid": false,
+    "why": "no symbol encoding",
+    "pointer": "/symbol_encoding"
+  },
+  {
+    "file": "invalid/annotation-schema.both-encodings.json",
+    "schema": "xkl.annotation-schema/1",
+    "valid": false,
+    "why": "an encoding other than ipa or xsampa",
+    "pointer": "/symbol_encoding"
+  },
+  {
+    "file": "invalid/recording-meta.offset-time.json",
+    "schema": "xkl.recording-meta/1",
+    "valid": false,
+    "why": "a time with an offset instead of UTC Z",
+    "pointer": "/recorded_at"
+  },
+  {
+    "file": "invalid/recording-meta.short-sha.json",
+    "schema": "xkl.recording-meta/1",
+    "valid": false,
+    "why": "a hash that is not 64 hex digits",
+    "pointer": "/recording/sha256"
+  },
+  {
+    "file": "invalid/annotation.name-201-code-points.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "a name of 201 code points, one over the limit, in characters outside the BMP",
+    "pointer": "/recording/name"
+  },
+  {
+    "file": "invalid/recording-meta.one-emoji-language.json",
+    "schema": "xkl.recording-meta/1",
+    "valid": false,
+    "why": "a language tag of one code point (two UTF-16 units): below the minimum of 2 under code-point counting",
+    "pointer": "/speaker/language"
+  },
+  {
+    "file": "invalid/annotation.slash-in-unknown-key.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "an unknown root key named recording/name, whose pointer must be escaped so it is not mistaken for the valid recording's name field",
+    "pointer": "/recording~1name"
+  },
+  {
+    "file": "invalid/annotation.tilde-in-unknown-key.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "an unknown root key containing a tilde, which a JSON Pointer writes as ~0",
+    "pointer": "/a~0b"
+  },
+  {
+    "file": "valid/annotation.integer-written-as-float.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "an integer written 16086.0 is still an integer to JSON Schema, and JavaScript reads it as one"
+  },
+  {
+    "file": "invalid/annotation.sample-2-to-the-53.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "2^53 is not a safe integer: a double cannot tell it from its neighbour",
+    "pointer": "/tiers/0/items/0/sample"
+  },
+  {
+    "file": "invalid/annotation.sample-beyond-2-to-the-53.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "2^53+1 cannot be written as a double; a reader that rounds it to 2^53 must still refuse it, and an exact reader refuses it as over the maximum",
+    "pointer": "/tiers/0/items/0/sample"
+  },
+  {
+    "file": "valid/annotation.with-annotator.json",
+    "schema": "xkl.annotation/1",
+    "valid": true,
+    "why": "a well-formed document with the annotator's name"
+  },
+  {
+    "file": "invalid/annotation.empty-annotator.json",
+    "schema": "xkl.annotation/1",
+    "valid": false,
+    "why": "an empty annotator name",
+    "pointer": "/annotator"
+  },
+  {
+    "file": "valid/annotation-schema-file.minimal-name.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": true,
+    "why": "the smallest file: only the format, written as the type name"
+  },
+  {
+    "file": "valid/annotation-schema-file.layered-change.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": true,
+    "why": "a file that says only what it changes: a tolerance and an empty list that replaces the one below"
+  },
+  {
+    "file": "valid/annotation-schema-file.lamit-like.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": true,
+    "why": "every key, with lanes, rules and a containment rule that takes the parent's label from the child's"
+  },
+  {
+    "file": "invalid/annotation-schema-file.misspelt-key.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a misspelt key is an error, not a default",
+    "pointer": "/same_instnt_ms"
+  },
+  {
+    "file": "invalid/annotation-schema-file.wrong-format.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a format number this schema does not describe (the shorthand 1 is a tool's, not the type's)",
+    "pointer": "/schema"
+  },
+  {
+    "file": "invalid/annotation-schema-file.no-format.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "the format is required",
+    "pointer": "/schema"
+  },
+  {
+    "file": "invalid/annotation-schema-file.bad-nesting-check.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "only advice or enforced",
+    "pointer": "/nesting_check"
+  },
+  {
+    "file": "invalid/annotation-schema-file.tolerance-over-50.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a tolerance past 50 ms would link every boundary",
+    "pointer": "/same_instant_ms"
+  },
+  {
+    "file": "invalid/annotation-schema-file.min-share-zero.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a share is above 0",
+    "pointer": "/infer/min_share"
+  },
+  {
+    "file": "invalid/annotation-schema-file.empty-interval-of-zero.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "an interval cannot be empty",
+    "pointer": "/min_interval_samples"
+  },
+  {
+    "file": "invalid/annotation-schema-file.bad-lane-kind.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a lane is an interval lane or a point lane",
+    "pointer": "/lanes/0/kind"
+  },
+  {
+    "file": "invalid/annotation-schema-file.lane-with-no-name.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a lane has a name",
+    "pointer": "/lanes/0/name"
+  },
+  {
+    "file": "invalid/annotation-schema-file.sibling-group-of-one.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a group of siblings has at least two lanes",
+    "pointer": "/siblings/0"
+  },
+  {
+    "file": "invalid/annotation-schema-file.means-too-long.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "the word is written inside a lane",
+    "pointer": "/empty_means/0/means"
+  },
+  {
+    "file": "invalid/annotation-schema-file.slack-over-50.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "slack is from 0 to 50 ms",
+    "pointer": "/contain/0/slack_ms"
+  },
+  {
+    "file": "invalid/annotation-schema-file.short-name-with-a-space.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "a short name is part of a file name",
+    "pointer": "/short_name"
+  },
+  {
+    "file": "invalid/annotation-schema-file.nest-with-an-unknown-key.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "an unknown key inside a nesting",
+    "pointer": "/nests/0/extra"
+  },
+  {
+    "file": "invalid/annotation-schema-file.means-with-a-newline.json",
+    "schema": "xkl.annotation-schema-file/1",
+    "valid": false,
+    "why": "the word is one line",
+    "pointer": "/empty_means/0/means"
+  }
+]

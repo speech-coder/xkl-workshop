@@ -180,14 +180,37 @@ const selfCheckScript = `
     const gone = endLine();
     [res.end_gone_wave, res.end_gone_gram, res.end_gone_energy, res.end_gone_f0] = gone.canvases;
     res.end_gone_elements = document.querySelectorAll('.end-cursor').length;
+    // An annotation that cannot be saved (its folder is read-only) is shown, and cannot be edited: the level says so,
+    // the Edit button is off with the reason, and nothing is written to the folder.
+    {
+      const sel = document.querySelector('header select');
+      const back = sel.value;
+      const ro = Array.from(sel.options).map(o => o.value).find(v => v.startsWith('zz/'));
+      if (ro) {
+        sel.value = ro; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await until('ro_loaded', () => document.querySelectorAll('.tier .interval').length > 0 && sel.value === ro, 10000);
+        await new Promise(r => setTimeout(r, 600));
+        const mb = document.querySelector('.toolbar button.mode');
+        res.ro_note = ((document.querySelector('.hint.readonly') || {}).textContent || '').trim();
+        res.ro_import_notes = /no name/.test(((document.querySelector('details.import-notes') || {}).textContent || ''));
+        res.ro_mode_off = !!mb && mb.disabled === true && /cannot be edited/.test(mb.title);
+        mb.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 300));
+        res.ro_stays_viewing = /Viewing/.test(document.querySelector('.toolbar button.mode').textContent);
+        sel.value = back; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await until('ro_back', () => sel.value === back && document.querySelectorAll('.tier .interval').length > 0, 10000);
+        await new Promise(r => setTimeout(r, 600));
+      }
+    }
     // Editing: a label selected, then F2, opens a field over it with the label in it; Enter keeps the new text and
-    // marks the label as unsaved; Ctrl+S asks where, and a copy goes beside the file as <name>_edited.
+    // marks the label as unsaved; Ctrl+S saves the annotation at once (a new revision of its document), asking nothing.
     const rec = document.querySelector('header select');
     const firstRec = rec.value;
     res.first_rec = firstRec;
-    try { localStorage.removeItem('mxklab.saveMode.' + firstRec); } catch (e) {}
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const ivs = () => Array.from(document.querySelectorAll('.tier[data-tier=ipa] .interval'));
+    const idsOf = async (src) => { const j = await (await fetch('/api/tiers/' + firstRec)).json(); const st = j.sets.find(x => x.source === src) || { tiers: [], point_tiers: [] }; return [...st.tiers.flatMap(t => [t.id, ...t.intervals.map(i => i.id)]), ...st.point_tiers.flatMap(t => [t.id, ...t.points.map(p => p.id)])].join(','); };
+    const idsBefore = await idsOf(firstRec + '.textgrid.annot.json');
     let tgt = ivs().find(b => b.textContent.trim() === 'tʰɪŋ');
     tgt.click();
     await sleep(500);
@@ -230,18 +253,15 @@ const selfCheckScript = `
     }
     res.edit_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
-    await until('save_dialog', () => !!document.querySelector('dialog[open]'), 5000);
-    const sd = document.querySelector('dialog[open]');
-    res.save_dialog_title = sd ? (sd.querySelector('h2') || {}).textContent : null;
-    if (sd) sd.querySelector('[data-choice=copy]').click();
     await until('saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
     await sleep(600);
+    res.save_asked = !!document.querySelector('dialog[open]');
+    res.ids_kept = idsBefore.length > 100 && idsBefore === await idsOf(firstRec + '.textgrid.annot.json');
     res.save_note = ((document.querySelector('.toolbar .note') || {}).textContent) || '';
     res.save_unsaved_left = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     const lvl = document.querySelector('.hint select'); res.save_level = lvl ? lvl.options[lvl.selectedIndex].textContent.trim() : null;
     res.save_label_after = ivs().some(b => b.textContent.trim() === 'tʰɪŋɡ' && !b.classList.contains('edited'));
-    // On the copy now: a second edit is saved in place with no question (the copy is the working file), and
-    // Ctrl+Z takes an edit back.
+    // A second edit is saved the same way, as the next revision, with no question, and Ctrl+Z takes an edit back.
     const retype = async (from, to) => {
       await ensureEdit();
       const b = ivs().find(x => x.textContent.trim() === from);
@@ -273,15 +293,12 @@ const selfCheckScript = `
     // that would write over an earlier copy asks first. Choosing it with nothing unsaved asks nothing.
     const secondRec = Array.from(rec.options).map(o => o.value).find(v => v !== firstRec);
     rec.value = secondRec; rec.dispatchEvent(new Event('change', { bubbles: true }));
-    await until('tone2_loaded', () => ivs().length > 0 && rec.value === secondRec && !document.querySelector('.hint select'), 10000);
+    await until('tone2_loaded', () => ivs().length > 0 && rec.value === secondRec, 10000);
     await sleep(800);
     res.switch_asked = !!document.querySelector('dialog[open]');
-    try { localStorage.removeItem('mxklab.saveMode.' + secondRec); } catch (e) {}
     await retype('ɛ', 'ɛ#');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
-    await until('tone2_dialog', () => !!document.querySelector('dialog[open]'), 5000);
-    document.querySelector('dialog[open] [data-choice=copy]').click();
-    await until('tone2_saved', () => new RegExp('Saved ' + secondRec + '_edited').test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
+    await until('tone2_saved', () => new RegExp('Saved ' + secondRec + '\\.textgrid\\.annot\\.json').test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 8000);
     await sleep(600);
     const lvl2 = document.querySelector('.hint select');
     const pick = async (i) => { lvl2.value = String(i); lvl2.dispatchEvent(new Event('change', { bubbles: true })); await sleep(500); };
@@ -291,17 +308,73 @@ const selfCheckScript = `
     await retype('b̥ɐ̃ʲ', 'b̥ɐ̃ʲY');
     res.multi_status = (document.querySelector('.toolbar .status') || {}).textContent || '';
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
-    await until('overwrite_dialog', () => !!document.querySelector('dialog[open]'), 5000);
-    const od = document.querySelector('dialog[open]');
-    res.overwrite_title = od ? (od.querySelector('h2') || {}).textContent : null;
-    if (od) od.querySelector('[data-choice=overwrite]').click();
     await until('multi_saved', () => !/unsaved/.test(((document.querySelector('.toolbar .status') || {}).textContent) || '') && /Saved/.test(((document.querySelector('.toolbar .status') || {}).textContent) || ''), 10000);
     await sleep(600);
     res.multi_left = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     const served = await (await fetch('/api/tiers/' + secondRec)).json();
     const texts = (src) => ((served.sets.find(x => x.source === src) || { tiers: [] }).tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.map(i => i.text);
-    res.multi_copy_texts = texts(secondRec + '_edited.TextGrid');
-    res.multi_orig_texts = texts(secondRec + '.TextGrid');
+    res.multi_asked = !!document.querySelector('dialog[open]');
+    res.multi_main_texts = texts(secondRec + '.textgrid.annot.json');
+    res.multi_other_texts = texts(secondRec + '.B.annot.json');
+    // Someone else changes the annotation while the page holds an edit (another program, a hand edit): the save is
+    // refused, the dialog says so with Cancel as the answer, the edit is kept; reloading takes the other change and
+    // drops the page's.
+    {
+      const stat2 = () => (document.querySelector('.toolbar .status') || {}).textContent || '';
+      await retype('ɛ#', 'ɛ#c');
+      const cur = await (await fetch('/api/tiers/' + secondRec)).json();
+      const cs = cur.sets.find(x => x.source === secondRec + '.textgrid.annot.json');
+      const ct = cs.tiers.find(t => t.name === 'ipa');
+      const other = { source: cs.source, base_revision: cs.revision, tiers: [{ item: ct.item, intervals: ct.intervals.map((iv, i) => ({ id: iv.id, start_sample: Math.round(iv.t0_s * 16000), end_sample: Math.round(iv.t1_s * 16000), label: iv.text === 'ɛ#' ? 'ɛ-other' : iv.text })) }] };
+      res.conflict_other_saved = (await fetch('/api/tiers/' + secondRec, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(other) })).status === 200;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('conflict_dialog', () => !!document.querySelector('dialog[open]'), 8000);
+      const cdlg = document.querySelector('dialog[open]');
+      res.conflict_title = (cdlg.querySelector('h2') || {}).textContent;
+      res.conflict_choices = Array.from(cdlg.querySelectorAll('[data-choice]')).map(b => b.getAttribute('data-choice')).join(',');
+      res.conflict_cancel_focused = document.activeElement === cdlg.querySelector('[data-choice=cancel]');
+      cdlg.querySelector('[data-choice=cancel]').click();
+      await sleep(400);
+      res.conflict_kept = /1 unsaved edit/.test(stat2()) && ivs().some(b => b.textContent.trim() === 'ɛ#c') && /Not saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('conflict_dialog2', () => !!document.querySelector('dialog[open]'), 8000);
+      document.querySelector('dialog[open] [data-choice=reload]').click();
+      await until('conflict_reloaded', () => !/unsaved/.test(stat2()) && ivs().some(b => b.textContent.trim() === 'ɛ-other'), 8000);
+      res.conflict_reloaded = !ivs().some(b => b.textContent.trim() === 'ɛ#c') && /Reloaded/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '');
+      // back to the label the later checks expect, saved on top of what was reloaded
+      await retype('ɛ-other', 'ɛ#');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('conflict_restored', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat2()), 8000);
+    }
+    // Two annotations with edits, and the SECOND is changed by someone else while the first is saved: the first save
+    // refreshes what the page knows of the recording, but the second keeps the revision its edits were made on, so its
+    // save is a conflict and not an overwrite of the other change.
+    {
+      const stat3 = () => (document.querySelector('.toolbar .status') || {}).textContent || '';
+      await pick(0);
+      await retype('ɛ!', 'ɛ!1');
+      await pick(1);
+      await retype('b̥ɐ̃ʲY', 'b̥ɐ̃ʲZ');
+      const cur2 = await (await fetch('/api/tiers/' + secondRec)).json();
+      const cs2 = cur2.sets.find(x => x.source === secondRec + '.textgrid.annot.json');
+      const ct2 = cs2.tiers.find(t => t.name === 'ipa');
+      const ext = { source: cs2.source, base_revision: cs2.revision, tiers: [{ item: ct2.item, intervals: ct2.intervals.map(iv => ({ id: iv.id, start_sample: Math.round(iv.t0_s * 16000), end_sample: Math.round(iv.t1_s * 16000), label: iv.text === 'kʷa˥˩' ? 'kʷa-ext' : iv.text })) }] };
+      await fetch('/api/tiers/' + secondRec, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ext) });
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('stale_dialog', () => !!document.querySelector('dialog[open]'), 10000);
+      res.stale_title = (document.querySelector('dialog[open] h2') || {}).textContent;
+      document.querySelector('dialog[open] [data-choice=cancel]').click();
+      await sleep(400);
+      const after2 = await (await fetch('/api/tiers/' + secondRec)).json();
+      const main2 = after2.sets.find(x => x.source === secondRec + '.textgrid.annot.json').tiers.find(t => t.name === 'ipa').intervals.map(i => i.text);
+      const other2 = after2.sets.find(x => x.source === secondRec + '.B.annot.json').tiers.find(t => t.name === 'ipa').intervals.map(i => i.text);
+      res.stale_not_overwritten = main2.includes('kʷa-ext') && main2.includes('b̥ɐ̃ʲY') && !main2.includes('b̥ɐ̃ʲZ') && other2.includes('ɛ!1');
+      res.stale_edit_kept = /1 unsaved edit/.test(stat3());
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+      await until('stale_dialog2', () => !!document.querySelector('dialog[open]'), 8000);
+      document.querySelector('dialog[open] [data-choice=reload]').click();
+      await until('stale_reloaded', () => !/unsaved/.test(stat3()), 8000);
+    }
     // Moving a boundary: dragging a handle shows the time and changes nothing until it is let go; one lane only;
     // Ctrl+Z puts it back; an arrow key moves a focused handle by a millisecond; the save writes both sides of
     // the boundary to the same time, and the other lane's boundary at that instant stays where it was.
@@ -401,7 +474,7 @@ const selfCheckScript = `
     await until('drag_saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || ''), 8000);
     await sleep(600);
     const after = await (await fetch('/api/tiers/' + secondRec)).json();
-    const lane2 = (name) => (after.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { tiers: [] }).tiers.find(t => t.name === name) || { intervals: [] };
+    const lane2 = (name) => (after.sets.find(x => x.source === secondRec + '.textgrid.annot.json') || { tiers: [] }).tiers.find(t => t.name === name) || { intervals: [] };
     const iv = lane2('ipa').intervals, xs = lane2('xsampa').intervals;
     res.moved_end = iv[1] ? iv[1].t1_s : null; res.moved_start = iv[2] ? iv[2].t0_s : null;
     res.other_lane_end = xs[1] ? xs[1].t1_s : null;
@@ -441,7 +514,7 @@ const selfCheckScript = `
         await until('lm_saved', () => /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || ''), 8000);
         await sleep(600);
         const served2 = await (await fetch('/api/tiers/' + secondRec)).json();
-        const lmSet = served2.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { point_tiers: [] };
+        const lmSet = served2.sets.find(x => x.source === secondRec + '.textgrid.annot.json') || { point_tiers: [] };
         const pts = ((lmSet.point_tiers || []).find(t => t.name === 'LM') || { points: [] }).points;
         res.lm_points = pts;
         res.lm_saved = pts.length === 3 && Math.abs(pts[1].t_s - 1.5) < 0.0006 && pts[1].text === 'V2' && pts[0].t_s === 0.25 && pts[0].text === 'V' && pts[2].t_s === 2.75 && pts[2].text === 'Sc';
@@ -463,7 +536,7 @@ const selfCheckScript = `
       await until('autosaved', () => /No changes/.test(stat()) && /Saved/.test(((document.querySelector('.toolbar .note') || {}).textContent) || ''), 10000);
       res.autosaved = /No changes/.test(stat());
       const served3 = await (await fetch('/api/tiers/' + secondRec)).json();
-      const lm3 = ((served3.sets.find(x => x.source === secondRec + '_edited.TextGrid') || { point_tiers: [] }).point_tiers || []).find(t => t.name === 'LM') || { points: [] };
+      const lm3 = ((served3.sets.find(x => x.source === secondRec + '.textgrid.annot.json') || { point_tiers: [] }).point_tiers || []).find(t => t.name === 'LM') || { points: [] };
       res.autosave_point = lm3.points[1] ? lm3.points[1].t_s : null;
       await setting('autosave: {enabled: false, seconds: 1}\n');
       await until('autosave_off', () => !/autosave on/.test(stat()), 6000);
@@ -677,7 +750,6 @@ const selfCheckScript = `
       await choose('linked');
       key('s', { ctrlKey: true });
       await until('delete_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
-      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
       await until('delete_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
       await sleep(600);
       const served = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
@@ -782,7 +854,6 @@ const selfCheckScript = `
       const before = await lmCount();
       key('s', { ctrlKey: true });
       await until('insert_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
-      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
       await until('insert_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
       await sleep(600);
       const sv2 = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
@@ -1063,7 +1134,6 @@ const selfCheckScript = `
       const filesBefore = counts(await (await fetch('/api/tiers/' + recName)).json());
       key('s', { ctrlKey: true });
       await until('cut_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
-      if (q('dialog[open]')) { const c = q('dialog[open] [data-choice=copy]') || q('dialog[open] [data-choice=replace]'); c.click(); await sleep(300); if (q('dialog[open] [data-choice=overwrite]')) q('dialog[open] [data-choice=overwrite]').click(); }
       await until('cut_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
       await sleep(600);
       const served = await (await fetch('/api/tiers/' + recName)).json();

@@ -15,18 +15,18 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/speech-coder/xkl-workshop/api/annotation"
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/document"
 	"github.com/speech-coder/xkl-workshop/api/logging"
+	"github.com/speech-coder/xkl-workshop/api/praat"
 	"github.com/speech-coder/xkl-workshop/api/registry"
-	"github.com/speech-coder/xkl-workshop/api/tiers"
 )
 
 type Server struct {
@@ -45,6 +45,11 @@ type Server struct {
 	schemaFile string
 	// settingsFile is the user's preferences (settings.Load); empty for the defaults.
 	settingsFile string
+
+	// docs is the annotation store of the corpus folder, opened on first use (annotations.go).
+	docs     *document.Store
+	docsErr  error
+	docsOnce sync.Once
 }
 
 // WithSettingsFile names the user's settings file.
@@ -364,110 +369,6 @@ func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "audio.wav", time.Time{}, bytes.NewReader(wav))
 }
 
-// tiers returns the annotation tiers beside an item, read from its Praat
-// TextGrid sidecars.
-//
-// PROVISIONAL. This is a reader for DISPLAY: it mints no identifiers and
-// writes nothing back. The importer proper is O1 in docs/decisions.md, still
-// open, because a round-trip has to reconcile Praat's model with W8's stable
-// per-annotation ids - and W8 records that those cannot be retrofitted.
-// Minting them here would settle that question by accident.
-//
-// Unlike a waveform container, an annotation format IS this layer's business:
-// the tier module lives in the workshop, not in the DSP service.
-func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
-	path, err := s.corpus.Resolve(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "no such item", err.Error())
-		return
-	}
-
-	// Sidecars are <base>*.TextGrid: the corpus names annotation levels by
-	// suffix - _LEXI, _LEXI_LM, _LEXI_LMm_VGm_C_N_G - so one waveform has
-	// several, and which to show is the reader's choice rather than ours.
-	matches, err := sidecars(path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "cannot scan for tiers", err.Error())
-		return
-	}
-
-	type set struct {
-		Source string       `json:"source"`
-		Tiers  []tiers.Tier `json:"tiers"`
-		// Was a COUNT of what had been skipped. These carry the Klatt/Stevens
-		// landmark alphabet in this corpus, which is the layer the application
-		// exists to look at, so they are read and drawn rather than tallied.
-		PointTiers []tiers.PointTier `json:"point_tiers"`
-		XMaxS      float64           `json:"xmax_s"`
-	}
-	out := struct {
-		Sets []set `json:"sets"`
-		// Rules are what the editor needs to link boundaries (annotation.Rules). When the schema files do
-		// not load, Rules is null and RulesError says which file and why: boundaries then move one lane at
-		// a time, and the person is told, rather than the rules being guessed.
-		Rules      *linkRules `json:"rules"`
-		RulesError string     `json:"rules_error,omitempty"`
-	}{Sets: []set{}}
-
-	for _, m := range matches {
-		fh, err := os.Open(m)
-		if err != nil {
-			continue
-		}
-		parsed, perr := tiers.Parse(fh)
-		fh.Close()
-		if perr != nil {
-			// One unreadable level must not deny the others: a corpus can
-			// hold a file written by something else entirely.
-			s.log.Warn("skipping unreadable TextGrid", "file", m, "err", perr)
-			continue
-		}
-		rel, _ := filepath.Rel(filepath.Dir(path), m)
-		out.Sets = append(out.Sets, set{
-			Source:     filepath.ToSlash(rel),
-			Tiers:      parsed.Tiers,
-			PointTiers: parsed.PointTiers,
-			XMaxS:      parsed.XMax,
-		})
-	}
-
-	rules, _, rerr := annotation.Load(s.corpus.Root(), filepath.Dir(path), s.schemaFile)
-	if rerr != nil {
-		out.RulesError = rerr.Error()
-	} else {
-		lr := &linkRules{SameInstantMs: rules.SameInstantMs, Bases: map[string]string{}, Contain: []containRule{}, EmptyMeans: []emptyMean{}, NestingCheck: rules.NestingCheck, Nests: []nestRule{}, Siblings: [][]string{}}
-		lr.Infer.Nesting, lr.Infer.MinShare = rules.InferNesting, rules.InferMinShare
-		for _, n := range rules.Nests {
-			lr.Nests = append(lr.Nests, nestRule{Parent: n.Parent, Child: n.Child})
-		}
-		for _, g := range rules.Siblings {
-			lr.Siblings = append(lr.Siblings, append([]string(nil), g...))
-		}
-		for _, m := range rules.EmptyMeans {
-			lr.EmptyMeans = append(lr.EmptyMeans, emptyMean{Lane: m.Lane, Means: m.Means})
-		}
-		for _, c := range rules.Contains {
-			cr := containRule{Child: c.Child, Parent: c.Parent, ChildLabel: c.ChildLabel, ParentLabel: c.ParentLabel}
-			if c.SlackMs != nil {
-				cr.SlackMs = *c.SlackMs
-			}
-			lr.Contain = append(lr.Contain, cr)
-		}
-		for _, st := range out.Sets {
-			for _, t := range st.Tiers {
-				lr.Bases[t.Name] = rules.Base(t.Name)
-			}
-			// Point lanes too: a landmark lane "LM 2" is an overflow of "LM" for the containment patterns.
-			for _, t := range st.PointTiers {
-				lr.Bases[t.Name] = rules.Base(t.Name)
-			}
-		}
-		out.Rules = lr
-	}
-
-	writeJSON(w, http.StatusOK, out)
-}
-
 // linkRules is what the client uses to decide which boundaries of other lanes move with a dragged one:
 // those within SameInstantMs of it, in a lane that is not an overflow of the dragged lane's own base.
 // Bases maps each lane name to the lane it overflows from (itself when it is not an overflow).
@@ -508,85 +409,28 @@ type containRule struct {
 	ParentLabel *string `json:"parent_label"`
 }
 
-// sidecars lists the TextGrids beside a waveform, sorted.
+// sidecars lists the TextGrids beside a waveform (the legacy annotation files, imported once: annotations.go), sorted.
 func sidecars(wav string) ([]string, error) {
 	base := strings.TrimSuffix(wav, filepath.Ext(wav))
 	matches, err := filepath.Glob(base + "*.TextGrid")
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(matches)
-	return matches, nil
+	// a longer name that only begins like the recording's (v10 beside v1) is another recording's
+	out := matches[:0]
+	for _, m := range matches {
+		if praat.IsSidecar(wav, m) {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // maxForwardBody bounds the envelope of an analysis request (an item, the analyses, a range, a few parameters).
 // The body is read to its end (encoding/json/v2 refuses what follows the value), so without a bound a client could
 // hold a handler and its connection on an upload of any length.
 const maxForwardBody = 1 << 20
-
-// maxSaveBody bounds a save request: edits are a few dozen bytes each.
-const maxSaveBody = 8 << 20
-
-// saveTiers applies edits to one of an item's TextGrids and writes the result, over the file (keeping the
-// original as .bak) or as a _edited copy beside it (tiers.Save). The client names the file by the Source it
-// was given by GET, and it must be one of the item's own sidecars: a path of the client's choosing is never
-// opened.
-//
-// The hosted deployment has one corpus for everyone signed in, and this writes into it; there it is refused
-// until who may edit what is decided.
-func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
-	if s.identity != nil {
-		writeError(w, http.StatusForbidden, "saving is not available here",
-			"annotations are saved by the desktop application; the hosted corpus is shared and read-only")
-		return
-	}
-	wav, err := s.corpus.Resolve(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "no such item", err.Error())
-		return
-	}
-	var req struct {
-		Source string       `json:"source"`
-		Mode   tiers.Mode   `json:"mode"`
-		Edits  []tiers.Edit `json:"edits"`
-	}
-	// One value, read to the end: what follows it (a second value, junk, a megabyte of spaces) is an error, and
-	// the size limit applies to all of it. A member nobody knows (a misspelt "edits") is an error too, not
-	// silently dropped, and so is a repeated one.
-	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxSaveBody), &req, json.RejectUnknownMembers(true)); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be one JSON value with source, mode and edits", err.Error())
-		return
-	}
-	matches, err := sidecars(wav)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "cannot scan for tiers", err.Error())
-		return
-	}
-	var target string
-	for _, m := range matches {
-		if rel, err := filepath.Rel(filepath.Dir(wav), m); err == nil && filepath.ToSlash(rel) == req.Source {
-			target = m
-			break
-		}
-	}
-	if target == "" {
-		writeError(w, http.StatusNotFound, "no such annotation file", "source must be one the item lists")
-		return
-	}
-	res, err := tiers.Save(target, req.Edits, req.Mode)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "the edits were not saved", err.Error())
-		return
-	}
-	rel := func(p string) string {
-		if p == "" {
-			return ""
-		}
-		x, _ := filepath.Rel(filepath.Dir(wav), p)
-		return filepath.ToSlash(x)
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"saved": rel(res.Path), "backup": rel(res.Backup), "kept": rel(res.Kept)})
-}
 
 // analyze forwards to whichever service offers the requested analyzer, with
 // the corpus item resolved to a file:// URI on the way.

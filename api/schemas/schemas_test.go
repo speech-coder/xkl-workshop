@@ -1,10 +1,7 @@
 package schemas
 
 import (
-	"bytes"
 	"encoding/json/jsontext"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,7 +17,7 @@ func schema(id string) string {
 
 func TestBuiltinHasTheStartingSet(t *testing.T) {
 	r := Builtin()
-	want := []string{"xkl.annotation-schema/1", "xkl.annotation/1", "xkl.recording-meta/1"}
+	want := []string{"xkl.annotation-schema-file/1", "xkl.annotation-schema/1", "xkl.annotation/1", "xkl.recording-meta/1"}
 	if got := r.IDs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("IDs = %v, want %v", got, want)
 	}
@@ -50,54 +47,6 @@ func TestIDsIsACopy(t *testing.T) {
 	ids[0] = "tampered"
 	if r.IDs()[0] == "tampered" {
 		t.Error("IDs returned the registry's own slice")
-	}
-}
-
-// The test that stops the gateway validating against yesterday's schema. The
-// Zod package is the source and these are copies, so a change there without
-// `go generate ./schemas` must be a red test here.
-func TestEmbeddedSchemasAreTheGeneratedOnes(t *testing.T) {
-	src := filepath.Join("..", "..", "packages", "annotation-schema", "schemas")
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		// Failing, not skipping: a drift check that quietly does not run is
-		// worse than none, because it reads as a pass.
-		t.Fatalf("cannot read the generated schemas at %s: %v", src, err)
-	}
-	var names []string
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".schema.json") {
-			continue
-		}
-		names = append(names, e.Name())
-		original, err := os.ReadFile(filepath.Join(src, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		copied, err := builtinFS.ReadFile("data/" + e.Name())
-		if err != nil {
-			t.Errorf("%s is generated but not embedded: run `go generate ./schemas` from api/", e.Name())
-			continue
-		}
-		if !bytes.Equal(original, copied) {
-			t.Errorf("%s differs from packages/annotation-schema/schemas: run `bun run generate` there, then `go generate ./schemas` from api/", e.Name())
-		}
-	}
-	if len(names) == 0 {
-		t.Fatalf("no generated schemas found in %s", src)
-	}
-	embedded, err := builtinFS.ReadDir("data")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range embedded {
-		found := false
-		for _, n := range names {
-			found = found || n == e.Name()
-		}
-		if !found {
-			t.Errorf("%s is embedded but no longer generated: run `go generate ./schemas` from api/", e.Name())
-		}
 	}
 }
 

@@ -1,0 +1,78 @@
+# The TIMIT annotation schema: the lanes of a TIMIT sentence as xkl-workshop's converter makes them
+# (scripts/to-textgrid.py): the sentence, its words, its phones.
+#
+# TIMIT (LDC93S1 and the rest) is American English read speech with word and phone boundaries in samples. TIMIT's words
+# can overlap ("had your" is "jh"); an interval lane cannot, so the overlapping word goes to a further lane, `words 2`,
+# which overflows `words`. Measured on LDC93S1: the 13 word boundaries are all phone boundaries.
+#
+# Every key is optional except `schema`; see default.yaml and specs/annotation-schema-file.md.
+
+# Which format this file is written for.
+schema: xkl.annotation-schema-file/1
+
+# A fixed identity (a UUIDv7).
+id: 0190a1c2-5b3e-7000-8000-0000000000d3
+
+# Raised by a program each time it changes the file.
+revision: 1
+
+# What the schema is called.
+name: TIMIT
+
+# What a person reads about it.
+description: The sentence, its words (with an overflow lane for overlapping words) and its phones.
+
+# The variant an annotation made from this schema is given.
+short_name: timit
+
+# The lanes, in the order the converter writes them.
+lanes:
+  - name: text
+    kind: interval
+    description: The whole sentence as text, one interval.
+  - name: words
+    kind: interval
+    description: The words; silence before the first word and after the last is an unlabeled interval.
+  - name: words 2
+    kind: interval
+    description: The words that overlap the one before them, which `words` cannot hold.
+  - name: phones
+    kind: interval
+    description: The phones, in TIMIT's own phone set.
+
+# Boundaries within 2 ms are one instant. 0 to 50.
+same_instant_ms: 2
+
+# No edit may leave an interval shorter than this many samples.
+min_interval_samples: 1
+
+# "words 2" overflows "words": it is more words, not a lane that nests in it.
+overflow_lanes: '^(.*) [0-9]+$'
+
+# Lists where nested lanes disagree; does not ask before saving.
+nesting_check: advice
+
+# Looks for a nesting nobody declared.
+infer:
+  nesting: true
+  min_share: 0.8
+
+# The phones fill the words, in both word lanes.
+nests:
+  - parent: words
+    child: phones
+  - parent: words 2
+    child: phones
+
+# No lanes are the same segmentation shown twice.
+siblings: []
+
+# Every phone lies inside a word interval of `words` (a silence is an unlabeled interval there).
+contain:
+  - child: phones
+    parent: words
+
+# An interval with no label in `words` is the silence before or after the speech.
+empty_means:
+  - lane: words
+    means: silence

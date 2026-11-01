@@ -80,6 +80,11 @@
       ],
       "additionalProperties": false
     },
+    "annotator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "language": {
       "type": "string",
       "minLength": 2,

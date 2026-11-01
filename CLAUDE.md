@@ -36,8 +36,8 @@ reasoning is recorded.
 - **Levelled request logging** in both back ends (W29): the level filters
   requests, never startup, and a request's severity comes from the request.
 - **Annotation editing** (W55–W83), in Edit mode, one lane at a time (W60), every step undoable and saved
-  by patching the TextGrid's own bytes (W56), with autosave optional (W65): edit a label (W57); move a
-  boundary, with the others at the same instant (W59) or alone (W64); add and delete landmarks (W63, W74)
+  as a new revision of the annotation's JSON document (W87; the TextGrid is imported once and never written),
+  with autosave optional (W65): edit a label (W57); move a boundary, with the others at the same instant (W59) or alone (W64); add and delete landmarks (W63, W74)
   and intervals (W73); intervals with no label (W75); **Split** and **Merge** (W77–W78, W81);
   **Copy, Paste and Cut** inside the app (W82–W83: Ctrl+C / Ctrl+V / Ctrl+X); find, replace and delete in
   the labels (W70–W73, Ctrl+F). Rules come from the annotation schema in YAML (W55): containment (W62)
@@ -50,9 +50,13 @@ reasoning is recorded.
 
 ### What is a placeholder
 
-- **Annotation identity.** Tiers are read from and saved to Praat `TextGrid` files by patching their bytes
-  (W56). Nothing on that path mints an identifier, because that is O1 and W8 records that stable
-  per-annotation ids cannot be retrofitted.
+- **Annotation identity, and the move to JSON (W84, W87, design 14).** An annotation is a JSON document,
+  `<recording>.<variant>.annot.json` beside the audio, saved through the object service over the corpus folder
+  (a revision with a base check, history in `.xkl/history/`, UUIDv7 ids minted by the server). A recording's
+  Praat TextGrids are imported once, the first time it is opened (`api/praat`), and never written again; what an
+  import changed or could not read is said. The page saves the tiers that changed, whole, on top of the revision
+  it read; a save on an old revision is a conflict the reader is asked about. Done: J1 (`api/document`), J2
+  (`api/praat`), J3 (the API and the page), J4 (the TextGrid patcher is gone: `api/tiers` only reads now).
 - **Not done:** the system clipboard (the app's own is used), macOS and Windows desktop builds, packaging
   and signing, cloud sign-in in the desktop, an xkl-ws result cache, CI.
 
@@ -90,7 +94,6 @@ The underlying commands, if you want one of them on its own:
 cd api && go build -o xkl-workshop . && ./xkl-workshop -config config.yaml
 cd api && go test ./... && go vet ./... && gofmt -l . && go fix -diff ./...   # the last prints nothing when the code is up to date; `go fix ./...` applies it (run it again until it prints nothing)
 cd desktop && go fix -diff -tags desktop,purego ./...   # the desktop shell builds on Linux only for now, so only this tag set can be fixed
-cd api && go generate ./schemas   # copy the generated JSON Schemas into the Go embed (after bun run generate)
 cd api && go test ./e2e           # end to end: builds the binary, runs it as a process, talks HTTP (-short skips the slow one)
 
 # SPA (bun, not npm — see Environment below)
@@ -99,10 +102,10 @@ cd ui && bun run test     # vitest
 cd ui && bun run lint     # eslint, including the W17 rule
 cd ui && bun run build    # static output in build/
 
-# Annotation schema package (W41, design 07)
-cd packages/annotation-schema && bun run test      # Zod vs generated JSON Schema
-cd packages/annotation-schema && bun run lint && bun run check
-cd packages/annotation-schema && bun run generate  # rewrite schemas/ after changing src/
+# Schemas live in a separate repository, ~/xkl-schemas (W88): the document types, their JSON Schemas, the fixtures and
+# the annotation schemas that ship. Change them there (its README says how), then copy them here:
+scripts/sync-schemas.sh   # xkl-schemas -> api/schemas/data, api/schemas/fixtures, api/annotation/shipped (committed copies)
+cd api && go test ./schemas -run Copies -v   # fails if the copies differ from ../xkl-schemas; says SKIPPED if it is not there
 
 # DSP service (separate repository)
 cd ~/xkl-ws && cmake -S . -B build && cmake --build build -j
@@ -355,12 +358,12 @@ Two habits worth keeping, both learned the hard way in `xkl-ws`:
 
 None is urgent; all are recorded so they are not rediscovered.
 
-- **The TextGrid reader is display-only (O1).** It parses interval tiers and
-  mints no identifiers. The importer proper has to decide how Praat's model
-  reconciles with W8's stable per-annotation ids — and W8 records that those
-  cannot be retrofitted, so whatever the importer mints is what the corpus is
-  stuck with. Both interval and point tiers are now drawn (W33); what is
-  missing is identity, not display.
+- **Importing a TextGrid is settled (O1, W84, W87), with one limit.** `tiers.Parse` still only reads; `api/praat`
+  turns what it read into an annotation document, ids are minted when the document is first saved (so they are the
+  ones kept), and what was changed to make a valid document is said on the page. The limit: the sample rate comes
+  from a RIFF or RF64 header (`api/wavinfo`), so a TextGrid beside a **native Klatt** recording is listed as not
+  imported, with the reason, until the rate is taken from the DSP service's manifest. No such recording has a
+  TextGrid in the corpora here.
 
 - **Two unanswered questions about the Klatt container**, recorded in full at
   `xkl-ws/docs/klatt-wav-format.md` §10. No version-1 file exists anywhere in

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { frameIndexAt, sliceWindowFits, withLists, saveTiers, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
+import { ConflictError, frameIndexAt, sliceWindowFits, withLists, saveTiers, tiersFor, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -91,6 +91,9 @@ describe('withLists', () => {
 	it('leaves a full tier as it was', () => {
 		const set: TierSet = {
 			source: 'a',
+			variant: 'x',
+			revision: 1,
+			sample_rate: 16000,
 			tiers: [{ item: 1, name: 'w', intervals: [{ t0_s: 0, t1_s: 1, text: 'a' }] }],
 			point_tiers: [{ item: 2, name: 'LM', points: [{ t_s: 1, text: 'V' }] }],
 			xmax_s: 1
@@ -102,33 +105,59 @@ describe('withLists', () => {
 describe('saveTiers', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('posts the source, the mode and the edits to the item, and returns what was written', async () => {
-		const fetchMock = vi.fn().mockResolvedValue(
-			new Response(JSON.stringify({ saved: 'a_edited.TextGrid', backup: '', kept: '' }), { status: 200 })
-		);
+	it('posts the source, the revision it was read at and the whole tiers, and returns what was written', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ saved: 'a.LEXI.annot.json', revision: 3 }), { status: 200 }));
 		vi.stubGlobal('fetch', fetchMock);
-		const got = await saveTiers('spk/a', 'a.TextGrid', 'copy', [{ item: 1, index: 2, text: 'hullo' }]);
-		expect(got.saved).toBe('a_edited.TextGrid');
+		const tiers = [{ item: 1, intervals: [{ id: 'x', start_sample: 0, end_sample: 100, label: 'hullo' }] }];
+		const got = await saveTiers('spk/a', 'a.LEXI.annot.json', 2, tiers);
+		expect(got).toEqual({ saved: 'a.LEXI.annot.json', revision: 3 });
 		const [url, init] = fetchMock.mock.calls[0];
 		expect(url).toBe('/api/tiers/spk/a');
 		expect(init.method).toBe('POST');
-		expect(JSON.parse(init.body)).toEqual({
-			source: 'a.TextGrid',
-			mode: 'copy',
-			edits: [{ item: 1, index: 2, text: 'hullo' }]
-		});
+		expect(JSON.parse(init.body)).toEqual({ source: 'a.LEXI.annot.json', base_revision: 2, tiers });
 	});
 
 	it('says why the server refused, in its words', async () => {
 		vi.stubGlobal(
 			'fetch',
+			vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'the edits were not saved', detail: 'a gap' }), { status: 422 }))
+		);
+		await expect(saveTiers('a', 'a.LEXI.annot.json', 1, [{ item: 1, intervals: [] }])).rejects.toThrow(/422.*not saved.*a gap/);
+	});
+
+	it('a revision that is no longer current is a conflict that says which is', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'the annotation was changed since it was read', current_revision: 5 }), { status: 409 }))
+		);
+		const err = await saveTiers('a', 'a.LEXI.annot.json', 1, [{ item: 1, intervals: [] }]).catch((e) => e);
+		expect(err).toBeInstanceOf(ConflictError);
+		expect(err.current).toBe(5);
+		expect(err.status).toBe(409);
+	});
+});
+
+describe('tiersFor', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('gives the sets with the recording rules, and the TextGrids that could not be imported', async () => {
+		vi.stubGlobal(
+			'fetch',
 			vi.fn().mockResolvedValue(
-				new Response(JSON.stringify({ error: 'the edits were not saved', detail: 'there is no interval 9' }), { status: 422 })
+				new Response(
+					JSON.stringify({
+						sets: [{ source: 'a.x.annot.json', variant: 'x', revision: 1, sample_rate: 16000, tiers: null, point_tiers: null, xmax_s: 1 }],
+						skipped: [{ source: 'a_bad.TextGrid', reason: 'no interval' }],
+						rules: { same_instant_ms: 2 }
+					}),
+					{ status: 200 }
+				)
 			)
 		);
-		await expect(saveTiers('a', 'a.TextGrid', 'replace', [{ item: 1, index: 9, text: 'x' }])).rejects.toThrow(
-			/422.*not saved.*no interval 9/
-		);
+		const got = await tiersFor('a');
+		expect(got.sets[0].tiers).toEqual([]);
+		expect(got.sets[0].rules).toEqual({ same_instant_ms: 2 });
+		expect(got.skipped).toEqual([{ source: 'a_bad.TextGrid', reason: 'no interval' }]);
 	});
 });
 

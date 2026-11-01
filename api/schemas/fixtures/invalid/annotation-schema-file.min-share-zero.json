@@ -1,0 +1,6 @@
+{
+  "schema": "xkl.annotation-schema-file/1",
+  "infer": {
+    "min_share": 0
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "xkl.annotation-schema-file/1",
+  "empty_means": [
+    {
+      "lane": "words",
+      "means": "si\nlence"
+    }
+  ]
+}

@@ -28,6 +28,8 @@
 | 10 | [settings-preferences](10-settings-preferences.md) | Settings and preferences scopes |
 | 11 | [privacy-and-erasure](11-privacy-and-erasure.md) | Consent in login, retention, erasure including backups |
 | 12 | [annotation-compare](12-annotation-compare.md) | Comparing two tiers or two annotations for one waveform, with differences highlighted (new request, from Q76) |
+| 13 | [annotation-from-scratch](13-annotation-from-scratch.md) | Annotating a recording with no TextGrid: lane sets (LaMIT), creating one, the test that proves it, lane commands, the toolbar layout (draft 2026-11-26) |
+| 14 | [json-source-of-truth](14-json-source-of-truth.md) | Moving the editor from TextGrid to the JSON annotation: where it lives, the wire, import and export, what goes, the proof (draft 2026-11-27) |
 | — | [open-issues](open-issues.md) | What is settled, and the remaining questions |
 | — | [open-questions-answers-2](open-questions-answers-2.md) | Your answers to Q46–Q69 |
 | — | [open-questions-answers-3](open-questions-answers-3.md) | Your answers to Q63–Q77 |

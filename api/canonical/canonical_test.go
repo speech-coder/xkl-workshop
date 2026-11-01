@@ -108,7 +108,7 @@ func TestKeysAreSortedByTheirDecodedText(t *testing.T) {
 func TestTheGoldenDocument(t *testing.T) {
 	// A stored annotation as a person will read it. The expected bytes are a
 	// committed file, so a change to the form is a visible diff.
-	raw, err := os.ReadFile("../../packages/annotation-schema/fixtures/valid/annotation.with-provenance.json")
+	raw, err := os.ReadFile("../schemas/fixtures/valid/annotation.with-provenance.json")
 	if err != nil {
 		t.Fatal(err)
 	}

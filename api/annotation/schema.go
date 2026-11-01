@@ -18,6 +18,30 @@ import (
 // change without an old file being misread.
 const Version = 1
 
+// FormatName is what a file calls its format in xkl-schemas (specs/annotation-schema-file.md). The number 1, which this
+// tool wrote before the format had a name, is read as the same thing.
+const FormatName = "xkl.annotation-schema-file/1"
+
+// Format is the `schema` key: the format a file is written for, as the number 1 or as FormatName.
+type Format int
+
+// UnmarshalYAML reads either spelling. Anything else is an error that says what it is looking at.
+func (f *Format) UnmarshalYAML(n *yaml.Node) error {
+	switch {
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!int":
+		var v int
+		if err := n.Decode(&v); err != nil {
+			return err
+		}
+		*f = Format(v)
+		return nil
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!str" && n.Value == FormatName:
+		*f = Version
+		return nil
+	}
+	return fmt.Errorf("line %d: schema is not %q or the number %d", n.Line, FormatName, Version)
+}
+
 // The two ways a check of the schema can be held to: said, or asked about before saving.
 const (
 	Advice   = "advice"
@@ -33,8 +57,18 @@ const (
 // Schema is one file. A scalar left out of the file is nil and changes nothing when layered; a list that
 // is present, even empty, replaces the one below it.
 type Schema struct {
-	Version int    `yaml:"schema"`
-	Name    string `yaml:"name"`
+	Version Format `yaml:"schema"`
+	// ID and Revision identify the schema and its version, so an annotation can say which it was made under.
+	ID       *string `yaml:"id"`
+	Revision *int    `yaml:"revision"`
+	Name     string  `yaml:"name"`
+	// Description is what a person reads; ShortName is the variant an annotation made from this schema is given;
+	// ExportTag names a TextGrid export that follows a corpus's own file naming.
+	Description string `yaml:"description"`
+	ShortName   string `yaml:"short_name"`
+	ExportTag   string `yaml:"export_tag"`
+	// Lanes are the lanes an annotation of this kind may have, in the order they are shown.
+	Lanes []SchemaLane `yaml:"lanes"`
 
 	SameInstantMs    *float64 `yaml:"same_instant_ms"`
 	MinIntervalSamps *int     `yaml:"min_interval_samples"`
@@ -51,6 +85,21 @@ type Schema struct {
 	// "pause"), where the lane says nothing, "unlabeled".
 	EmptyMeans []EmptyMean `yaml:"empty_means"`
 }
+
+// SchemaLane is one lane an annotation may have. Kind is KindInterval or KindPoint.
+type SchemaLane struct {
+	Name        string `yaml:"name"`
+	Kind        string `yaml:"kind"`
+	Role        string `yaml:"role"`
+	Modifies    string `yaml:"modifies"`
+	Description string `yaml:"description"`
+}
+
+// The kinds of lane, as the annotation document names them.
+const (
+	KindInterval = "interval"
+	KindPoint    = "point"
+)
 
 // EmptyMean names what an empty interval is in the lanes that Lane matches (a lane pattern, as in Nests).
 type EmptyMean struct {
@@ -134,6 +183,12 @@ func Parse(data []byte, source string) (*Schema, error) {
 		return nil, &Error{Source: source, Err: fmt.Errorf("line %d: more than one YAML document; a schema file is one", line)}
 	}
 	if err := rejectNull(&doc, ""); err != nil {
+		var ke *keyError
+		errors.As(err, &ke)
+		return nil, &Error{Source: source, Key: ke.key, Err: ke.err}
+	}
+
+	if err := rejectEmptyStrings(&doc, ""); err != nil {
 		var ke *keyError
 		errors.As(err, &ke)
 		return nil, &Error{Source: source, Key: ke.key, Err: ke.err}
@@ -257,6 +312,12 @@ func (s *Schema) Validate() error {
 			return bad(key+".means", "%v", err)
 		}
 	}
+	if err := s.validateIdentity(); err != nil {
+		return err
+	}
+	if err := s.validateLanes(); err != nil {
+		return err
+	}
 	for i, g := range s.Siblings {
 		key := fmt.Sprintf("siblings[%d]", i)
 		if len(g) < 2 {
@@ -315,6 +376,127 @@ func (c Contain) validate(key string) error {
 	for _, n := range groupsUsed(*c.ParentLabel) {
 		if n > re.NumSubexp() {
 			return bad(key+".parent_label", "uses $%d, but child_label has %d group(s)", n, re.NumSubexp())
+		}
+	}
+	return nil
+}
+
+var (
+	uuidV7  = regexp.MustCompile(`^(?i:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$`)
+	shortID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+// validateIdentity checks the keys that name the schema.
+func (s *Schema) validateIdentity() error {
+	if s.ID != nil && !uuidV7.MatchString(*s.ID) {
+		return bad("id", "is %q; it is a UUIDv7", *s.ID)
+	}
+	if s.Revision != nil && (*s.Revision < 1 || *s.Revision > MaxRevision) {
+		return bad("revision", "is %d; revisions are from 1 to %d", *s.Revision, MaxRevision)
+	}
+	if err := tooLong("name", s.Name, MaxNameLen); err != nil {
+		return err
+	}
+	if err := tooLong("description", s.Description, MaxDescriptionLen); err != nil {
+		return err
+	}
+	if s.ShortName != "" && !shortID.MatchString(s.ShortName) {
+		return bad("short_name", "is %q; letters, digits, _ and -, 1 to 64 of them (it is part of a file name)", s.ShortName)
+	}
+	if s.ExportTag != "" && !shortID.MatchString(s.ExportTag) {
+		return bad("export_tag", "is %q; letters, digits, _ and -, 1 to 64 of them", s.ExportTag)
+	}
+	return nil
+}
+
+// validateLanes checks what the JSON Schema of the format cannot say (specs/annotation-schema-file.md): names are
+// unique, a lane that modifies another names a lane of this schema, and a modification lane says which.
+func (s *Schema) validateLanes() error {
+	names := map[string]bool{}
+	for i, l := range s.Lanes {
+		key := fmt.Sprintf("lanes[%d]", i)
+		if strings.TrimSpace(l.Name) == "" {
+			return bad(key+".name", "is empty")
+		}
+		if err := tooLong(key+".name", l.Name, MaxNameLen); err != nil {
+			return err
+		}
+		if err := tooLong(key+".description", l.Description, MaxLaneDescriptionLen); err != nil {
+			return err
+		}
+		if names[l.Name] {
+			return bad(key+".name", "%q is the name of an earlier lane; lane names are unique", l.Name)
+		}
+		names[l.Name] = true
+		if l.Kind != KindInterval && l.Kind != KindPoint {
+			return bad(key+".kind", "is %q; a lane is %q or %q", l.Kind, KindInterval, KindPoint)
+		}
+		switch l.Role {
+		case "", "manual", "predicted", "modification":
+		default:
+			return bad(key+".role", "is %q; it is manual, predicted or modification", l.Role)
+		}
+	}
+	for i, l := range s.Lanes {
+		key := fmt.Sprintf("lanes[%d]", i)
+		if l.Modifies != "" && (!names[l.Modifies] || l.Modifies == l.Name) {
+			return bad(key+".modifies", "%q is not another lane of this schema", l.Modifies)
+		}
+		if l.Role == "modification" && l.Modifies == "" {
+			return bad(key+".modifies", "a modification lane says which lane it modifies")
+		}
+	}
+	return nil
+}
+
+// The limits the format states (the JSON Schema of xkl.annotation-schema-file/1), so this reader and that schema agree
+// on what a valid file is.
+const (
+	MaxNameLen            = 200
+	MaxDescriptionLen     = 2000
+	MaxLaneDescriptionLen = 500
+	MaxRevision           = 1<<53 - 1
+)
+
+func tooLong(key, v string, max int) error {
+	if n := utf8.RuneCountInString(v); n > max {
+		return bad(key, "has %d characters; at most %d", n, max)
+	}
+	return nil
+}
+
+// rejectEmptyStrings refuses a key that is written as an empty string where the format wants something: `name: ""` is not
+// a name, and `role: ""` is not a role (a key that is left out is how a file says nothing). A struct cannot tell the two
+// apart, so the tree is looked at, as for null.
+func rejectEmptyStrings(n *yaml.Node, path string) error {
+	nonEmpty := map[string]bool{"name": true, "short_name": true, "export_tag": true, "role": true, "modifies": true}
+	switch n.Kind {
+	case yaml.DocumentNode:
+		for _, c := range n.Content {
+			if err := rejectEmptyStrings(c, path); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i].Value
+			full := key
+			if path != "" {
+				full = path + "." + key
+			}
+			v := n.Content[i+1]
+			if nonEmpty[key] && v.Kind == yaml.ScalarNode && v.Tag == "!!str" && v.Value == "" {
+				return bad(full, "line %d: is an empty string; give it a value, or leave the key out", v.Line)
+			}
+			if err := rejectEmptyStrings(v, full); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			if err := rejectEmptyStrings(c, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -1,0 +1,9 @@
+{
+  "schema": "xkl.annotation-schema-file/1",
+  "lanes": [
+    {
+      "name": "words",
+      "kind": "span"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canUndo, editsFor, liveBoundaries, liveIntervals, noEdits, setLabel, splitInterval, undo, type Edits, type FileTier, type Ref } from './edits';
+import { canUndo, liveBoundaries, liveIntervals, noEdits, setLabel, splitInterval, undo, type Edits, type FileTier, type Ref } from './edits';
 import { mergedLabel, mergeIntervals, needsChoice, pairAfter } from './merge';
+import { tiersToSave } from './document';
 
 const src = 'a_LEXI.TextGrid';
 const tier: FileTier = {
@@ -57,9 +58,12 @@ describe('mergeIntervals', () => {
 	it('keeps the label that is there when the other is empty, and leaves no label edit when it is the first\'s own', () => {
 		const e = mergeIntervals(noEdits(), src, tier, 2)!;
 		expect(live(e)[1]).toEqual([2, 1, 3, 'b']);
-		expect(editsFor(e, src, [tier]).filter((x) => 'text' in x && x.index === 2)).toEqual([]);
+		// what is saved for the tier is exactly the merged lane: the empty one is gone, the first's own label is as it was
+		const saved = (x: typeof e) => tiersToSave(x, src, [tier], [], 1000)[0].intervals!.map((i) => [i.start_sample, i.end_sample, i.label]);
+		expect(saved(e)).toEqual([[0, 1000, 'a'], [1000, 3000, 'b'], [3000, 4000, 'a']]);
 		const f = mergeIntervals(noEdits(), src, tier, 3)!; // empty + "a": the empty one is first, so it takes "a"
 		expect(live(f)[2]).toEqual([3, 2, 4, 'a']);
+		expect(saved(f)).toEqual([[0, 1000, 'a'], [1000, 2000, 'b'], [2000, 4000, 'a']]);
 	});
 
 	it('merges the last interval with nothing: there is none after it', () => {
@@ -82,6 +86,6 @@ describe('mergeIntervals', () => {
 
 	it('changes only this lane\'s numbers: the saved edits name this tier\'s intervals', () => {
 		const e = mergeIntervals(noEdits(), src, tier, 1, 'join')!;
-		expect(editsFor(e, src, [tier]).every((x) => x.item === 1)).toBe(true);
+		expect(tiersToSave(e, src, [tier], [], 1000).map((x) => x.item)).toEqual([1]);
 	});
 });

@@ -1,0 +1,84 @@
+# The Buckeye annotation schema: the lanes of a Buckeye recording as xkl-workshop's converter makes them
+# (scripts/to-textgrid.py): one segmentation of the words shown four ways, the phones, and the log's events.
+#
+# The Buckeye corpus of conversational speech (Pitt et al., 2007) gives each word with its canonical phones, the phones
+# actually realised and a part of speech. Those four lanes share 100 % of their boundaries: one segmentation, four ways
+# of reading it. The phones are a separate lane that the words nest over: 87.6 % of word boundaries are exactly a phone
+# boundary and 99.0 % within 5 ms (five recordings of one speaker folder). The `events` lane holds the log's point
+# events (voice quality, overlap with the interviewer).
+#
+# Every key is optional except `schema`; see default.yaml and specs/annotation-schema-file.md.
+
+# Which format this file is written for.
+schema: xkl.annotation-schema-file/1
+
+# A fixed identity (a UUIDv7).
+id: 0190a1c2-5b3e-7000-8000-0000000000d4
+
+# Raised by a program each time it changes the file.
+revision: 1
+
+# What the schema is called.
+name: Buckeye
+
+# What a person reads about it.
+description: Words with canonical and realised phones and part of speech, the phones, and the log's events.
+
+# The variant an annotation made from this schema is given.
+short_name: buckeye
+
+# The lanes, in the order the converter writes them.
+lanes:
+  - name: words
+    kind: interval
+    description: The orthographic words.
+  - name: canonical
+    kind: interval
+    description: The dictionary pronunciation of each word.
+  - name: realized
+    kind: interval
+    description: The phones the speaker produced, per word.
+  - name: pos
+    kind: interval
+    description: The part of speech of each word.
+  - name: phones
+    kind: interval
+    description: The realised phones, one interval each.
+  - name: events
+    kind: point
+    description: "Events from the log: voice quality, laughter, overlap with the interviewer."
+
+# Boundaries within 2 ms are one instant: 1 to 2 ms is far above chance in this corpus (a seventh of the word boundaries
+# of one recording sit there). 0 to 50.
+same_instant_ms: 2
+
+# No edit may leave an interval shorter than this many samples.
+min_interval_samples: 1
+
+# A lane named "X 2" overflows "X".
+overflow_lanes: '^(.*) [0-9]+$'
+
+# Lists where nested lanes disagree; does not ask before saving.
+nesting_check: advice
+
+# Looks for a nesting nobody declared.
+infer:
+  nesting: true
+  min_share: 0.8
+
+# The phones fill the words.
+nests:
+  - parent: words
+    child: phones
+
+# The four word-level lanes are one segmentation: their boundaries always move together.
+siblings:
+  - [words, canonical, realized, pos]
+
+# No containment rule is declared.
+contain: []
+
+# An interval with no label in `words` is a silence.
+empty_means:
+  - lane: words
+    means: silence

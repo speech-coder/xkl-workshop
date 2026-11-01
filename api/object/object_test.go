@@ -804,7 +804,7 @@ func TestListHidesTheServersArea(t *testing.T) {
 // --- every schema -------------------------------------------------------------------------------------------
 
 func TestEveryValidFixtureCanBeSavedAndReadBack(t *testing.T) {
-	paths, _ := filepath.Glob("../../packages/annotation-schema/fixtures/valid/*.json")
+	paths, _ := filepath.Glob("../schemas/fixtures/valid/*.json")
 	if len(paths) < 9 {
 		t.Fatalf("%d fixtures: the gate cannot run", len(paths))
 	}

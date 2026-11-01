@@ -15,7 +15,7 @@ if ! (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
 	decoy=$!
 	for _ in $(seq 1 30); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && break; sleep 0.1; done
 fi
-trap '[[ -n ${decoy:-} ]] && kill "$decoy" 2>/dev/null; rm -rf "${tmp:-/nonexistent-no-tmp}"' EXIT
+trap '[[ -n ${decoy:-} ]] && kill "$decoy" 2>/dev/null; chmod -R u+w "${tmp:-/nonexistent-no-tmp}" 2>/dev/null; rm -rf "${tmp:-/nonexistent-no-tmp}"' EXIT
 [[ ${NO_UI_BUILD:-} == 1 ]] || (cd ../ui && bun run build >/dev/null 2>&1) || { echo "the SPA did not build" >&2; exit 1; }
 tmp=$(mktemp -d)
 go build -tags desktop,purego -o "$tmp/shell" . || exit 1
@@ -45,6 +45,10 @@ open(sys.argv[1], 'w', encoding='utf-8').write('\n'.join(out) + '\n')
 E2
 printf 'schema: 1\ncontain:\n  - {child: loose, parent: ipa}\n  - {child: LM, parent: ipa}\n  - {child: LM, parent: "[ix]*"}\nsiblings:\n  - [ipa, xsampa]\nempty_means:\n  - {lane: ipa, means: silence}\n' > "$tmp/data/corpus/schema.yaml"  # the "loose" lane is 50 ms off the ipa lane: none of it is inside
 cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zebra.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra.TextGrid"
+# a second annotation of each recording (variant B): the recording then has two, which a page with several levels is for
+cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/tone_B.TextGrid"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra_B.TextGrid"
+# a recording in a folder that cannot be written to: its TextGrid is shown, and cannot be edited
+mkdir -p "$tmp/data/corpus/zz/ro"; cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zz/ro/ro.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zz/ro/ro.TextGrid"; sed -i 's/name = "loose" /name = "" /' "$tmp/data/corpus/zz/ro/ro.TextGrid"; chmod 555 "$tmp/data/corpus/zz/ro"
 XDG_CONFIG_HOME="$tmp/config" timeout 170 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
@@ -60,15 +64,22 @@ pw = d.get("probe_widths") or {}
 corpus = os.path.join(os.path.dirname(sys.argv[1]), "data", "corpus")
 d0 = json.load(open(sys.argv[1]))
 first = d0.get("first_rec") or "tone"
+doc_path = os.path.join(corpus, first + ".textgrid.annot.json")
 try:
+    # the TextGrids are as they were written, and the annotation is a JSON document with the edited labels in it
     orig = open(os.path.join(corpus, first + ".TextGrid"), encoding="utf-8").read()
-    copy = open(os.path.join(corpus, first + "_edited.TextGrid"), encoding="utf-8").read()
-    again = copy == orig.replace('text = "tʰɪŋ" ', 'text = "tʰɪŋɡ" ').replace('text = "ɛ" ', 'text = "ɛː" ')
-    saved_ok = orig.count('text = "tʰɪŋ" ') == 1 and again and not os.path.exists(os.path.join(corpus, first + ".TextGrid.bak"))
-except OSError:
+    orig_b = open(os.path.join(corpus, first + "_B.TextGrid"), encoding="utf-8").read()
+    doc = json.load(open(doc_path, encoding="utf-8"))
+    ipa = [t for t in doc["tiers"] if t["name"] == "ipa"][0]["items"]
+    labels = [i["label"] for i in ipa]
+    ids = [i["id"] for t in doc["tiers"] for i in t["items"]] + [t["id"] for t in doc["tiers"]] + [doc["id"]]
+    v7 = all(len(x) == 36 and x[14] == "7" and x[19] in "89ab" for x in ids) and len(set(ids)) == len(ids)
+    again = "tʰɪŋɡ" in labels and "ɛː" in labels and "tʰɪŋ" not in labels
+    saved_ok = orig.count('text = "tʰɪŋ" ') == 1 and orig == orig_b and again and v7 and doc["_provenance"]["rev"] >= 3 and doc["variant"]["label"] == "textgrid" and doc["recording"]["sample_rate"] == 16000 and doc["recording"]["total_samples"] == 64000 and not os.path.exists(os.path.join(corpus, first + ".TextGrid.bak"))
+except (OSError, KeyError, IndexError, ValueError):
     saved_ok = False
     again = False
-extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone", "schema.yaml")) or ".bak" in n or "_edited_edited" in n]
+extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone", "schema.yaml", ".xkl", "zz")) or ".bak" in n or "_edited" in n]
 import re
 try:
     tip = int(re.match(r"(\d+)", d0.get("drag_tip") or "").group(1))
@@ -81,7 +92,7 @@ checks = [
   ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
   ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
   ("no sign-out button",                             d.get("sign_out_shown") is False),
-  ("the recording is listed",                        d.get("recordings") == ["tone", "zebra"]),
+  ("the recordings are listed (and one in a folder that cannot be written to)", d.get("recordings") == ["tone", "zebra", "zz/ro/ro"]),
   ("analysed through xkl-ws (4.00 s shown)",         "4.00 s" in (d.get("meta") or "")),
   ("no error on the page",                           d.get("page_error") is None and "exception" not in d),
   ("the element has no source before first play",    d.get("audio_src_before") == ""),
@@ -111,14 +122,17 @@ checks = [
   ("...and every one of those goes when the cursor moves", all((d.get(k) or 0) >= 60 for k in ("end_gone_wave", "end_gone_gram", "end_gone_energy", "end_gone_f0")) and d.get("end_gone_elements") == 0),
   ("F2 on a selected label opens a field over it, focused, with the label in it", d.get("edit_field_label") == "tʰɪŋ" and d.get("edit_field_focused") is True),
   ("Enter keeps the new label, closes the field, and marks it as unsaved", d.get("edit_label_shown") is True and d.get("edit_field_gone") is True and d.get("edit_marked") is True and "1 unsaved edit" in (d.get("edit_status") or "")),
-  ("Ctrl+S asks where, in a dialog with a title of its own", d.get("save_dialog_title") == "Save the changes"),
-  ("saving a copy says so, clears the unsaved mark and shows the copy", ("Saved " + first + "_edited.TextGrid") in (d.get("save_note") or "") and d.get("save_unsaved_left") is False and d.get("save_level") == first + "_edited.TextGrid" and d.get("save_label_after") is True),
-  ("on disk: the copy is the original with exactly the edited labels changed, byte for byte, and the original is untouched", saved_ok),
-  ("a second edit on the copy is saved in place without asking, and no .bak or _edited_edited appears", d.get("save2_asked") is False and ("Saved " + first + "_edited.TextGrid") in (d.get("save2_note") or "") and not extra),
+  ("Ctrl+S saves at once and asks nothing, every id in the annotation is the same after the save; the page says which annotation and which revision, clears the unsaved mark and shows the label", d.get("save_asked") is False and d.get("ids_kept") is True and ("Saved " + first + ".textgrid.annot.json (revision 2)") in (d.get("save_note") or "") and d.get("save_unsaved_left") is False and d.get("save_level") == "textgrid" and d.get("save_label_after") is True),
+  ("on disk: the annotation is a JSON document with the edited labels, ids that are UUIDv7 and unique, the recording's rate and length, and revision 3 or more; both TextGrids are exactly as they were written, with no .bak or _edited copy", saved_ok),
+  ("a second edit is saved the same way, as the next revision, without asking, and nothing but the annotations appears beside the recording", d.get("save2_asked") is False and ("Saved " + first + ".textgrid.annot.json (revision 3)") in (d.get("save2_note") or "") and not extra),
   ("Ctrl+Z takes an edit back (label and mark), Ctrl+Shift+Z puts it back", d.get("undo_before") is True and d.get("undo_after") is True and d.get("redo_after") is True),
   ("choosing another recording with nothing unsaved asks nothing", d.get("switch_asked") is False),
-  ("edits in two files: the page counts both, a copy over an earlier copy asks first", "2 unsaved edits" in (d.get("multi_status") or "") and d.get("overwrite_title") == "Replace the earlier copy?"),
-  ("...and after the answer both are saved, the page has nothing unsaved, and the files read back with the edits", d.get("multi_left") is False and "ɛ!" in (d.get("multi_copy_texts") or []) and "b̥ɐ̃ʲY" in (d.get("multi_copy_texts") or []) and "ɛ" in (d.get("multi_orig_texts") or []) and "ɛ!" not in (d.get("multi_orig_texts") or []) and "ɛ#" not in (d.get("multi_copy_texts") or [])),
+  ("edits in two annotations of one recording: the page counts both", "2 unsaved edits" in (d.get("multi_status") or "")),
+  ("...one Ctrl+S saves both, one after the other, with no question, the page has nothing unsaved, and each reads back with its own edits and not the other's", d.get("multi_asked") is False and d.get("multi_left") is False and "ɛ#" in (d.get("multi_main_texts") or []) and "b̥ɐ̃ʲY" in (d.get("multi_main_texts") or []) and "ɛ!" not in (d.get("multi_main_texts") or []) and "ɛ!" in (d.get("multi_other_texts") or []) and "ɛ#" not in (d.get("multi_other_texts") or []) and "ɛ" not in (d.get("multi_other_texts") or [])),
+  ("a TextGrid in a folder that cannot be written to is shown as a read-only level, the Edit button is off and says why, and clicking it changes nothing", "Read-only: this folder cannot be written to" in (d.get("ro_note") or "") and d.get("ro_mode_off") is True and d.get("ro_stays_viewing") is True and sorted(os.listdir(os.path.join(corpus, "zz", "ro"))) == ["ro.TextGrid", "ro.wav"]),
+  ("what the import changed is said on the page: a tier the TextGrid left with no name is named, and the page says so", d.get("ro_import_notes") is True),
+  ("with two annotations edited and the second changed by someone else, saving the first does not let the second overwrite that change: its save is a conflict, and the other change is still there", d.get("stale_title") == "The annotation was changed" and d.get("stale_not_overwritten") is True and d.get("stale_edit_kept") is True),
+  ("a save on a revision that is no longer current is refused, not forced: the dialog says the annotation was changed, Cancel is the focused answer and keeps the edit; Reload takes the other change and drops the page's", d.get("conflict_other_saved") is True and d.get("conflict_title") == "The annotation was changed" and d.get("conflict_choices") == "reload,cancel" and d.get("conflict_cancel_focused") is True and d.get("conflict_kept") is True and d.get("conflict_reloaded") is True),
   ("it opens in View mode with no boundary handles, and F2 changes nothing but says to switch to Edit mode", d.get("view_default") is True and d.get("view_f2") is True),
   ("Edit mode marks ONE lane (the selected label's) as being edited, says so, and only it has handles", d.get("edit_lane_marked") is True),
   ("clicking anywhere in another lane's side column (its readout, not the name) makes it the lane being edited, and the column of that lane clicks back", d.get("column_chooses") is True and d.get("column_back") is True),

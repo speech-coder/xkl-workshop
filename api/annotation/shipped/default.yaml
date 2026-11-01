@@ -1,0 +1,87 @@
+# The default annotation schema: words, the phonemes in them, and the landmarks in those.
+#
+# An annotation schema says which lanes (tiers) an annotation has and the rules between them. This is the smallest one
+# that is useful for speech, and the one a new annotation starts from when nothing else is chosen. The other files in
+# this folder (lamit.yaml, timit.yaml, buckeye.yaml) are examples of the same format for real corpora; the format is
+# specified in specs/annotation-schema-file.md.
+#
+# Every key is optional except `schema`. A file says only what it changes: a program layers the files it finds, from the
+# least to the most specific, and the nearest one wins. A list that is present, even empty (`nests: []`), replaces the
+# list below it.
+
+# Which format this file is written for. Required. (xkl-workshop also reads `schema: 1`, which it wrote before the format
+# had this name; a file that says so is not valid under this type, and a program writing a file writes this.)
+schema: xkl.annotation-schema-file/1
+
+# A fixed identity (a UUIDv7), so an annotation can say which schema it was made under. Never changes for this schema.
+id: 0190a1c2-5b3e-7000-8000-0000000000d1
+
+# Raised by a program each time it changes the file, so an annotation can say which version it was last checked against.
+revision: 1
+
+# What the schema is called, for a person choosing one.
+name: Default (words, phonemes, landmarks)
+
+# What a person reads about it.
+description: Words, the phonemes in them, and the landmarks in those; the lanes most speech annotation has.
+
+# The name an annotation made from this schema is given as its variant, and so part of its file name
+# (<recording>.default.annot.json). Letters, digits, _ and -.
+short_name: default
+
+# The lanes an annotation of this kind may have, in the order they are shown, each with a name and a kind:
+# `interval` (a span with a label that tiles the recording) or `point` (an instant: a landmark).
+lanes:
+  - name: words
+    kind: interval
+    description: The words, with an unlabeled interval where nothing is said.
+  - name: phonemes
+    kind: interval
+    description: The phonemes; each lies inside a word.
+  - name: landmarks
+    kind: point
+    description: Acoustic landmarks; each lies inside a phoneme.
+
+# Two boundaries of different lanes this many milliseconds apart or less are one instant, and move together. 0 to 50.
+same_instant_ms: 2
+
+# No edit may leave an interval shorter than this many samples.
+min_interval_samples: 1
+
+# A lane named like this overflows another lane (the first group is the lane's name): "words 2" is more words of "words",
+# not a lane that nests in it.
+overflow_lanes: '^(.*) [0-9]+$'
+
+# How a place where nested lanes disagree is treated: `advice` lists it, `enforced` also asks before saving such a file.
+# Neither moves anything.
+nesting_check: advice
+
+# How a nesting nobody declared is looked for in the data.
+infer:
+  # Whether to look at all.
+  nesting: true
+  # How much of a parent's labelled intervals must be runs of a child's, above 0 and at most 1.
+  min_share: 0.8
+
+# Every boundary of the child lane that is also one of the parent's is the same boundary: the phonemes of a word fill it.
+nests:
+  - parent: words
+    child: phonemes
+
+# Lanes that are one segmentation shown several ways, whose boundaries always move together. None here.
+siblings: []
+
+# What must lie inside what.
+contain:
+  # Every phoneme lies inside a word,
+  - child: phonemes
+    parent: words
+  # and every landmark inside a phoneme.
+  - child: landmarks
+    parent: phonemes
+
+# What an empty interval is called, for the lanes the pattern matches (a name, or with * and ? as in a shell).
+# The first rule that matches is used; a lane that matches none says "unlabeled".
+empty_means:
+  - lane: words
+    means: silence

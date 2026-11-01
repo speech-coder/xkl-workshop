@@ -1,0 +1,10 @@
+{
+  "schema": "xkl.annotation-schema-file/1",
+  "contain": [
+    {
+      "child": "a",
+      "parent": "b",
+      "slack_ms": 51
+    }
+  ]
+}
