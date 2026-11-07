@@ -2,6 +2,7 @@ package annotation
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -247,5 +248,76 @@ func TestWhatTheJSONSchemaLimitsTheReaderLimitsToo(t *testing.T) {
 		if _, err := Parse([]byte(head+c), "f.yaml"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestPickIsInTheSchemasOrderAndSaysTheFirstUnknownLaneAsked(t *testing.T) {
+	l := shipped(t)["lamit"].Schema
+	got, err := l.Pick([]string{"LM", "words"})
+	if err != nil || len(got) != 2 || got[0].Name != "words" || got[1].Name != "LM" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for range 20 { // the same words every time, not whichever a map yields first
+		if _, err := l.Pick([]string{"words", "zzz", "yyy"}); err == nil || !strings.Contains(err.Error(), `"zzz"`) {
+			t.Fatalf("%v", err)
+		}
+	}
+	if all, err := l.Pick(nil); err != nil || len(all) != len(l.Lanes) {
+		t.Fatalf("no names is every lane: %d %v", len(all), err)
+	}
+	if _, err := l.Pick([]string{"words", "words"}); err == nil {
+		t.Fatal("a lane named twice")
+	}
+}
+
+func TestAUsersFileWithAShippedIdReplacesIt(t *testing.T) {
+	dir := t.TempDir()
+	lamit := shipped(t)["lamit"]
+	edited, err := ApplyEdit(lamit.Text, Edit{Op: "set_parent", Lane: "LM", Parent: "words"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/lamit.yaml", edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mine := "schema: xkl.annotation-schema-file/1\nid: 0190a1c2-5b3e-7000-8000-0000000000e1\nshort_name: mine\nlanes:\n  - {name: a, kind: interval}\n"
+	if err := os.WriteFile(dir+"/mine.yaml", []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/broken.yaml", []byte("schema: 1\nnotakey: 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/fragment.yaml", []byte("schema: 1\nsame_instant_ms: 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, problems := AvailableSchemas(dir)
+	var names []string
+	src := map[string]string{}
+	for _, a := range got {
+		names = append(names, a.File)
+		src[a.File] = a.Source
+	}
+	if strings.Join(names, ",") != "buckeye.yaml,default.yaml,lamit.yaml,mine.yaml,timit.yaml" {
+		t.Fatalf("%v", names)
+	}
+	if src["lamit.yaml"] != "user" || src["mine.yaml"] != "user" || src["timit.yaml"] != "shipped" {
+		t.Fatalf("%v", src)
+	}
+	for _, a := range got {
+		if a.File == "lamit.yaml" && (len(a.Schema.Nests) != 2 || a.Path != dir+"/lamit.yaml" || a.Hash != TextHash(edited)) {
+			t.Fatalf("%+v", a.Schema.Nests)
+		}
+	}
+	// the two that cannot be used are said, not skipped in silence
+	if len(problems) != 2 {
+		t.Fatalf("%v", problems)
+	}
+	if p := fmt.Sprint(problems); !strings.Contains(p, "broken.yaml") || !strings.Contains(p, "fragment.yaml") {
+		t.Fatalf("%v", problems)
+	}
+	// no folder: just the shipped
+	none, p2 := AvailableSchemas(dir + "/nope")
+	if len(none) != 4 || len(p2) != 0 {
+		t.Fatalf("%d %v", len(none), p2)
 	}
 }

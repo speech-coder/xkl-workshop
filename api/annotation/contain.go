@@ -182,6 +182,18 @@ func (r Rules) Check(lanes []Lane) []Violation {
 			if !r.matches(c.Child, lane.Name) {
 				continue
 			}
+			// A rule that names a lane this annotation does not have has nothing to apply to: a landmark cannot be outside
+			// a phone that is not there. (An annotation made from a schema may leave lanes out, and a corpus's rules
+			// cover every recording in it.)
+			others := 0
+			for _, p := range parents {
+				if p.Name != lane.Name {
+					others++
+				}
+			}
+			if others == 0 {
+				continue
+			}
 			for _, it := range lane.Items {
 				if !it.Point && strings.TrimSpace(it.Label) == "" {
 					continue

@@ -195,14 +195,7 @@ func (s *Store) Variants(ctx context.Context, recording string) ([]string, error
 	}
 	var keys []string
 	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		rest, ok := strings.CutPrefix(e.Name(), name+".")
-		if !ok {
-			continue
-		}
-		if v, ok := strings.CutSuffix(rest, Suffix); ok && variantPattern.MatchString(v) {
+		if e.Type().IsRegular() && IsVariantFile(name, e.Name()) {
 			keys = append(keys, dir+e.Name())
 		}
 	}
@@ -213,4 +206,16 @@ func (s *Store) Variants(ctx context.Context, recording string) ([]string, error
 // History is the revisions kept of the document at key, newest first.
 func (s *Store) History(ctx context.Context, key string, limit int) ([]object.RevisionInfo, error) {
 	return s.svc.History(ctx, key, limit)
+}
+
+// IsVariantFile says whether a file name is an annotation document of the recording called `name` (no extension, no folder):
+// `<name>.<variant>.annot.json`, with a variant that is a legal one. It is the one rule for what belongs to a recording, so
+// `speaker.1.default.annot.json` is recording `speaker.1`'s and not `speaker`'s.
+func IsVariantFile(name, file string) bool {
+	rest, ok := strings.CutPrefix(file, name+".")
+	if !ok {
+		return false
+	}
+	v, ok := strings.CutSuffix(rest, Suffix)
+	return ok && variantPattern.MatchString(v)
 }

@@ -80,6 +80,7 @@
 		locked = false,
 		editState = 'off',
 		onChooseEdit = () => {},
+		onMenu = null,
 		onBoundaryMove = (_boundary: Boundary, _sample: number, _alone: boolean) => {},
 		onBoundaryDrag = (_boundary: Boundary | null, _sample: number, _alone: boolean) => {},
 		roomFor = (b: Boundary): Room => b,
@@ -129,6 +130,8 @@
 		 */
 		editState?: 'off' | 'choose' | 'editing';
 		onChooseEdit?: () => void;
+		/** Opens the lane's commands (design 13 §7), where the page says so (Edit mode): by the ⋮ button or a right click. */
+		onMenu?: ((x: number, y: number) => void) | null;
 		/** Where a drag is now, so the page can show what goes with it; null when it has ended or been given up. */
 		onBoundaryDrag?: (boundary: Boundary | null, sample: number, alone: boolean) => void;
 		/** How far the boundary may go. Its own room, unless others go with it and have less (tiers/links.ts). */
@@ -443,6 +446,11 @@
 		class="name"
 		class:choosable={editState === 'choose'}
 		style="flex-basis: {gutter}"
+		oncontextmenu={(e) => {
+			if (!onMenu) return;
+			e.preventDefault();
+			onMenu(e.clientX, e.clientY);
+		}}
 		onclick={(e) => {
 			if (editState === 'choose' && !(e.target as Element).closest('button')) onChooseEdit();
 		}}
@@ -453,6 +461,19 @@
 			<span class="tier-name"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
 		{:else}
 			<span class="tier-name">{name}</span>
+		{/if}
+		{#if onMenu}
+			<button
+				type="button"
+				class="lane-menu"
+				aria-label="Commands for the lane {name}"
+				aria-haspopup="menu"
+				title="Lane commands: add, properties, move, delete"
+				onclick={(e) => {
+					const r = e.currentTarget.getBoundingClientRect();
+					onMenu(r.left, r.bottom);
+				}}>⋮</button
+			>
 		{/if}
 		<StepButtons
 			{onStep}
@@ -577,6 +598,21 @@
 		border-radius: 6px;
 		overflow: hidden;
 		background: var(--surface);
+	}
+	.lane-menu {
+		padding: 0 0.3rem;
+		border: 1px solid transparent;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--muted);
+		font: inherit;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.lane-menu:hover,
+	.lane-menu:focus-visible {
+		border-color: var(--border);
+		color: var(--text);
 	}
 	.name {
 		/* Containment: this lane positions its intervals absolutely, and an

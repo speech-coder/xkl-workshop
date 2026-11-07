@@ -198,7 +198,7 @@ export function promptFor(plan: DeletePlan, otherLanes = 0): Prompt {
 	const lines: string[] = [];
 	let title: string;
 	if (plan.targets.length === 1 && only.kind === 'interval') {
-		title = `Delete ${quoted(only.label)}?`;
+		title = `Delete ${quoted(only.label)} from ${only.lane}?`;
 		const by = only.absorbedBy;
 		// an interval with no label has none to lose: it is the stretch that goes
 		const what = only.empty !== undefined ? `the ${only.empty} stretch` : `the interval ${quoted(only.label)}`;
@@ -206,7 +206,7 @@ export function promptFor(plan: DeletePlan, otherLanes = 0): Prompt {
 		const longer = by ? (by.index < only.index ? `${quoted(by.label)} is made longer, to ${secs(only.end)}.` : `${quoted(by.label)} is made longer, from ${secs(only.start)}.`) : '';
 		lines[0] += only.empty !== undefined ? (longer ? ` ${longer}` : '') : longer ? ` and ${longer}` : '.';
 	} else if (plan.targets.length === 1) {
-		title = `Delete the landmark ${quoted(only.label)}?`;
+		title = `Delete the landmark ${quoted(only.label)} from ${only.lane}?`;
 		lines.push(`Takes the landmark ${quoted(only.label)} (${only.lane}, ${secs(only.start)}) out of its lane.`);
 	} else {
 		const iv = plan.targets.filter((t) => t.kind === 'interval').length;

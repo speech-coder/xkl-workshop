@@ -272,17 +272,20 @@ export interface TierSet {
 	variant: string;
 	/** The revision the page read: a save is made on top of it, and refused if the file has moved on (409). */
 	revision: number;
+	/** The annotation schema it was made under, if one (its lanes are what a new lane can be taken from). */
+	schema_id?: string;
+	schema_revision?: number;
 	/** The rate its times are counted on, samples per second: what a save converts to. */
 	sample_rate: number;
 	/** Why the page may not edit it ("" or absent when it may): a folder that cannot be written to, the hosted corpus. */
 	read_only?: string;
-	/** What the import of a TextGrid had to change, in words. */
+	/** What the import of this annotation had to change, in words. */
 	notes?: string;
 	/** `item` is the tier's number among ALL the file's tiers, counted from 1: what a save names it by. */
-	tiers: { id?: string; item: number; name: string; intervals: TierInterval[] }[];
+	tiers: { id?: string; item: number; name: string; role?: string; modifies?: string; intervals: TierInterval[] }[];
 	/** Landmark lanes: annotations at an instant. In this corpus they carry the Klatt/Stevens
 	 *  landmark alphabet, and the richest LaMIT level has EIGHT of them against two interval tiers. */
-	point_tiers: { id?: string; item: number; name: string; points: TierPoint[] }[];
+	point_tiers: { id?: string; item: number; name: string; role?: string; modifies?: string; points: TierPoint[] }[];
 	xmax_s: number;
 	/** How boundaries link across lanes, from the schema (null when the schema files did not load). */
 	rules?: LinkRules | null;
@@ -290,8 +293,8 @@ export interface TierSet {
 	rules_error?: string;
 }
 
-/** A TextGrid that could not be made into an annotation, and why. */
-export interface SkippedTextGrid {
+/** A file that could not be imported as an annotation, and why. */
+export interface SkippedImport {
 	source: string;
 	reason: string;
 }
@@ -301,14 +304,165 @@ export interface SkippedTextGrid {
  * writes `<recording>.<variant>.annot.json` and never touches the TextGrid again); what could not be imported is in
  * `skipped`, with the reason, so it is never just missing. Times come back in SECONDS and are the page's to convert.
  */
-export async function tiersFor(item: string): Promise<{ sets: TierSet[]; skipped: SkippedTextGrid[] }> {
-	const res = await apiFetch(`/api/tiers/${item}`);
-	const body = await json<{ sets: TierSet[]; skipped?: SkippedTextGrid[]; rules?: LinkRules | null; rules_error?: string }>(res);
-	// The rules are the recording's, one for all its files; each set carries them to where it is used.
+export async function tiersFor(item: string): Promise<{ sets: TierSet[]; skipped: SkippedImport[] }> {
+	const res = await apiFetch(`/api/tiers/${itemPath(item)}`);
+	const body = await json<{ sets: TierSet[]; skipped?: SkippedImport[] }>(res);
+	// The rules are each annotation's own (the schema it was made under, then the user's file and the corpus's): the set has them.
 	return {
-		sets: (body.sets ?? []).map((s) => withLists({ ...s, rules: body.rules ?? null, rules_error: body.rules_error })),
+		sets: (body.sets ?? []).map((s) => withLists({ ...s, rules: s.rules ?? null })),
 		skipped: body.skipped ?? []
 	};
+}
+
+/** A change to the lanes of an annotation (design 13 §7). Each is stored at once as the annotation's next revision. */
+export type LaneOp =
+	| { op: 'add'; name: string; kind: 'interval' | 'point'; before?: string; role?: string; modifies?: string }
+	| { op: 'move'; name: string; to: number }
+	| { op: 'rename'; name: string; new_name: string }
+	| { op: 'delete'; name: string };
+
+/**
+ * Adds, moves, renames or deletes a lane of one annotation, on top of the revision the page read. The server refuses, with its
+ * reason, a name that is taken, a lane that another modifies, the last lane, and a revision that is no longer current (a
+ * `ConflictError`).
+ */
+export async function changeLanes(item: string, source: string, baseRevision: number, change: LaneOp): Promise<{ saved: string; revision: number; lanes: string[] }> {
+	const res = await apiFetch(`/api/lanes/${itemPath(item)}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ source, base_revision: baseRevision, ...change })
+	});
+	if (res.status === 409) {
+		let current = 0;
+		let detail = 'the annotation was changed since it was read';
+		try {
+			const body = await res.json();
+			current = Number(body.current_revision) || 0;
+			detail = [body.error, body.detail].filter(Boolean).join(' — ') || detail;
+		} catch {
+			/* not JSON */
+		}
+		throw new ConflictError(`409: ${detail}`, current);
+	}
+	return json(res);
+}
+
+/** One lane of an annotation schema: what an annotation made from it may have. */
+export interface SchemaLane {
+	name: string;
+	kind: 'interval' | 'point';
+	role?: string;
+	/** For a modification lane: the lane it corrects, which an annotation that has this lane must have too. */
+	modifies?: string;
+	description?: string;
+}
+
+/** An annotation schema a new annotation can be made from (`GET /api/annotation-schemas`). */
+export interface AnnotationSchema {
+	id: string;
+	revision: number;
+	name: string;
+	description?: string;
+	/** The variant an annotation made from it is given, unless the person chooses another. */
+	short_name: string;
+	export_tag?: string;
+	lanes: SchemaLane[];
+	/** "shipped" (part of the program, never written) or "user" (a file in the person's schemas folder). */
+	source?: 'shipped' | 'user';
+	/** The user's file. */
+	path?: string;
+	/** Hash of the file as read: an edit is made on it. */
+	hash?: string;
+	/** What the schema's own file says of how its lanes relate (the plain forms). */
+	nests?: { parent: string; child: string }[];
+	siblings?: string[][];
+	contain?: { child: string; parent: string }[];
+	/** Every name the file gives a lane exactly, in its lanes or any rule. */
+	mentioned?: string[];
+}
+
+export async function annotationSchemas(): Promise<{ schemas: AnnotationSchema[]; canCreate: boolean; problems: string[] }> {
+	const res = await apiFetch('/api/annotation-schemas');
+	const body = await json<{ schemas: AnnotationSchema[]; can_create?: boolean; problems?: string[] }>(res);
+	return { schemas: (body.schemas ?? []).map((s) => ({ ...s, lanes: s.lanes ?? [], nests: s.nests ?? [], siblings: s.siblings ?? [], contain: s.contain ?? [] })), canCreate: body.can_create !== false, problems: body.problems ?? [] };
+}
+
+/** A change to how a lane relates to the others, written to the schema's file (W85). */
+export interface SchemaEdit {
+	op: 'set_parent' | 'set_siblings' | 'set_inside' | 'add_lane' | 'rename_lane';
+	lane: string;
+	/** add_lane: the kind of the new lane, and the schema's lane it goes before (the end if none, or the schema lacks it). */
+	kind?: 'interval' | 'point';
+	before?: string;
+	/** rename_lane: the new name, written wherever the file names the lane. */
+	new_name?: string;
+	/** set_parent: the lane it nests in, none for none. */
+	parent?: string;
+	/** set_siblings: the lanes it is one segmentation with; set_inside: the lanes it lies inside. */
+	others?: string[];
+}
+
+/**
+ * Changes a schema's rules for a lane. A shipped schema is copied to the person's schemas folder first (`copied`), and that copy
+ * is the schema afterwards. The change is made to the file's text and keeps its comments; it is refused, with a
+ * `ConflictError`, if the file is not as the page read it (`baseHash`).
+ */
+export async function editSchema(schema: string, edit: SchemaEdit, baseHash?: string): Promise<{ schema: AnnotationSchema; copied: boolean; path: string }> {
+	const res = await apiFetch(`/api/annotation-schemas/${encodeURIComponent(schema)}/edit`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ ...edit, ...(baseHash ? { base_hash: baseHash } : {}) })
+	});
+	if (res.status === 409) {
+		let detail = 'the schema file was changed since it was read';
+		try {
+			const body = await res.json();
+			detail = [body.error, body.detail].filter(Boolean).join(' — ') || detail;
+		} catch {
+			/* not JSON */
+		}
+		throw new ConflictError(`409: ${detail}`, 0);
+	}
+	return json(res);
+}
+
+/**
+ * Opens the schema's file in the person's editor (desktop only; MXKLAB_EDITOR, VISUAL, EDITOR, else the system's). A shipped
+ * schema is copied to the person's folder first, and `copied` says so. The server says why when it could not start one.
+ */
+export async function openSchemaFile(schema: string): Promise<{ path: string; copied: boolean; editor: string }> {
+	const res = await apiFetch(`/api/annotation-schemas/${encodeURIComponent(schema)}/open`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: '{}'
+	});
+	return json(res);
+}
+
+/** An item id as a URL path: each segment encoded, the slashes kept (a recording called `take#2` must not end the path). */
+export const itemPath = (item: string): string => item.split('/').map(encodeURIComponent).join('/');
+
+export interface NewAnnotation {
+	/** The schema's short name or id. */
+	schema: string;
+	/** The lanes to make, by name; none named is every lane of the schema. */
+	lanes?: string[];
+	variant?: string;
+	annotator?: string;
+}
+
+/**
+ * Makes the annotation of an item that has none, from a schema: the lanes asked for, in the schema's order, over the whole
+ * recording, stored as `<recording>.<variant>.annot.json`. The server refuses, with its reason, a variant that exists, a
+ * lane the schema lacks, a modification lane without the lane it modifies, and audio whose length it cannot read.
+ */
+export async function createAnnotation(item: string, req: NewAnnotation): Promise<{ source: string; variant: string; revision: number }> {
+	const res = await apiFetch(`/api/annotations/${itemPath(item)}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(req)
+	});
+	return json(res);
 }
 
 /** The user's preferences (the settings file); `error` says why a file that is wrong was not used. */
@@ -375,7 +529,7 @@ export class ConflictError extends ApiError {
  * changes nothing if it is not right; a revision that is no longer current is a `ConflictError`.
  */
 export async function saveTiers(item: string, source: string, baseRevision: number, tiers: SaveTier[]): Promise<SavedTiers> {
-	const res = await apiFetch(`/api/tiers/${item}`, {
+	const res = await apiFetch(`/api/tiers/${itemPath(item)}`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ source, base_revision: baseRevision, tiers })

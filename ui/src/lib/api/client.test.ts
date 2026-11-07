@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ConflictError, frameIndexAt, sliceWindowFits, withLists, saveTiers, tiersFor, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
+import { annotationSchemas, createAnnotation, editSchema, itemPath, ConflictError, frameIndexAt, sliceWindowFits, withLists, saveTiers, tiersFor, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -140,15 +140,14 @@ describe('saveTiers', () => {
 describe('tiersFor', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('gives the sets with the recording rules, and the TextGrids that could not be imported', async () => {
+	it('gives the sets, each with the rules of its own schema, and the TextGrids that could not be imported', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn().mockResolvedValue(
 				new Response(
 					JSON.stringify({
-						sets: [{ source: 'a.x.annot.json', variant: 'x', revision: 1, sample_rate: 16000, tiers: null, point_tiers: null, xmax_s: 1 }],
-						skipped: [{ source: 'a_bad.TextGrid', reason: 'no interval' }],
-						rules: { same_instant_ms: 2 }
+						sets: [{ source: 'a.x.annot.json', variant: 'x', revision: 1, sample_rate: 16000, tiers: null, point_tiers: null, xmax_s: 1, rules: { same_instant_ms: 2 } }],
+						skipped: [{ source: 'a_bad.TextGrid', reason: 'no interval' }]
 					}),
 					{ status: 200 }
 				)
@@ -229,5 +228,75 @@ describe('spectralSlice memory', () => {
 		expect(sliceKey('a', 1, { representation: 'x', window_ms: 2 })).toBe(sliceKey('a', 1, { window_ms: 2, representation: 'x' }));
 		expect(sliceKey('a', 1, {})).toBe(sliceKey('a', 1, { window_ms: undefined }));
 		expect(sliceKey('a', 1, {})).not.toBe(sliceKey('a', 1, { window_ms: 0 }));
+	});
+});
+
+describe('the annotation schemas and making an annotation', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('says whether this server makes annotations: it does unless it says it does not', async () => {
+		const reply = (body: object) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+		reply({ schemas: [{ id: 'x', revision: 1, name: 'N', short_name: 'n', lanes: null }], can_create: true });
+		const got = await annotationSchemas();
+		expect(got.canCreate).toBe(true);
+		expect(got.schemas[0].lanes).toEqual([]);
+		reply({ schemas: [], can_create: false });
+		expect((await annotationSchemas()).canCreate).toBe(false);
+		reply({ schemas: [] });
+		expect((await annotationSchemas()).canCreate).toBe(true); // an older server that does not say
+	});
+
+	it('posts the schema, the lanes and the name to the item, and returns what was made', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ source: 'a.lamit.annot.json', variant: 'lamit', revision: 1 }), { status: 201 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const got = await createAnnotation('spk/a', { schema: 'lamit', lanes: ['words'], variant: 'lamit' });
+		expect(got.source).toBe('a.lamit.annot.json');
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe('/api/annotations/spk/a');
+		expect(JSON.parse(init.body)).toEqual({ schema: 'lamit', lanes: ['words'], variant: 'lamit' });
+	});
+
+	it('says why the server refused', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'that variant exists', detail: 'a.x.annot.json is already an annotation' }), { status: 409 })));
+		await expect(createAnnotation('a', { schema: 'x' })).rejects.toThrow(/409.*variant exists.*already/);
+	});
+
+	it('writes an item id as a path with each segment encoded and the slashes kept', () => {
+		expect(itemPath('spk/take#2')).toBe('spk/take%232');
+		expect(itemPath('a b/c?d')).toBe('a%20b/c%3Fd');
+		expect(itemPath('plain')).toBe('plain');
+	});
+});
+
+describe('editing a schema', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('posts the change and the hash it was made on, and says whether a copy was made', async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ schema: { id: 'x', name: 'N', short_name: 'n', revision: 2, lanes: [] }, copied: true, path: '/c/n.yaml' }), { status: 200 }));
+		vi.stubGlobal('fetch', fetchMock);
+		const got = await editSchema('lamit', { op: 'set_parent', lane: 'LM', parent: 'words' }, 'abc');
+		expect(got.copied).toBe(true);
+		expect(got.path).toBe('/c/n.yaml');
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe('/api/annotation-schemas/lamit/edit');
+		expect(JSON.parse(init.body)).toEqual({ op: 'set_parent', lane: 'LM', parent: 'words', base_hash: 'abc' });
+	});
+
+	it('a file that is not as it was read is a conflict', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'the schema file was changed since it was read', current_hash: 'z' }), { status: 409 })));
+		await expect(editSchema('lamit', { op: 'set_parent', lane: 'LM' }, 'abc')).rejects.toBeInstanceOf(ConflictError);
+	});
+
+	it('says why the server refused', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'the schema was not changed', detail: 'a lane does not nest in itself' }), { status: 422 })));
+		await expect(editSchema('lamit', { op: 'set_parent', lane: 'a', parent: 'a' })).rejects.toThrow(/422.*nest in itself/);
+	});
+
+	it('lists the schemas with the relations their files give, and the files that could not be used', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ schemas: [{ id: 'x', revision: 1, name: 'N', short_name: 'n', lanes: null, nests: null }], problems: ['broken.yaml: ...'] }), { status: 200 })));
+		const got = await annotationSchemas();
+		expect(got.schemas[0].nests).toEqual([]);
+		expect(got.schemas[0].siblings).toEqual([]);
+		expect(got.problems).toEqual(['broken.yaml: ...']);
 	});
 });

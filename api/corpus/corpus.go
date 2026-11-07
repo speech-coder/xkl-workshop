@@ -22,6 +22,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/speech-coder/xkl-workshop/api/document"
+	"github.com/speech-coder/xkl-workshop/api/praat"
 )
 
 // Item is one waveform and whatever sits beside it.
@@ -58,6 +61,7 @@ func (c *Corpus) Root() string { return c.root }
 // not content.
 func (c *Corpus) List() ([]Item, error) {
 	var items []Item
+	folders := map[string][]string{}
 	err := filepath.WalkDir(c.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -85,11 +89,10 @@ func (c *Corpus) List() ([]Item, error) {
 			ID:        id,
 			Path:      path,
 			SizeBytes: info.Size(),
-			// Either the native sidecar or a Praat TextGrid. A corpus of
-			// real material arrives with TextGrids and no tiers.json, and
-			// reporting has_tiers false for it would be answering a question
-			// about our file naming rather than about the annotations.
-			HasTiers: exists(base+".tiers.json") || hasTextGrid(base),
+			// An annotation document (<recording>.<variant>.annot.json), or a legacy Praat TextGrid that has not been
+			// imported yet. A corpus of real material arrives with TextGrids, and reporting has_tiers false for it
+			// would be answering a question about our file naming rather than about the annotations.
+			HasTiers: hasAnnotation(path, names(folders, filepath.Dir(path))),
 			HasMeta:  exists(base + ".meta.yaml"),
 		})
 		return nil
@@ -101,11 +104,37 @@ func (c *Corpus) List() ([]Item, error) {
 	return items, nil
 }
 
-func hasTextGrid(base string) bool {
-	// <base>*.TextGrid: the corpus names annotation levels by suffix, so one
-	// waveform commonly has several.
-	matches, err := filepath.Glob(base + "*.TextGrid")
-	return err == nil && len(matches) > 0
+// hasAnnotation says whether the recording at audio has an annotation: a document of any variant, or a TextGrid that is
+// its own (a longer name that only begins like the recording's, v10 beside v1, is another recording's). `siblings` are the
+// file names in the recording's folder, read once for the whole folder.
+func hasAnnotation(audio string, siblings []string) bool {
+	name := strings.TrimSuffix(filepath.Base(audio), filepath.Ext(audio))
+	for _, f := range siblings {
+		switch {
+		case f == name+".tiers.json": // the sidecar of the first design (W8), still counted
+			return true
+		case document.IsVariantFile(name, f):
+			return true
+		case strings.HasSuffix(f, ".TextGrid") && praat.IsSidecar(audio, filepath.Join(filepath.Dir(audio), f)):
+			return true
+		}
+	}
+	return false
+}
+
+// names lists the files in a folder, remembering the answer for the folder (a corpus has many recordings to a folder).
+func names(cache map[string][]string, dir string) []string {
+	if v, ok := cache[dir]; ok {
+		return v
+	}
+	var out []string
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+	}
+	cache[dir] = out
+	return out
 }
 
 // Resolve turns an item id back into a path, refusing anything that escapes

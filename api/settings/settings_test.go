@@ -124,3 +124,25 @@ func TestUISizeOutOfRangeOrMisspeltIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestTheAnnotatorIsANameSetOnce(t *testing.T) {
+	s, err := Parse([]byte("annotator: A. Rossi\n"), "c.yaml")
+	if err != nil || s.Annotator != "A. Rossi" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if d, _ := Parse(nil, "c.yaml"); d.Annotator != "" {
+		t.Fatalf("not set is %q", d.Annotator)
+	}
+	for name, src := range map[string]string{
+		"a name of 201":         "annotator: " + strings.Repeat("x", 201) + "\n",
+		"a name on two lines":   "annotator: \"a\\nb\"\n",
+		"a name that is a list": "annotator: [a]\n",
+	} {
+		if _, err := Parse([]byte(src), "c.yaml"); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := Parse([]byte("annotator: "+strings.Repeat("é", 200)+"\n"), "c.yaml"); err != nil {
+		t.Errorf("200 characters: %v", err)
+	}
+}

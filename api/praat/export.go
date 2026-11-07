@@ -91,3 +91,13 @@ func Export(d *document.Document) ([]byte, error) {
 
 // quote is a TextGrid string: in double quotes, a double quote inside doubled.
 func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// ExportName is the file name an annotation's TextGrid export is given: when its schema declares an export tag
+// (LaMIT's, `LEXI_LMm_VGm_C_N_G`) the corpus's own naming, `<recording>_<tag>.TextGrid`; otherwise
+// `<recording>.<variant>.TextGrid`. `recording` is the recording's name as the document has it (`recording.name`: no extension).
+func ExportName(recording, variant, exportTag string) string {
+	if exportTag != "" {
+		return recording + "_" + exportTag + ".TextGrid"
+	}
+	return recording + "." + variant + ".TextGrid"
+}

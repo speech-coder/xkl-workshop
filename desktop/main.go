@@ -242,8 +242,8 @@ func run() error {
 
 	if *check != "" { // a check that hangs is no answer
 		go func() {
-			time.Sleep(150 * time.Second)
-			writeReport(*check, `{"error":"the page never reported within 150 s"}`)
+			time.Sleep(300 * time.Second)
+			writeReport(*check, `{"error":"the page never reported within 300 s"}`)
 			wails.Quit()
 		}()
 	}

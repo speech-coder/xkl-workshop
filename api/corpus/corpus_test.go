@@ -132,3 +132,48 @@ func keys(m map[string]Item) []string {
 	}
 	return out
 }
+
+func TestAnAnnotationIsADocumentOfAnyVariantOrATextGridThatIsTheRecordings(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"doc.wav", "doc.lamit.annot.json", "grid.wav", "grid_LEXI.TextGrid", "bare.wav", "v1.wav", "v10_LEXI.TextGrid", "other.wav", "other.x.json"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, it := range items {
+		got[it.ID] = it.HasTiers
+	}
+	want := map[string]bool{"doc": true, "grid": true, "bare": false, "v1": false, "other": false}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s: has_tiers %v, want %v", id, got[id], w)
+		}
+	}
+}
+
+func TestADottedRecordingsDocumentIsNotItsNeighbours(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"speaker.wav", "speaker.1.wav", "speaker.1.default.annot.json", "we[ird.wav", "we[ird.lamit.annot.json"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, _ := Open(root)
+	items, _ := c.List()
+	got := map[string]bool{}
+	for _, it := range items {
+		got[it.ID] = it.HasTiers
+	}
+	if got["speaker"] || !got["speaker.1"] || !got["we[ird"] {
+		t.Errorf("has_tiers: %v", got)
+	}
+}

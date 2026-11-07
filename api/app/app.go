@@ -123,6 +123,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	}
 	if cfgErr == nil {
 		api.WithSchemaFile(filepath.Join(dir, brand.AppName, annotation.FileName))
+		api.WithSchemasDir(filepath.Join(dir, brand.AppName, "schemas"))
 		api.WithSettingsFile(settingsFileFor(cfg, dir))
 	}
 	if cfg.Objects.Enabled() {

@@ -60,6 +60,8 @@ export function insertProblem(opts: {
 		if (c.child_label !== null || !names(globToRegExp(c.child), lane)) continue;
 		const slack = (c.slack_ms ?? 0) / 1000;
 		const parent = globToRegExp(c.parent);
+		// no lane for the rule to be about, in this annotation: it has nothing to say here
+		if (!lanes.some((p) => p.name !== lane && names(parent, p.name))) continue;
 		const held = lanes.some(
 			(p) => p.name !== lane && names(parent, p.name) && p.items.some((pi) => !pi.point && pi.label.trim() !== '' && t >= pi.start - slack - 1e-6 && t <= pi.end + slack + 1e-6)
 		);

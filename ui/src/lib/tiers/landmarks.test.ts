@@ -77,6 +77,13 @@ describe('insertProblem', () => {
 	const ask = (sample: number, contain: ContainRule[] | null, over: Partial<Parameters<typeof insertProblem>[0]> = {}) =>
 		insertProblem({ rules: contain ? { bases, contain } : null, lanes, lane: 'LM', sample, sampleRate: RATE, endSample: 4000, ...over });
 
+	it('a rule that names a lane this annotation does not have says nothing: a landmark can go anywhere in the recording', () => {
+		const onlyLandmarks: CLane[] = [lanes[0]!];
+		expect(insertProblem({ rules: { bases, contain: [rule({ child: 'LM', parent: 'phones' })] }, lanes: onlyLandmarks, lane: 'LM', sample: 3000, sampleRate: RATE, endSample: 4000 })).toBeNull();
+		// with the lane there, the same place is refused
+		expect(insertProblem({ rules: { bases, contain: [rule({ child: 'LM', parent: 'phones' })] }, lanes, lane: 'LM', sample: 3700, sampleRate: RATE, endSample: 4000 })).toMatch(/inside a phones interval/);
+	});
+
 	it('is fine inside the file, where there is no landmark, and where the rules are met', () => {
 		expect(ask(1300, [rule({ child: 'LM', parent: 'phones' })])).toBeNull();
 		expect(ask(1300, null)).toBeNull();

@@ -543,3 +543,22 @@ func TestVariantsStaysOutOfTheServersArea(t *testing.T) {
 		t.Fatal("a recording without its extension was accepted")
 	}
 }
+
+func TestWhichFilesBelongToWhichRecording(t *testing.T) {
+	for _, c := range []struct {
+		name, file string
+		want       bool
+	}{
+		{"speaker", "speaker.lamit.annot.json", true},
+		{"speaker", "speaker.1.default.annot.json", false}, // that is recording "speaker.1"'s
+		{"speaker.1", "speaker.1.default.annot.json", true},
+		{"speaker", "speaker2.lamit.annot.json", false},
+		{"speaker", "speaker.lamit.json", false},
+		{"speaker", "speaker.bad variant.annot.json", false},
+		{"speaker", "speaker..annot.json", false},
+	} {
+		if got := IsVariantFile(c.name, c.file); got != c.want {
+			t.Errorf("%s / %s: %v, want %v", c.name, c.file, got, c.want)
+		}
+	}
+}

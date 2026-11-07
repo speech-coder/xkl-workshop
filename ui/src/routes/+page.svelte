@@ -8,6 +8,13 @@
 	import { autosaveTarget, NO_AUTOSAVE } from '$lib/tiers/autosave';
 	import { tiersToSave } from '$lib/tiers/document';
 	import { mergeSets } from '$lib/tiers/sets';
+	import { recordingName } from '$lib/tiers/newannotation';
+	import { copyTool, cutTool, deleteTool, insertTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
+	import NewAnnotation from '$lib/components/NewAnnotation.svelte';
+	import LaneMenu from '$lib/components/LaneMenu.svelte';
+	import LaneDialog from '$lib/components/LaneDialog.svelte';
+	import { deleteLaneQuestion, laneTools, moveTarget, noRelations, relationEdits, relationsOf, rulesNaming, suggestions as laneSuggestions } from '$lib/tiers/lanes';
+	import { schemaChangeNote } from '$lib/tiers/schemawatch';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
 	import { resolveTierName } from '$lib/tiers/names';
@@ -107,6 +114,15 @@
 		ConflictError,
 		tiersFor,
 		saveTiers,
+		annotationSchemas,
+		openSchemaFile,
+		changeLanes,
+		editSchema,
+		type SchemaEdit,
+		createAnnotation,
+		type LaneOp,
+		type AnnotationSchema,
+		type NewAnnotation as NewAnnotationRequest,
 		type CorpusItem,
 		type Layer,
 		type TierSet
@@ -214,6 +230,30 @@
 	 */
 	let tierSets = $state<TierSet[]>([]);
 	let tierSetIndex = $state(0);
+	/** The annotations of the recording have been read (so "none" means none, not "not yet"). */
+	let tiersLoaded = $state(false);
+	/** Why the annotations could not be read, while that is so. */
+	let tiersError = $state<string | null>(null);
+	/** The schemas a new annotation can be made from. */
+	let schemasList = $state<AnnotationSchema[]>([]);
+	let schemasError = $state<string | null>(null);
+	/** Schema files in the person's folder that cannot be used, as the server last said. */
+	let schemasProblems = $state<string[]>([]);
+	/** Raised each time the list is set by anything but the watcher, so a reading that was already under way is not taken over it. */
+	let schemasGen = 0;
+	/** This server makes annotations (the hosted corpus is read-only and does not). */
+	let canCreate = $state(true);
+	/** The "new annotation" form is open on a recording that has annotations already. */
+	let newOpen = $state(false);
+	let creating = $state(false);
+	let createError = $state<string | null>(null);
+
+	// The lane commands (design 13 §7): the menu of a lane, the dialog to add one or see its properties, the question before deleting.
+	let laneMenu = $state<{ name: string; x: number; y: number } | null>(null);
+	let laneDialog = $state<{ mode: 'add' | 'properties'; name: string | null } | null>(null);
+	let laneError = $state<string | null>(null);
+	let laneBusy = $state(false);
+	let askLaneDelete = $state<{ name: string; kind: 'interval' | 'point'; items: number; labelled: number } | null>(null);
 	/** Why the annotation on screen cannot be edited (a folder that cannot be written to, the hosted corpus), or ''. */
 	let setReadOnly = $derived(tierSets[tierSetIndex]?.read_only ?? '');
 
@@ -373,6 +413,32 @@
 		apply(mode);
 	}
 
+	/** Reads the schemas a new annotation can be made from, and whether this server makes annotations at all. */
+	async function loadSchemas() {
+		schemasError = null;
+		try {
+			const got = await annotationSchemas();
+			schemasGen++;
+			schemasList = got.schemas;
+			canCreate = got.canCreate;
+			schemasProblems = got.problems;
+		} catch (e) {
+			schemasList = [];
+			schemasError = `The annotation schemas could not be read: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+	$effect(() => {
+		void loadSchemas();
+	});
+	// A list that could not be read is asked for once more when the form is wanted, not only at the start
+	let schemasRetried = false;
+	$effect(() => {
+		if (selected && tiersLoaded && (tierSets.length === 0 || newOpen) && schemasList.length === 0 && !schemasRetried) {
+			schemasRetried = true;
+			void loadSchemas();
+		}
+	});
+
 	$effect(() => {
 		listCorpus()
 			.then((got) => {
@@ -397,6 +463,10 @@
 		f0Layer = null;
 		tierSets = [];
 		tierSetIndex = 0;
+		tiersLoaded = false;
+		tiersError = null;
+		newOpen = false;
+		createError = null;
 		edits = noEdits();
 		editingId = null;
 		editMode = false;
@@ -408,25 +478,7 @@
 		cursorSample = null;
 		selectionStart = null;
 		selectionEnd = null;
-		const wanted = selected;
-		tiersFor(wanted)
-			.then(({ sets, skipped }) => {
-				// A slower answer for a recording the reader has already left must not
-				// replace the levels of the one now on screen.
-				if (wanted !== selected) return;
-				tierSets = sets;
-				tierSetIndex = defaultSetIndex(sets);
-				const why = sets.find((x) => x.rules_error)?.rules_error;
-				const notes: string[] = [];
-				if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
-				if (skipped.length > 0) {
-					// never just missing: which TextGrid, and why it could not be made an annotation
-					const list = skipped.slice(0, 3).map((x) => `${x.source} (${x.reason})`).join('; ');
-					notes.push(`Not shown: ${list}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`);
-				}
-				if (notes.length > 0) saveNote = { text: notes.join(' '), failed: true };
-			})
-			.catch(() => (tierSets = []));
+		void loadTiers(selected);
 
 		const item = selected;
 		analyze(item, [{ type: 'energy' }])
@@ -809,6 +861,274 @@
 		if (saved && dirty && andTheRest) await saveEdits();
 	}
 
+	/**
+	 * Reads the annotations of a recording. A slower answer for a recording the reader has already left is ignored, whether
+	 * it succeeded or failed. A failure is said, with a way to try again: it is not "no annotations", which would offer to
+	 * make one for a recording that has them.
+	 */
+	async function loadTiers(wanted: string, select: string | null = null) {
+		tiersError = null;
+		try {
+			const { sets, skipped } = await tiersFor(wanted);
+			if (wanted !== selected) return;
+			tierSets = sets;
+			const at = select ? sets.findIndex((x) => x.source === select) : -1;
+			tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			tiersLoaded = true;
+			const why = sets.find((x) => x.rules_error)?.rules_error;
+			const notes: string[] = [];
+			if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
+			if (skipped.length > 0) {
+				// never just missing: which TextGrid, and why it could not be made an annotation
+				const list = skipped.slice(0, 3).map((x) => `${x.source} (${x.reason})`).join('; ');
+				notes.push(`Not shown: ${list}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`);
+			}
+			if (notes.length > 0) saveNote = { text: notes.join(' '), failed: true };
+		} catch (e) {
+			if (wanted !== selected) return;
+			tierSets = [];
+			tiersLoaded = false;
+			tiersError = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	/** The schema the annotation on screen was made under, when it is one the server has. */
+	let currentSchema = $derived(schemasList.find((x) => x.id === tierSets[tierSetIndex]?.schema_id));
+
+	/** What the Properties dialog of a lane shows of its nesting, and where a change is written. */
+	function nestingFor(lane: string | null) {
+		const sch = currentSchema;
+		if (!sch || lane === null) return null;
+		return {
+			relations: relationsOf(sch, lane),
+			schemaName: sch.name,
+			where:
+				sch.source === 'user'
+					? `A change is written to ${sch.path}, with its comments kept.`
+					: 'A change is written to your copy of this schema, made in your schemas folder with the first change; the shipped schema is not touched.',
+			intervalLanes: allLanes.filter((l) => l.kind === 'interval' && l.name !== lane).map((l) => l.name),
+			otherLanes: allLanes.filter((l) => l.name !== lane).map((l) => l.name)
+		};
+	}
+
+	/** What the dialog needs to offer the same change to the schema: the lanes it has, and every lane its file names. */
+	function schemaLaneFor(sch: AnnotationSchema | undefined) {
+		if (!sch || sch.source === undefined) return null;
+		return { schemaName: sch.name, lanes: sch.lanes.map((l) => l.name), mentioned: sch.mentioned ?? sch.lanes.map((l) => l.name) };
+	}
+
+	/** Opens the annotation's schema file in the person's editor; a shipped schema is copied first. */
+	async function openSchemaInEditor() {
+		const sch = currentSchema;
+		if (!sch) return;
+		laneError = null;
+		try {
+			const got = await openSchemaFile(sch.id);
+			await loadSchemas();
+			saveNote = {
+				text: got.copied
+					? `Made your copy of ${sch.name} (${got.path}) and opened it. Changes you save in the editor are read here within a few seconds.`
+					: `Opened ${got.path}. Changes you save in the editor are read here within a few seconds.`,
+				failed: false
+			};
+		} catch (e) {
+			// a shipped schema was copied before the editor was tried: the list is read again, so it shows the copy
+			await loadSchemas().catch(() => {});
+			laneError = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	/**
+	 * The schema files are read again every few seconds while the page is shown, since a person may change one in an editor. A
+	 * reading that differs from the last is said, and the rules of the annotations on screen are read again. Nothing is read
+	 * while something is being saved or a dialog is changing the schema itself: its own writes report themselves.
+	 */
+	const SCHEMA_WATCH_MS = 2000;
+	$effect(() => {
+		if (!canCreate) return;
+		let stop = false;
+		const tick = async () => {
+			if (stop || document.visibilityState !== 'visible' || laneBusy || saving) return;
+			const gen = schemasGen;
+			let got;
+			try {
+				got = await annotationSchemas();
+			} catch {
+				return; // the next one tries again; a failure to read is not a change
+			}
+			if (stop || laneBusy || saving || gen !== schemasGen) return;
+			const note = schemaChangeNote(currentSchema, got.schemas, schemasProblems, got.problems);
+			const changed = JSON.stringify(got.schemas.map((x) => [x.id, x.hash, x.source])) !== JSON.stringify(schemasList.map((x) => [x.id, x.hash, x.source]));
+			schemasList = got.schemas;
+			schemasProblems = got.problems;
+			if (changed) await refreshRules().catch(() => {});
+			if (note) saveNote = note;
+		};
+		const timer = setInterval(() => void tick(), SCHEMA_WATCH_MS);
+		return () => {
+			stop = true;
+			clearInterval(timer);
+		};
+	});
+
+	/** Rules are read again for the annotations on screen (the schema or a rule file changed), without touching what is in them. */
+	async function refreshRules() {
+		const item = selected;
+		if (!item) return;
+		const { sets } = await tiersFor(item);
+		if (item !== selected) return;
+		tierSets = tierSets.map((s) => {
+			const f = sets.find((x) => x.source === s.source);
+			return f ? { ...s, rules: f.rules, rules_error: f.rules_error } : s;
+		});
+	}
+
+	/** Writes changes to a lane's relations into the annotation's schema file, one after another, on the hash each leaves. */
+	async function runSchemaEdits(lane: string, edits: SchemaEdit[], saying?: { done: string; copied: string; unwritten: string }): Promise<boolean> {
+		const sch = currentSchema;
+		if (!sch || edits.length === 0) return true;
+		laneError = null;
+		laneBusy = true; // the dialog and the schema poll wait for it
+		let hash = sch.hash;
+		let copied = false;
+		let where = sch.path ?? '';
+		const written: string[] = [];
+		const what = (e: SchemaEdit) =>
+			e.op === 'set_parent' ? 'what it nests in' : e.op === 'set_siblings' ? 'its siblings' : e.op === 'set_inside' ? 'what it lies inside' : e.op === 'add_lane' ? 'the new lane' : 'the new name';
+		try {
+			for (const e of edits) {
+				const got = await editSchema(sch.id, e, hash);
+				hash = got.schema.hash;
+				copied = copied || got.copied;
+				where = got.path;
+				written.push(what(e));
+			}
+			await loadSchemas();
+			await refreshRules();
+			saveNote = {
+				text: copied
+					? `Made your copy of ${sch.name} (${where}) and wrote ${saying?.copied ?? `the nesting of ${lane}`} to it. The shipped schema is not touched.`
+					: `Wrote ${saying?.done ?? `the nesting of ${lane}`} to ${where}.`,
+				failed: false
+			};
+			return true;
+		} catch (e) {
+			await loadSchemas().catch(() => {});
+			laneError = e instanceof Error ? e.message : String(e);
+			// what was written before the failure is in the file, and is said
+			const before = written.length > 0 ? `Wrote ${written.join(' and ')} to ${where}, but not the rest: ` : (saying?.unwritten ?? 'Not changed: ');
+			saveNote = { text: `${before}${laneError}`, failed: true };
+			return false;
+		} finally {
+			laneBusy = false;
+		}
+	}
+
+	function openLaneMenu(name: string, x: number, y: number) {
+		laneMenu = { name, x, y };
+	}
+
+	function chooseLaneCommand(command: 'add' | 'properties' | 'up' | 'down' | 'delete') {
+		const m = laneMenu;
+		laneMenu = null;
+		if (!m) return;
+		laneError = null;
+		const lane = allLanes.find((l) => l.name === m.name);
+		const set = tierSets[tierSetIndex];
+		if (!lane || !set) return;
+		if (command === 'add') laneDialog = { mode: 'add', name: null };
+		else if (command === 'properties') laneDialog = { mode: 'properties', name: m.name };
+		else if (command === 'up' || command === 'down') {
+			const to = moveTarget(allLanes.map((l) => l.name), m.name, command === 'up' ? -1 : 1);
+			if (to !== null) void runLaneOp({ op: 'move', name: m.name, to });
+		} else {
+			const tier = lane.kind === 'interval' ? set.tiers.find((t) => t.name === m.name) : undefined;
+			const point = lane.kind === 'point' ? set.point_tiers.find((t) => t.name === m.name) : undefined;
+			askLaneDelete = {
+				name: m.name,
+				kind: lane.kind,
+				items: tier ? tier.intervals.length : (point?.points.length ?? 0),
+				labelled: tier ? tier.intervals.filter((iv) => iv.text.trim() !== '').length : 0
+			};
+		}
+	}
+
+	/** Changes the lanes of the annotation on screen (saved at once as its next revision), and shows it as it now is. */
+	async function runLaneOp(change: LaneOp): Promise<boolean> {
+		const item = selected;
+		const set = tierSets[tierSetIndex];
+		if (!item || !set || laneBusy || saving || laneBlocked) return false;
+		// busy for the page as a whole until the new lanes are read back: an edit made against the old numbering would be
+		// kept by mergeSets against the old lanes, and its save would name the wrong ones
+		laneBusy = true;
+		saving = true;
+		laneError = null;
+		try {
+			await changeLanes(item, set.source, set.revision, change);
+			if (item !== selected) return true;
+			const { sets } = await tiersFor(item);
+			if (item !== selected) return true;
+			tierSets = mergeSets(tierSets, sets, sourcesEdited(edits));
+			const at = sets.findIndex((x) => x.source === set.source);
+			if (at >= 0) tierSetIndex = at;
+			selectedRef = null;
+			selectedPoint = null;
+			intervalEnd = null;
+			editingId = null;
+			editingPoint = false;
+			justAdded = null;
+			// the lane just made, renamed or moved is the one being edited, by its place now; after a delete, none is chosen
+			const name = change.op === 'rename' ? change.new_name : change.op === 'delete' ? null : change.name;
+			const now = tierSets[tierSetIndex];
+			editLaneRaw = name && now ? ([...now.tiers, ...(now.point_tiers ?? [])].find((t) => t.name === name)?.item ?? null) : null;
+			saveNote = {
+				text:
+					change.op === 'add' ? `Added the lane ${change.name}.` : change.op === 'move' ? `Moved the lane ${change.name}.` : change.op === 'rename' ? `Renamed ${change.name} to ${change.new_name}.` : `Deleted the lane ${change.name}. The annotation as it was is in its history.`,
+				failed: false
+			};
+			return true;
+		} catch (e) {
+			if (e instanceof ConflictError) askConflict = { source: set.source, current: e.current };
+			laneError = e instanceof Error ? e.message : String(e);
+			saveNote = { text: `Not changed: ${laneError}`, failed: true };
+			return false;
+		} finally {
+			laneBusy = false;
+			saving = false;
+		}
+	}
+
+	/** Makes the annotation of the recording from the schema the reader chose, and opens it for editing. */
+	async function makeAnnotation(req: NewAnnotationRequest) {
+		const item = selected;
+		if (!item || creating) return;
+		creating = true;
+		createError = null;
+		try {
+			const made = await createAnnotation(item, req);
+			if (item !== selected) return;
+			newOpen = false; // it exists now, whatever happens next: the form is not for it again
+			try {
+				const { sets } = await tiersFor(item);
+				if (item !== selected) return;
+				tierSets = mergeSets(tierSets, sets, sourcesEdited(edits));
+				const at = sets.findIndex((x) => x.source === made.source);
+				tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+				tiersLoaded = true;
+				saveNote = { text: `Made ${made.source}: one empty interval in each interval lane, to be cut and labelled.`, failed: false };
+				setEditMode(true);
+			} catch (e) {
+				// made, but not read back: say so, and offer to read again (the form would only meet "that name exists")
+				tiersLoaded = false;
+				tiersError = `${made.source} was made, but its lanes could not be read: ${e instanceof Error ? e.message : String(e)}`;
+			}
+		} catch (e) {
+			createError = e instanceof Error ? e.message : String(e);
+		} finally {
+			creating = false;
+		}
+	}
+
 	/** The reader chose to reload an annotation that changed under them: its edits are dropped, its new content read. */
 	async function reloadAnnotation(source: string) {
 		const item = selected;
@@ -939,6 +1259,8 @@
 		// A question is open (a native modal dialog): the page's own shortcuts wait for the answer. Otherwise Ctrl+Z, Ctrl+S,
 		// Ctrl+J, Insert or Delete would change the annotations behind a question that is about how they were.
 		if (document.querySelector('dialog[open]')) return;
+		// A lane's menu is open: the keys are the menu's (Escape, the arrows, Enter), not the annotation's behind it.
+		if (laneMenu) return;
 		// Never steal a keystroke aimed at a control. Without this, choosing a
 		// file with the keyboard would zoom the waveform instead.
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (labelTiers.length || pointTiers.length)) {
@@ -1428,8 +1750,11 @@
 	let pointTiers = $derived.by(() => {
 		const set = tierSets[tierSetIndex];
 		if (!set || !timeline.sampleRate) return [];
+		// A landmark lane with nothing in it is not drawn while viewing (a level nobody used on this recording is noise), but
+		// while editing it is: there is nowhere else to add its first landmark, and a new annotation starts with every
+		// landmark lane empty. One that has a landmark added and not yet saved is drawn in either mode.
 		return (set.point_tiers ?? [])
-			.filter((t) => t.points.length > 0)
+			.filter((t) => t.points.length > 0 || editMode || insertedPoints(edits, set.source, t.item).length > 0)
 			.map((t) => ({
 				...t,
 				// With the edits: where a landmark is now and what it is called, and which are not yet saved.
@@ -1747,6 +2072,54 @@
 	// goes into the selected one (else the one under the cursor): a labelled one takes the label only; one with no label
 	// takes the label and the copied length, the rest left unlabeled. One step to undo; this lane only.
 	let clip = $state<Clip | null>(null);
+
+	/** What kind of lane is being edited: the toolbar offers what that kind can do. */
+	let editKind = $derived(editLane === null ? null : pointTiers.some((t) => t.item === editLane) ? ('point' as const) : labelTiers.some((t) => t.item === editLane) ? ('interval' as const) : null);
+
+	/** The selected label or landmark, for the tools that act on it. */
+	let selection = $derived.by((): Selection | null => {
+		if (selectedRef) {
+			const tier = labelTiers.find((t) => t.item === selectedRef!.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === selectedRef!.id);
+			if (tier && iv) return { item: tier.item, lane: tier.name, kind: 'interval', label: iv.label, empty: 'empty' in iv ? (iv.empty as string) : undefined };
+		}
+		if (selectedPoint) {
+			const tier = pointTiers.find((t) => t.item === selectedPoint!.item);
+			const p = tier?.points.find((x) => x.index === selectedPoint!.index);
+			if (tier && p) return { item: tier.item, lane: tier.name, kind: 'point', label: p.text };
+		}
+		return null;
+	});
+
+	/** The lanes of the annotation on screen, interval and landmark together, in the order of the file. */
+	let allLanes = $derived.by(() => {
+		const set = tierSets[tierSetIndex];
+		if (!set) return [] as { item: number; name: string; kind: 'interval' | 'point'; modifies?: string }[];
+		return [
+			...set.tiers.map((t) => ({ item: t.item, name: t.name, kind: 'interval' as const, modifies: t.modifies })),
+			...(set.point_tiers ?? []).map((t) => ({ item: t.item, name: t.name, kind: 'point' as const, modifies: t.modifies }))
+		].sort((a, b) => a.item - b.item);
+	});
+	/** Why no lane of this annotation can be changed now, or null: lane changes are saved at once, and name lanes by their place. */
+	let laneBlocked = $derived(
+		setReadOnly
+			? `This annotation cannot be changed: ${setReadOnly}`
+			: tierSets[tierSetIndex] && sourcesEdited(edits).includes(tierSets[tierSetIndex].source)
+				? 'Save or undo your edits to this annotation first: lane changes are saved at once'
+				: null
+	);
+	let laneCommands = $derived.by(() => {
+		if (!laneMenu) return null;
+		const modifiedBy: Record<string, string[]> = {};
+		for (const l of allLanes) if (l.modifies) (modifiedBy[l.modifies] ??= []).push(l.name);
+		return laneTools({ names: allLanes.map((l) => l.name), lane: laneMenu.name, modifiedBy, blocked: laneBlocked });
+	});
+
+	// The tools say what they will do, and when they cannot, why: dimmed, not hidden (lib/tiers/toolbar.ts).
+	let tool = $derived.by(() => {
+		const st: ToolbarState = { editMode, editKind, editLane, editLaneName: editLane === null ? null : (laneName(editLane) ?? null), selection, clipLabel: clip?.label ?? null };
+		return { insert: insertTool(st), merge: mergeTool(st), cut: cutTool(st), copy: copyTool(st), paste: pasteTool(st), del: deleteTool(st) };
+	});
 
 	/** The selected interval or landmark, as something to copy (View mode too, in any lane). */
 	function copySelected() {
@@ -2488,19 +2861,26 @@
 						>
 							{editMode ? 'Editing' : 'Viewing'}
 						</button>
-						<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
-						<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
-						<button type="button" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
-						<button type="button" onclick={insertHere} disabled={saving || !editMode || !pointTiers.some((t) => t.item === editLane)} title={editMode ? 'Add a landmark at the cursor, in the landmark lane being edited (Insert)' : 'Switch to Edit mode to add a landmark'}>Add</button>
-						<button type="button" onclick={insertHere} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Split the interval under the cursor in two, in the lane being edited (Insert)' : 'Switch to Edit mode to split an interval'}>Split</button>
-						<button type="button" onclick={cutSelected} disabled={saving || !editMode || (!selectedRef && !selectedPoint)} title={editMode ? 'Cut the selected label (it stays as an interval with no label) or landmark (it is deleted), in the lane being edited (Ctrl+X)' : 'Switch to Edit mode to cut'}>Cut</button>
-						<button type="button" onclick={copySelected} disabled={!selectedRef && !selectedPoint} title="Copy the selected label or landmark (Ctrl+C)">Copy</button>
-						<button type="button" onclick={pasteHere} disabled={saving || !editMode || !clip} title={editMode ? (clip ? `Paste "${clip.label}" (Ctrl+V): a landmark at the cursor; an interval into the selected one` : 'Nothing copied yet') : 'Switch to Edit mode to paste'}>Paste</button>
-						<button type="button" onclick={mergeSelected} disabled={saving || !editMode || !labelTiers.some((t) => t.item === editLane)} title={editMode ? 'Merge the selected interval with the one after it, in the lane being edited (Ctrl+J)' : 'Switch to Edit mode to merge intervals'}>Merge</button>
-						{#if nestingPairs > 0}
-							<button type="button" class="nesting" class:warn={nestingIssues.length > 0} aria-pressed={nestingOpen} onclick={() => (nestingOpen ? closeNesting() : openNesting())} title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it (F8: next)">Nesting{nestingIssues.length > 0 ? `: ${nestingIssues.length}` : ''}</button>
-						{/if}
-						<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
+						<span class="group" role="group" aria-label="History">
+							<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
+							<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
+						</span>
+						<span class="group" role="group" aria-label="Make">
+							<span class="tool" title={tool.insert.title}><button type="button" class="insert" onclick={insertHere} disabled={saving || !tool.insert.enabled} title={tool.insert.title}>Insert</button></span>
+							<span class="tool" title={tool.merge.title}><button type="button" onclick={mergeSelected} disabled={saving || !tool.merge.enabled} title={tool.merge.title}>Merge</button></span>
+						</span>
+						<span class="group" role="group" aria-label="Clipboard and remove">
+							<span class="tool" title={tool.cut.title}><button type="button" onclick={cutSelected} disabled={saving || !tool.cut.enabled} title={tool.cut.title}>Cut</button></span>
+							<span class="tool" title={tool.copy.title}><button type="button" onclick={copySelected} disabled={!tool.copy.enabled} title={tool.copy.title}>Copy</button></span>
+							<span class="tool" title={tool.paste.title}><button type="button" onclick={pasteHere} disabled={saving || !tool.paste.enabled} title={tool.paste.title}>Paste</button></span>
+							<span class="tool" title={tool.del.title}><button type="button" class="delete" onclick={deleteSelected} disabled={saving || !tool.del.enabled} title={tool.del.title}>Delete</button></span>
+						</span>
+						<span class="group" role="group" aria-label="Review">
+							<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
+							{#if nestingPairs > 0}
+								<button type="button" class="nesting" class:warn={nestingIssues.length > 0} aria-pressed={nestingOpen} onclick={() => (nestingOpen ? closeNesting() : openNesting())} title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it (F8: next)">Nesting{nestingIssues.length > 0 ? `: ${nestingIssues.length}` : ''}</button>
+							{/if}
+						</span>
 						<span class="status" role="status" class:failed={saveNote?.failed}>
 							{#if editMode && editLane !== null}
 								<span class="lane">Editing {laneName(editLane)}</span> ·
@@ -2535,6 +2915,7 @@
 							{/if}
 							{#if saveNote}· <span class="note">{saveNote.text}</span>{/if}
 						</span>
+						<button type="button" class="save" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
 					</div>
 					{#if nestingOpen && nestingPairs > 0}
 						<CheckBar
@@ -2589,6 +2970,7 @@
 								canStepBack={canStep(tier.name, -1)}
 								canStepForward={canStep(tier.name, 1)}
 								onStep={(d) => stepTier(tier.name, d)}
+								onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
 								onSelect={(iv) => {
 									activeTier = tier.name;
 									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
@@ -2638,6 +3020,7 @@
 								endSample={intervalEnd ? otherOf(intervalEnd) : null}
 								gutter="{GUTTER_PX}px"
 								themeKey={drawKey}
+								onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
 								flushTop={i > 0}
 								flushBottom={i < pointTiers.length - 1}
 								active={steppingTier === tier.name}
@@ -2671,12 +3054,31 @@
 
 				</div>
 
+				{#if tiersError}
+					<p class="hint problem" role="alert">
+						The annotations of this recording could not be read: {tiersError}
+						<button type="button" onclick={() => selected && void loadTiers(selected)}>Try again</button>
+					</p>
+				{:else if selected && tiersLoaded && tierSets.length === 0 && !canCreate}
+					<p class="hint" role="note">This recording has no annotation, and annotations cannot be made here: the hosted corpus is read-only.</p>
+				{:else if selected && tiersLoaded && (tierSets.length === 0 || newOpen)}
+					<NewAnnotation
+						schemas={schemasList}
+						recording={recordingName(selected)}
+						taken={tierSets.map((x) => x.variant)}
+						busy={creating}
+						error={createError ?? schemasError}
+						hasAnnotation={tierSets.length > 0}
+						onCreate={makeAnnotation}
+						onCancel={tierSets.length > 0 ? () => ((newOpen = false), (createError = null)) : null}
+					/>
+				{/if}
 				{#if setReadOnly}
 					<p class="hint readonly" role="note">Read-only: {setReadOnly}.</p>
 				{/if}
 				{#if tierSets[tierSetIndex]?.notes}
 					<details class="hint import-notes">
-						<summary>This annotation was made from a TextGrid, and the import changed some of it</summary>
+						<summary>The import of this annotation changed some of it</summary>
 						<p>{tierSets[tierSetIndex].notes}</p>
 					</details>
 				{/if}
@@ -2689,6 +3091,11 @@
 							{/each}
 						</select>
 						· {labelTiers.length + pointTiers.length} tiers
+					</p>
+				{/if}
+				{#if tierSets.length > 0 && !newOpen && !setReadOnly && canCreate}
+					<p class="hint">
+						<button type="button" class="new-annotation" onclick={() => (newOpen = true)} title="Make another annotation of this recording from a schema">New annotation…</button>
 					</p>
 				{/if}
 
@@ -2778,6 +3185,77 @@
 		if (v === 'reload' && ask) void reloadAnnotation(ask.source);
 	}}
 	onClose={() => (askConflict = null)}
+/>
+{#if laneMenu && laneCommands}
+	<LaneMenu lane={laneMenu.name} x={laneMenu.x} y={laneMenu.y} tools={laneCommands} onChoose={chooseLaneCommand} onClose={() => (laneMenu = null)} />
+{/if}
+<LaneDialog
+	open={laneDialog !== null}
+	mode={laneDialog?.mode ?? 'add'}
+	lanes={allLanes.map((l) => l.name)}
+	own={laneDialog?.name ?? null}
+	ownKind={allLanes.find((l) => l.name === laneDialog?.name)?.kind ?? null}
+	suggestions={laneSuggestions(
+		schemasList.find((x) => x.id === tierSets[tierSetIndex]?.schema_id),
+		allLanes.map((l) => l.name)
+	)}
+	nesting={laneDialog?.mode === 'properties' ? nestingFor(laneDialog.name) : null}
+	schemaLane={schemaLaneFor(currentSchema)}
+	ruleNotice={laneDialog?.mode === 'properties' ? rulesNaming(tierSets[tierSetIndex]?.rules, laneDialog.name ?? '') : []}
+	error={laneError}
+	busy={laneBusy}
+	onSubmit={async (r) => {
+		const d = laneDialog;
+		if (!d) return;
+		let done: boolean;
+		if (d.mode === 'add') {
+			done = await runLaneOp({ op: 'add', name: r.name, kind: r.kind, ...(r.before ? { before: r.before } : {}), ...(r.role ? { role: r.role } : {}), ...(r.modifies ? { modifies: r.modifies } : {}) });
+			// asked first: only with the box ticked does the schema get the lane too, before the schema's own lane that this one goes before
+			if (done && r.inSchema) {
+				const at = currentSchema?.lanes.some((l) => l.name === r.before) ? r.before : '';
+				// the lane is in the annotation whatever the schema says, so the dialog closes either way (a retry would add it twice);
+				// the status line says whether the schema took it
+				await runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `The lane ${r.name} is in the annotation; the schema was not changed: ` });
+			}
+		} else {
+			const own = d.name ?? '';
+			const renamed = r.name !== own;
+			done = renamed ? await runLaneOp({ op: 'rename', name: own, new_name: r.name }) : true;
+			// the lane has its new name now, whatever happens next: a retry is of the relations, not of the rename
+			if (done && renamed) laneDialog = { mode: 'properties', name: r.name };
+			// asked first: the schema's file follows the rename only with the box ticked, and then carries the lane's relations along
+			let followed = false;
+			if (done && renamed && r.inSchema) {
+				done = await runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `${own} is renamed ${r.name} in the annotation; the schema was not changed: ` });
+				followed = done;
+				// the annotation has its new name, so the dialog does not stay on a rename it cannot repeat: the status line says what is where
+				if (!done) laneDialog = null;
+			}
+			if (done && r.relations) {
+				// a lane with a new name has no entries under it in the schema unless the rename was followed into it: everything it
+				// is given is written for the new name
+				const before = renamed && !followed ? noRelations() : relationsOf(currentSchema, r.name);
+				done = await runSchemaEdits(r.name, relationEdits(r.name, before, r.relations));
+			}
+		}
+		if (done) laneDialog = null;
+	}}
+	onOpenFile={() => void openSchemaInEditor()}
+	onClose={() => ((laneDialog = null), (laneError = null))}
+/>
+<ChoiceDialog
+	open={askLaneDelete !== null}
+	title={askLaneDelete ? deleteLaneQuestion(askLaneDelete.name, askLaneDelete.kind, askLaneDelete.items, askLaneDelete.labelled).title : ''}
+	body={askLaneDelete ? deleteLaneQuestion(askLaneDelete.name, askLaneDelete.kind, askLaneDelete.items, askLaneDelete.labelled).body : ''}
+	cancelPrimary
+	note="Cancel keeps the lane."
+	choices={[{ value: 'delete', label: 'Delete the lane', hint: 'Saved at once; the annotation as it was is kept in its history.' }]}
+	onChoose={(v) => {
+		const a = askLaneDelete;
+		askLaneDelete = null;
+		if (v === 'delete' && a) void runLaneOp({ op: 'delete', name: a.name });
+	}}
+	onClose={() => (askLaneDelete = null)}
 />
 <ChoiceDialog
 	open={askMerge !== null}
@@ -3013,6 +3491,31 @@
 	}
 	.toolbar strong {
 		color: var(--text);
+	}
+	/* a group of tools that act alike; a thin divider between groups */
+	.toolbar .group {
+		display: inline-flex;
+		gap: 0.3rem;
+		align-items: center;
+	}
+	/* the reason a dimmed tool is dimmed is on the span as well: a disabled button may not show its own tooltip */
+	.toolbar .tool {
+		display: inline-flex;
+	}
+	.toolbar .status {
+		flex: 1;
+		min-width: 12rem;
+	}
+	.toolbar .group + .group,
+	.toolbar button.mode + .group {
+		padding-left: 0.4rem;
+		border-left: 1px solid var(--border);
+	}
+	.toolbar button.save {
+		margin-left: auto;
+	}
+	.toolbar button.delete:not(:disabled) {
+		color: var(--danger);
 	}
 	.toolbar button {
 		padding: 0.1rem 0.7rem;

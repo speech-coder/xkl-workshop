@@ -241,7 +241,7 @@ describe('promptFor', () => {
 
 	it('one interval: names it, where it is, what is lost, who is made longer and the landmarks inside', () => {
 		const p = promptFor(plan([{ item: 1, kind: 'interval', index: 2 }]));
-		expect(p.title).toBe('Delete "b"?');
+		expect(p.title).toBe('Delete "b" from words?');
 		expect(p.body).toContain('the interval "b" (words, 1.000 s to 2.000 s)');
 		expect(p.body).toContain('Its label is lost and "a" is made longer, to 2.000 s.');
 		expect(p.body).toContain('2 landmarks lie inside (W at 1.200 s, X at 1.800 s) and stay where they are; they will fall under "a".');
@@ -255,7 +255,7 @@ describe('promptFor', () => {
 
 	it('a landmark', () => {
 		const p = promptFor(plan([{ item: 3, kind: 'point', index: 2 }]));
-		expect(p.title).toBe('Delete the landmark "W"?');
+		expect(p.title).toBe('Delete the landmark "W" from LM?');
 		expect(p.body).toBe('Takes the landmark "W" (LM, 1.200 s) out of its lane.');
 	});
 
@@ -305,13 +305,13 @@ describe('an interval with no label in the question', () => {
 	it('is named by what it is, in brackets, where it is deleted and where it is the one that takes its place', () => {
 		const p = planDelete(c((lane) => (lane === 'words' ? 'silence' : 'unlabeled')), [{ item: 1, kind: 'interval', index: 2 }, { item: 1, kind: 'interval', index: 4 }]);
 		expect(p.targets.map((t) => [t.label, t.absorbedBy?.label])).toEqual([['(silence)', 'a'], ['d', '(silence)']]);
-		expect(promptFor(planDelete(c((l) => (l === 'words' ? 'silence' : 'x')), [{ item: 1, kind: 'interval', index: 2 }])).title).toBe('Delete "(silence)"?');
+		expect(promptFor(planDelete(c((l) => (l === 'words' ? 'silence' : 'x')), [{ item: 1, kind: 'interval', index: 2 }])).title).toBe('Delete "(silence)" from words?');
 	});
 
 	it('the question says it is the stretch that goes, and does not speak of a label it has not got', () => {
 		const e = (index: number) => promptFor(planDelete(c(() => 'silence'), [{ item: 1, kind: 'interval', index }]));
 		const mid = e(2);
-		expect(mid.title).toBe('Delete "(silence)"?');
+		expect(mid.title).toBe('Delete "(silence)" from words?');
 		expect(mid.body.startsWith('Takes the silence stretch (words, 1.000 s to 2.000 s) out of its lane. "a" is made longer, to 2.000 s. ')).toBe(true);
 		expect(mid.body).not.toContain('label is lost');
 		// the first: the next one is made longer, from where it began

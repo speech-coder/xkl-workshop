@@ -30,11 +30,17 @@ func getRules(t *testing.T, srv *Server) rulesReply {
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	var got rulesReply
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+	// the rules are each annotation's own: the first one's are what these tests are about
+	var all struct {
+		Sets []rulesReply `json:"sets"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil {
 		t.Fatal(err)
 	}
-	return got
+	if len(all.Sets) == 0 {
+		t.Fatalf("no annotation: %s", w.Body)
+	}
+	return all.Sets[0]
 }
 
 func TestTiersCarryTheDefaultRulesAndEachLanesBase(t *testing.T) {
@@ -209,7 +215,7 @@ func TestWhatAnEmptyIntervalMeansReachesThePage(t *testing.T) {
 			} `json:"empty_means"`
 		} `json:"rules"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Rules == nil || len(got.Rules.EmptyMeans) != 2 {
+	if err := json.Unmarshal(firstSet(t, w.Body.Bytes()), &got); err != nil || got.Rules == nil || len(got.Rules.EmptyMeans) != 2 {
 		t.Fatalf("%v %s", err, w.Body)
 	}
 	if m := got.Rules.EmptyMeans; m[0].Lane != "words*" || m[0].Means != "silence" || m[1].Lane != "phones" || m[1].Means != "pause" {
@@ -243,7 +249,7 @@ func TestTheNestingRulesReachThePage(t *testing.T) {
 			} `json:"infer"`
 		} `json:"rules"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Rules == nil {
+	if err := json.Unmarshal(firstSet(t, w.Body.Bytes()), &got); err != nil || got.Rules == nil {
 		t.Fatalf("%v %s", err, w.Body)
 	}
 	r := got.Rules
@@ -259,4 +265,16 @@ func TestTheNestingRulesReachThePage(t *testing.T) {
 			t.Errorf("no %s in %s", want, w.Body)
 		}
 	}
+}
+
+// firstSet is the first annotation of a reply: the rules are each annotation's own.
+func firstSet(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var all struct {
+		Sets []jsontext.Value `json:"sets"`
+	}
+	if err := json.Unmarshal(body, &all); err != nil || len(all.Sets) == 0 {
+		t.Fatalf("no annotation: %v %s", err, body)
+	}
+	return all.Sets[0]
 }

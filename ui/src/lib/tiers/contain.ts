@@ -100,6 +100,8 @@ export function checkContain(rules: Pick<LinkRules, 'bases'> & { contain?: Conta
 		const parents = lanes.filter((l) => names(parentPat, l.name));
 		for (const lane of lanes) {
 			if (!names(childPat, lane.name)) continue;
+			// A rule that names a lane this annotation does not have has nothing to apply to (as in Go's Rules.Check).
+			if (!parents.some((p) => p.name !== lane.name)) continue;
 			for (const it of lane.items) {
 				if (!it.point && it.label.trim() === '') continue;
 				let want = '';

@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -42,7 +43,13 @@ const DefaultAutosaveSeconds = 5
 type Settings struct {
 	Autosave Autosave `yaml:"autosave" json:"autosave"`
 	UI       UI       `yaml:"ui" json:"ui"`
+	// Annotator is who the person is, set once, and written into the header of every annotation they make (W84): a name
+	// they chose, not a login. Empty is not set, and the annotation then says nobody.
+	Annotator string `yaml:"annotator" json:"annotator"`
 }
+
+// MaxAnnotatorLen bounds the name (the annotation schema allows 200 characters in a name).
+const MaxAnnotatorLen = 200
 
 // UI is how big the interface is drawn, for a screen that does not scale it for the person at it. Both default to
 // "not chosen": the zoom is then the shell's automatic one, the font size the page's own. The desktop's `-zoom`
@@ -99,6 +106,14 @@ func Parse(data []byte, source string) (Settings, error) {
 }
 
 func (s Settings) validate() error {
+	if n := utf8.RuneCountInString(s.Annotator); n > MaxAnnotatorLen {
+		return fmt.Errorf("annotator is %d characters: at most %d", n, MaxAnnotatorLen)
+	}
+	for _, r := range s.Annotator {
+		if r < 0x20 || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 {
+			return errors.New("annotator has a control character: it is a name on one line")
+		}
+	}
 	if a := s.Autosave; a.Seconds < MinAutosaveSeconds || a.Seconds > MaxAutosaveSeconds {
 		return fmt.Errorf("autosave.seconds is %d: it must be %d to %d", a.Seconds, MinAutosaveSeconds, MaxAutosaveSeconds)
 	}

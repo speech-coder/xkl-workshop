@@ -40,23 +40,33 @@ var (
 // (tiers numbered by their place in the file, times in seconds), with what a document adds: ids, the variant, the
 // revision, the sample rate its times are counted on, and whether it can be saved.
 type tierSet struct {
-	Source     string      `json:"source"`
-	Variant    string      `json:"variant"`
-	Revision   int64       `json:"revision"`
-	DocID      string      `json:"doc_id,omitzero"`
-	SampleRate int64       `json:"sample_rate"`
-	Tiers      []tierOut   `json:"tiers"`
-	PointTiers []pointTier `json:"point_tiers"`
-	XMaxS      float64     `json:"xmax_s"`
-	Notes      string      `json:"notes,omitzero"`
+	Source   string `json:"source"`
+	Variant  string `json:"variant"`
+	Revision int64  `json:"revision"`
+	DocID    string `json:"doc_id,omitzero"`
+	// SchemaID and SchemaRevision name the annotation schema it was made under (so the page can offer that schema's other lanes).
+	SchemaID       string      `json:"schema_id,omitzero"`
+	SchemaRevision int64       `json:"schema_revision,omitzero"`
+	SampleRate     int64       `json:"sample_rate"`
+	Tiers          []tierOut   `json:"tiers"`
+	PointTiers     []pointTier `json:"point_tiers"`
+	XMaxS          float64     `json:"xmax_s"`
+	Notes          string      `json:"notes,omitzero"`
 	// ReadOnly is why the page may not edit it, or "" when it may.
 	ReadOnly string `json:"read_only,omitzero"`
+	// Rules are what the editor follows for this annotation (annotation.LoadUnder): the schema it was made under, then the user's
+	// file and the corpus's. When they do not load, Rules is null and RulesError says which file and why: boundaries then move one
+	// lane at a time, and the person is told, rather than the rules being guessed.
+	Rules      *linkRules `json:"rules"`
+	RulesError string     `json:"rules_error,omitempty"`
 }
 
 type tierOut struct {
 	ID        string        `json:"id,omitzero"`
 	Item      int           `json:"item"`
 	Name      string        `json:"name"`
+	Role      string        `json:"role,omitzero"`
+	Modifies  string        `json:"modifies,omitzero"` // the name of the lane it corrects, for a modification lane
 	Intervals []intervalOut `json:"intervals"`
 }
 
@@ -68,10 +78,12 @@ type intervalOut struct {
 }
 
 type pointTier struct {
-	ID     string     `json:"id,omitzero"`
-	Item   int        `json:"item"`
-	Name   string     `json:"name"`
-	Points []pointOut `json:"points"`
+	ID       string     `json:"id,omitzero"`
+	Item     int        `json:"item"`
+	Name     string     `json:"name"`
+	Role     string     `json:"role,omitzero"`
+	Modifies string     `json:"modifies,omitzero"`
+	Points   []pointOut `json:"points"`
 }
 
 type pointOut struct {
@@ -88,18 +100,21 @@ func setOf(source string, d *document.Document, rev int64, readOnly string) tier
 	if d.Variant != nil {
 		out.Variant = d.Variant.Label
 	}
+	if d.AnnotationSchema != nil {
+		out.SchemaID, out.SchemaRevision = d.AnnotationSchema.ID, d.AnnotationSchema.Revision
+	}
 	end := int64(0)
 	for i, t := range d.Tiers {
 		switch t.Kind {
 		case document.Interval:
-			o := tierOut{ID: t.ID, Item: i + 1, Name: t.Name, Intervals: []intervalOut{}}
+			o := tierOut{ID: t.ID, Item: i + 1, Name: t.Name, Role: t.Role, Modifies: modifiedName(d, t), Intervals: []intervalOut{}}
 			for _, iv := range t.Intervals {
 				o.Intervals = append(o.Intervals, intervalOut{ID: iv.ID, T0: float64(iv.Start) / rate, T1: float64(iv.End) / rate, Text: iv.Label})
 				end = max(end, iv.End)
 			}
 			out.Tiers = append(out.Tiers, o)
 		case document.Point:
-			o := pointTier{ID: t.ID, Item: i + 1, Name: t.Name, Points: []pointOut{}}
+			o := pointTier{ID: t.ID, Item: i + 1, Name: t.Name, Role: t.Role, Modifies: modifiedName(d, t), Points: []pointOut{}}
 			for _, p := range t.Points {
 				o.Points = append(o.Points, pointOut{ID: p.ID, T: float64(p.Sample) / rate, Text: p.Label})
 				end = max(end, p.Sample)
@@ -112,6 +127,19 @@ func setOf(source string, d *document.Document, rev int64, readOnly string) tier
 	}
 	out.XMaxS = float64(end) / rate
 	return out
+}
+
+// modifiedName is the name of the lane a modification lane corrects, or "".
+func modifiedName(d *document.Document, t document.Tier) string {
+	if t.ModifiesTierID == "" {
+		return ""
+	}
+	for _, o := range d.Tiers {
+		if o.ID == t.ModifiesTierID {
+			return o.Name
+		}
+	}
+	return ""
 }
 
 // skipped says a TextGrid was not made into an annotation, and why.
@@ -147,16 +175,14 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Sets    []tierSet `json:"sets"`
 		Skipped []skipped `json:"skipped,omitzero"`
-		// Rules are what the editor needs to link boundaries (annotation.Rules). When the schema files do not
-		// load, Rules is null and RulesError says which file and why: boundaries then move one lane at a time,
-		// and the person is told, rather than the rules being guessed.
-		Rules      *linkRules `json:"rules"`
-		RulesError string     `json:"rules_error,omitempty"`
 	}{Sets: sets, Skipped: skips}
 	if out.Sets == nil {
 		out.Sets = []tierSet{}
 	}
-	out.Rules, out.RulesError = s.rulesFor(wav, out.Sets)
+	avail, _ := s.availableSchemas()
+	for i := range out.Sets {
+		out.Sets[i].Rules, out.Sets[i].RulesError = s.rulesFor(wav, out.Sets[i], avail)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -278,8 +304,14 @@ func importTextGrid(wav, tg, rel, label string, info wavinfo.Info, infoErr error
 }
 
 // rulesFor is the schema's rules for the recording's lanes, or why they did not load (annotation.Load).
-func (s *Server) rulesFor(wav string, sets []tierSet) (*linkRules, string) {
-	rules, _, err := annotation.Load(s.corpus.Root(), filepath.Dir(wav), s.schemaFile)
+func (s *Server) rulesFor(wav string, set tierSet, avail []annotation.Available) (*linkRules, string) {
+	var under *annotation.Schema // the schema the annotation was made under, when it is one we have
+	for _, a := range avail {
+		if set.SchemaID != "" && *a.Schema.ID == set.SchemaID {
+			under = a.Schema
+		}
+	}
+	rules, _, err := annotation.LoadUnder(s.corpus.Root(), filepath.Dir(wav), s.schemaFile, under)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -301,14 +333,12 @@ func (s *Server) rulesFor(wav string, sets []tierSet) (*linkRules, string) {
 		}
 		lr.Contain = append(lr.Contain, cr)
 	}
-	for _, st := range sets {
-		for _, t := range st.Tiers {
-			lr.Bases[t.Name] = rules.Base(t.Name)
-		}
-		// Point lanes too: a landmark lane "LM 2" is an overflow of "LM" for the containment patterns.
-		for _, t := range st.PointTiers {
-			lr.Bases[t.Name] = rules.Base(t.Name)
-		}
+	for _, t := range set.Tiers {
+		lr.Bases[t.Name] = rules.Base(t.Name)
+	}
+	// Point lanes too: a landmark lane "LM 2" is an overflow of "LM" for the containment patterns.
+	for _, t := range set.PointTiers {
+		lr.Bases[t.Name] = rules.Base(t.Name)
 	}
 	return lr, ""
 }

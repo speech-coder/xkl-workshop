@@ -46,8 +46,8 @@ func ShippedSchemas() ([]Shipped, error) {
 		if err != nil {
 			return nil, err
 		}
-		if s.ShortName == "" || len(s.Lanes) == 0 || s.ID == nil {
-			return nil, fmt.Errorf("shipped/%s: a shipped schema has a short_name, an id and lanes", e.Name())
+		if s.ShortName == "" || len(s.Lanes) == 0 || s.ID == nil || s.Revision == nil {
+			return nil, fmt.Errorf("shipped/%s: a shipped schema has a short_name, an id, a revision and lanes", e.Name())
 		}
 		if want := strings.TrimSuffix(e.Name(), ".yaml"); s.ShortName != want {
 			return nil, fmt.Errorf("shipped/%s: its short_name is %q; it is the file's name, %q", e.Name(), s.ShortName, want)
@@ -57,6 +57,14 @@ func ShippedSchemas() ([]Shipped, error) {
 		}
 		ids[*s.ID] = e.Name()
 		out = append(out, Shipped{File: e.Name(), Text: text, Schema: s})
+	}
+	// a schema is named by its short name or its id: neither may be another's
+	for _, a := range out {
+		for _, b := range out {
+			if a.File != b.File && (a.Schema.ShortName == *b.Schema.ID || *a.Schema.ID == b.Schema.ShortName) {
+				return nil, fmt.Errorf("shipped/%s: its short_name or id is the other's (%s), so a schema could not be named by either", a.File, b.File)
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].File < out[j].File })
 	return out, nil

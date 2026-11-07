@@ -202,6 +202,208 @@ const selfCheckScript = `
         await new Promise(r => setTimeout(r, 600));
       }
     }
+    // A recording with no annotation: the page offers to make one from a schema, with the lanes ticked, and says the file it
+    // will write. Made from LaMIT with two lanes left out it has the other eight, in order, opens in Edit mode with each
+    // interval lane one empty stretch; it is cut, labelled and given a landmark, undone and redone, saved, and a second
+    // annotation (TIMIT) of the same recording appears beside it.
+    {
+      const sel = document.querySelector('header select');
+      const back = sel.value;
+      const bare = Array.from(sel.options).map(o => o.value).find(v => v === 'zzbare');
+      if (bare) {
+        const q = (x) => document.querySelector(x);
+        const sleep2 = (ms) => new Promise(r => setTimeout(r, ms));
+        const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+        const stat = () => (q('.toolbar .status') || {}).textContent || '';
+        const cur = () => parseFloat(((q('.timelane .value') || {}).textContent) || 'NaN');
+        const goTo = async (ms) => { for (let i = 0; i < 300 && !(Math.abs(cur() - ms) < 5); i++) { const d = ms - cur(); key(d > 0 ? (d >= 50 ? 'F' : 'f') : (d <= -50 ? 'B' : 'b')); await sleep2(25); } };
+        const typeIn = async (text) => {
+          await until('na_field', () => !!q('input.label-field'), 3000);
+          const f = q('input.label-field'); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true }));
+          f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep2(400);
+        };
+        sel.value = bare; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await until('na_panel', () => !!q('form.new-annotation'), 10000);
+        res.na_title = (q('form.new-annotation h2') || {}).textContent;
+        res.na_no_lanes_yet = !q('.tier[data-tier]') && !q('.pointlane[data-tier]');
+        const schemaSel = q('form.new-annotation select');
+        schemaSel.value = String(Array.from(schemaSel.options).findIndex(o => o.textContent.trim() === 'LaMIT'));
+        schemaSel.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(300);
+        res.na_file = (q('form.new-annotation code') || {}).textContent;
+        res.na_ticked_all = Array.from(document.querySelectorAll('form.new-annotation input[data-lane]')).length === 10 && Array.from(document.querySelectorAll('form.new-annotation input[data-lane]')).every(b => b.checked);
+        for (const lane of ['pred_glottal', 'comments']) { q('form.new-annotation input[data-lane="' + lane + '"]').click(); await sleep2(100); }
+        res.na_create_on = q('form.new-annotation button[type=submit]').disabled === false;
+        q('form.new-annotation button[type=submit]').click();
+        await until('na_made', () => !!q('.tier[data-tier=words]'), 10000);
+        await sleep2(600);
+        res.na_interval_lanes = Array.from(document.querySelectorAll('.tier[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
+        res.na_point_lanes = Array.from(document.querySelectorAll('.pointlane[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
+        res.na_panel_gone = !q('form.new-annotation');
+        res.na_editing = /Editing/.test(q('.toolbar button.mode').textContent) && /Editing words/.test(stat());
+        res.na_counts = [document.querySelectorAll('.tier[data-tier=words] button.interval').length, document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length, document.querySelectorAll('.tier[data-tier="LEXI phoneme"] button.interval.empty').length].join(',');
+        res.na_one_stretch = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 1 && document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length === 1;
+        // cut it twice and name the parts, add a landmark
+        await goTo(1000); key('Insert'); await typeIn('il');
+        await goTo(2500); key('Insert'); await typeIn('gatto');
+        res.na_three_intervals = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 3;
+        q('.pointlane[data-tier=LM] .name').click(); await sleep2(300);
+        res.na_lm_status = stat();
+        await goTo(1500); key('Insert'); await sleep2(500); res.na_lm_after = stat() + ' | ' + ((q('.toolbar .note') || {}).textContent || '') + ' | cursor ' + cur();
+        await typeIn('V');
+        res.na_unsaved = /\d+ unsaved edit/.test(stat());
+        // undone step by step to the empty annotation and redone
+        for (let i = 0; i < 3; i++) { key('z', { ctrlKey: true }); await sleep2(300); }
+        // the lane being edited is LM now, so the one empty stretch of words is not drawn: nothing is, and nothing is unsaved
+        res.na_undone = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 0 && /No changes/.test(stat());
+        for (let i = 0; i < 3; i++) { key('z', { ctrlKey: true, shiftKey: true }); await sleep2(300); }
+        res.na_redone = Array.from(document.querySelectorAll('.tier[data-tier=words] button.interval')).map(b => b.textContent.trim()).join('|') === 'il|gatto' && /3 unsaved edits/.test(stat());
+        key('s', { ctrlKey: true });
+        await until('na_saved', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
+        res.na_save_note = (q('.toolbar .note') || {}).textContent || '';
+        // a second annotation of the same recording, from another schema, beside the first
+        q('button.new-annotation').click();
+        await until('na_second_form', () => !!q('form.new-annotation'), 5000);
+        res.na_second_title = (q('form.new-annotation h2') || {}).textContent;
+        const s2 = q('form.new-annotation select');
+        s2.value = String(Array.from(s2.options).findIndex(o => o.textContent.trim() === 'TIMIT'));
+        s2.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(300);
+        q('form.new-annotation button[type=submit]').click();
+        await until('na_second_made', () => !!q('.tier[data-tier=phones]'), 10000);
+        await sleep2(600);
+        // The lane commands (design 13 §7), on the TIMIT annotation just made: add a landmark lane before phones, move it down, rename
+        // it, delete the overflow lane; each saved at once. With an edit unsaved the commands are dimmed and say so.
+        {
+          const menuOf = async (name) => {
+            const host = q('.tier[data-tier="' + name + '"]') || q('.pointlane[data-tier="' + name + '"]');
+            host.querySelector('button.lane-menu').click();
+            await until('lane_menu', () => !!q('[role=menu]'), 3000);
+            await sleep2(100);
+          };
+          const names = async () => { const j = await (await fetch('/api/tiers/zzbare')).json(); const st = j.sets.find(x => x.source === 'zzbare.timit.annot.json'); return [...st.tiers, ...st.point_tiers].sort((a, b) => a.item - b.item).map(t => t.name).join(','); };
+          await menuOf('phones');
+          res.lc_menu_items = Array.from(document.querySelectorAll('[role=menuitem]')).map(b => b.textContent.trim()).join('|');
+          res.lc_menu_up_on = q('[data-command=up]').disabled === false;
+          q('[data-command=add]').click();
+          await until('lane_dialog', () => !!q('dialog[open] input[type=text]'), 3000);
+          res.lc_dialog_title = (q('dialog[open] h2') || {}).textContent;
+          const nm = q('dialog[open] input[type=text]'); nm.value = 'notes'; nm.dispatchEvent(new Event('input', { bubbles: true }));
+          q('dialog[open] input[value=point]').click();
+          const pl = q('dialog[open] select'); pl.value = 'phones'; pl.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(200);
+          q('dialog[open] button[type=submit]').click();
+          await until('lane_added', () => !!q('.pointlane[data-tier=notes]') && !q('dialog[open]'), 8000);
+          await sleep2(500);
+          res.lc_added = await names();
+          res.lc_added_editing = /Editing notes/.test(stat());
+          await menuOf('notes');
+          q('[data-command=down]').click();
+          for (let i = 0; i < 50 && (await names()) !== 'text,words,words 2,phones,notes'; i++) await sleep2(200);
+          await sleep2(500);
+          res.lc_moved = await names();
+          await menuOf('notes');
+          q('[data-command=properties]').click();
+          await until('lane_props', () => !!q('dialog[open] input[type=text]'), 3000);
+          res.lc_props_title = (q('dialog[open] h2') || {}).textContent;
+          res.lc_props_kind_fixed = q('dialog[open] fieldset.kinds').disabled === true;
+          const rn = q('dialog[open] input[type=text]'); rn.value = 'comments'; rn.dispatchEvent(new Event('input', { bubbles: true })); await sleep2(150);
+          q('dialog[open] button[type=submit]').click();
+          await until('lane_renamed', () => !!q('.pointlane[data-tier=comments]') && !q('dialog[open]'), 8000);
+          await sleep2(500);
+          res.lc_renamed = await names();
+          await menuOf('words 2');
+          q('[data-command=delete]').click();
+          await until('lane_delete_q', () => !!q('dialog[open]'), 3000);
+          res.lc_delete_title = (q('dialog[open] h2') || {}).textContent;
+          res.lc_delete_cancel_focused = document.activeElement === q('dialog[open] [data-choice=cancel]');
+          q('dialog[open] [data-choice=delete]').click();
+          await until('lane_deleted', () => !q('.tier[data-tier="words 2"]') && !q('dialog[open]'), 8000);
+          await sleep2(500);
+          res.lc_deleted = await names();
+          // Properties also holds the lane's nesting, written to the schema's file: the shipped schema is copied to the user's folder at
+          // the first change, the comments are kept, the annotation's rules follow at once; and an edit made on a file that has changed since is refused.
+          await menuOf('text');
+          q('[data-command=properties]').click();
+          await until('lane_props2', () => !!q('dialog[open] fieldset.nesting'), 3000);
+          res.lc_nesting_shown = /Nesting, in TIMIT/.test((q('dialog[open] fieldset.nesting legend') || {}).textContent || '') && /your copy of this schema/.test((q('dialog[open] fieldset.nesting .hint') || {}).textContent || '');
+          const par = q('dialog[open] fieldset.nesting select'); par.value = 'words'; par.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(200);
+          q('dialog[open] button[type=submit]').click();
+          await until('nesting_done', () => !q('dialog[open]') && /Made your copy of TIMIT/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
+          res.lc_nesting_note = (q('.toolbar .note') || {}).textContent || '';
+          const sj = await (await fetch('/api/annotation-schemas')).json();
+          const tm = sj.schemas.find(x => x.short_name === 'timit');
+          res.lc_schema_user = !!tm && tm.source === 'user' && tm.revision === 2 && tm.nests.some(n => n.parent === 'words' && n.child === 'text');
+          const tj = await (await fetch('/api/tiers/zzbare')).json();
+          const tset = tj.sets.find(x => x.source === 'zzbare.timit.annot.json');
+          res.lc_rules_follow = !!tset && !!tset.rules && tset.rules.nests.some(n => n.parent === 'words' && n.child === 'text');
+          const stale = await fetch('/api/annotation-schemas/timit/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'set_parent', lane: 'phones', parent: 'words', base_hash: 'not-the-hash' }) });
+          res.lc_stale_hash = stale.status;
+          // The schema file opens in the person's editor (MXKLAB_EDITOR, a script that, three seconds later, changes the file as a person
+          // would); the page says it opened, and then, having read the file again by itself, that it was changed, with its new revision.
+          await menuOf('text');
+          q('[data-command=properties]').click();
+          await until('lane_props3', () => !!q('dialog[open] [data-open-schema]'), 3000);
+          q('dialog[open] [data-open-schema]').click();
+          await until('editor_opened', () => /Opened .*timit\.yaml/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
+          res.ed_opened_note = (q('.toolbar .note') || {}).textContent || '';
+          q('dialog[open] button.cancel').click();
+          await until('dialog_closed', () => !q('dialog[open]'), 3000);
+          await until('schema_watched', () => /was changed in its file \(revision 3\)/.test(((q('.toolbar .note') || {}).textContent) || ''), 20000);
+          res.ed_watch_note = (q('.toolbar .note') || {}).textContent || '';
+          const sj2 = await (await fetch('/api/annotation-schemas')).json();
+          res.ed_schema_rev = (sj2.schemas.find(x => x.short_name === 'timit') || {}).revision;
+          // A lane of one's own can be added to the schema as well (asked first, a box), and a rename can follow into the schema's file;
+          // then the annotation is put back as it was (the lane deleted), and the schema keeps what it was given.
+          await menuOf('phones');
+          q('[data-command=add]').click();
+          await until('own_dialog', () => !!q('dialog[open] input[type=text]'), 3000);
+          const on = q('dialog[open] input[type=text]'); on.value = 'tones'; on.dispatchEvent(new Event('input', { bubbles: true })); await sleep2(200);
+          res.sc_offer_add = /add it to the schema TIMIT/.test((q('dialog[open] .schema-offer') || {}).textContent || '');
+          q('dialog[open] input[data-in-schema]').click(); await sleep2(150);
+          q('dialog[open] button[type=submit]').click();
+          await until('own_added', () => !q('dialog[open]') && /Wrote the lane tones to/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
+          res.sc_add_note = (q('.toolbar .note') || {}).textContent || '';
+          const sj3 = await (await fetch('/api/annotation-schemas')).json();
+          const t3 = sj3.schemas.find(x => x.short_name === 'timit');
+          res.sc_added_lanes = t3.lanes.map(l => l.name).join(',');
+          res.sc_added_rev = t3.revision;
+          await menuOf('tones');
+          q('[data-command=properties]').click();
+          await until('own_props', () => !!q('dialog[open] fieldset.nesting'), 3000);
+          const rn2 = q('dialog[open] input[type=text]'); rn2.value = 'tonal'; rn2.dispatchEvent(new Event('input', { bubbles: true })); await sleep2(200);
+          res.sc_offer_rename = /rename it in the schema TIMIT/.test((q('dialog[open] .schema-offer') || {}).textContent || '');
+          q('dialog[open] input[data-in-schema]').click(); await sleep2(150);
+          q('dialog[open] button[type=submit]').click();
+          await until('own_renamed', () => !q('dialog[open]') && /Wrote tonal in place of tones to/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
+          res.sc_rename_note = (q('.toolbar .note') || {}).textContent || '';
+          const sj4 = await (await fetch('/api/annotation-schemas')).json();
+          const t4 = sj4.schemas.find(x => x.short_name === 'timit');
+          res.sc_renamed_lanes = t4.lanes.map(l => l.name).join(',');
+          res.sc_renamed_rev = t4.revision;
+          await menuOf('tonal');
+          q('[data-command=delete]').click();
+          await until('own_delete_q', () => !!q('dialog[open]'), 3000);
+          q('dialog[open] [data-choice=delete]').click();
+          await until('own_deleted', () => !q('.tier[data-tier=tonal]') && !q('.pointlane[data-tier=tonal]') && !q('dialog[open]'), 8000);
+          await sleep2(500);
+          res.sc_annotation_after = await names();
+          // with an edit unsaved the commands are dimmed, with the reason, and Undo gives them back
+          q('.pointlane[data-tier=comments] .name').click(); await sleep2(300);
+          await goTo(1000); key('Insert'); await typeIn('x');
+          await menuOf('comments');
+          res.lc_blocked = Array.from(document.querySelectorAll('[role=menuitem]')).every(b => b.disabled && /Save or undo your edits/.test(b.title));
+          document.querySelector('[role=menu] button:not(:disabled), [role=menu]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          await sleep2(200);
+          key('z', { ctrlKey: true }); await sleep2(300);
+          res.lc_unblocked = /No changes/.test(stat());
+        }
+        const lv = q('.hint select');
+        res.na_levels = lv ? Array.from(lv.options).map(o => o.textContent.trim()).join(',') : null;
+        if (lv) { lv.value = '0'; lv.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(500); }
+        res.na_first_still = Array.from(document.querySelectorAll('.tier[data-tier=words] button.interval')).map(b => b.textContent.trim()).filter(Boolean).join('|');
+        sel.value = back; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await until('na_back', () => sel.value === back && document.querySelectorAll('.tier .interval').length > 0, 10000);
+        await sleep2(600);
+      }
+    }
     // Editing: a label selected, then F2, opens a field over it with the label in it; Enter keeps the new text and
     // marks the label as unsaved; Ctrl+S saves the annotation at once (a new revision of its document), asking nothing.
     const rec = document.querySelector('header select');
@@ -908,7 +1110,7 @@ const selfCheckScript = `
       ghosts()[0].click(); await sleep(300);
       key('Delete');
       await until('empty_delete_dialog', () => !!q('dialog[open]'), 3000);
-      res.empty_delete_asks = (q('dialog[open] h2') || {}).textContent === 'Delete "(silence)"?';
+      res.empty_delete_asks = (q('dialog[open] h2') || {}).textContent === 'Delete "(silence)" from ipa?';
       q('dialog[open] [data-choice=cancel]').click(); await sleep(300);
       res.empty_delete_asks = res.empty_delete_asks && ghosts().length === 1;
       // put everything back
@@ -1033,7 +1235,7 @@ const selfCheckScript = `
       const target = labelled().find(b => width(b) > 200);
       const tl = left(target), tw = width(target), tname = target.textContent.trim();
       target.click(); await sleep(300);
-      res.cx_button = !!btn('Cut') && btn('Cut').disabled === false && !!btn('Add') && !btn('Add landmark');
+      res.cx_button = !!btn('Cut') && btn('Cut').disabled === false && !!btn('Insert') && !btn('Add') && !btn('Split') && !btn('Add landmark');
       key('x', { ctrlKey: true }); await sleep(500);
       res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5) && btn('Paste').disabled === false;
       // pasted back into the stretch it left
@@ -1073,6 +1275,45 @@ const selfCheckScript = `
       await goTo(cursor0);
       res.cx_cursor_back = Math.abs(cur() - cursor0) < 5;
       if (!wasEditing) { q('.toolbar button.mode').click(); await sleep(300); }
+    }
+    // The toolbar, in groups (design 13 §8): the mode, then history, make, clipboard and remove, review, the status, and Save at
+    // the far right. One Insert button does what the Insert key does in the lane being edited and says which; a tool that cannot act is
+    // dimmed, with the reason in its tooltip, not hidden; Delete asks first and names what it deletes and the lane.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const lane = (name) => q('.tier[data-tier=' + name + ']');
+      const sleep3 = (ms) => new Promise(r => setTimeout(r, ms));
+      const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => b.textContent.trim() === t);
+      const wasEditing = /Editing/.test((q('.toolbar .status') || {}).textContent || '');
+      if (!wasEditing) { q('.toolbar button.mode').click(); await sleep3(300); }
+      const groups = Array.from(document.querySelectorAll('.toolbar .group')).map(g => g.getAttribute('aria-label') + ':' + Array.from(g.querySelectorAll('button')).map(b => b.textContent.trim().replace(/:.*/, '')).join('+'));
+      res.tb_groups = groups.join(' | ');
+      const order = Array.from(document.querySelectorAll('.toolbar button')).map(b => b.textContent.trim().replace(/:.*/, ''));
+      res.tb_order = order.join(',');
+      // in the landmark lane being edited, with the landmark the cut check above left selected (a handle on it says so)
+      res.tb_landmark_selected = !!q('.pointlane[data-tier=LM] .handle');
+      if (!/Editing LM/.test((q('.toolbar .status') || {}).textContent || '')) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
+      res.tb_lm_insert = btn('Insert').disabled === false && /landmark at the cursor, in LM/.test(btn('Insert').title);
+      res.tb_lm_merge_off = btn('Merge').disabled === true && /interval lanes/.test(btn('Merge').title);
+      res.tb_lm_delete = btn('Delete').disabled === false && /landmark/.test(btn('Delete').title) && /LM/.test(btn('Delete').title);
+      btn('Delete').click();
+      await until('tb_dialog', () => !!q('dialog[open]'), 3000);
+      res.tb_delete_title = (q('dialog[open] h2') || {}).textContent;
+      q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
+      // in the interval lane being edited, the selection still in the landmark lane
+      lane('ipa').querySelector('.name').click(); await sleep3(300);
+      res.tb_iv_insert = /cut the interval under the cursor in two, in ipa/.test(btn('Insert').title);
+      // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
+      res.tb_iv_merge = btn('Merge').disabled === true && /Select an interval first/.test(btn('Merge').title);
+      res.tb_other_lane_off = btn('Delete').disabled === true && /click that lane's name/.test(btn('Delete').title) && btn('Cut').disabled === true;
+      // back to the landmark lane, as the next check expects
+      q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
+      // viewing: the editing tools are dimmed and say to switch to Edit mode
+      q('.toolbar button.mode').click(); await sleep3(300);
+      res.tb_view_off = ['Insert', 'Merge', 'Cut', 'Paste', 'Delete'].every(t => btn(t).disabled === true && /Edit mode/.test(btn(t).title));
+      q('.toolbar button.mode').click(); await sleep3(300);
+      res.tb_back_editing = /Editing LM/.test((q('.toolbar .status') || {}).textContent || '');
+      if (!wasEditing) { q('.toolbar button.mode').click(); await sleep3(300); }
     }
     // Cutting an interval: Insert in an interval lane being edited, at the cursor, cuts the interval under it in two. The
     // first part keeps its label; the second is new and unlabeled, shown as a dashed stretch with its name field open.
@@ -1163,7 +1404,7 @@ const selfCheckScript = `
       if (!/Editing/.test(stat())) q('.toolbar button.mode').click();
       await sleep(300);
       const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => b.textContent.trim() === t);
-      res.merge_buttons = !!btn('Split') && !!btn('Merge') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
+      res.merge_buttons = !!btn('Insert') && !!btn('Merge') && !btn('Split') && !btn('Add') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
       const base = unsaved(), before = all().length;
       const [a, b] = all(); const ta = a.textContent.trim(), tb = b.textContent.trim();
       a.click(); await sleep(300);

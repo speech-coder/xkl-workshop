@@ -501,3 +501,32 @@ func rejectEmptyStrings(n *yaml.Node, path string) error {
 	}
 	return nil
 }
+
+// Pick is the lanes of the schema an annotation is made from, in the schema's order. With no names it is all of them; with
+// names, those, each of which must be a lane of the schema (a name used twice is an error, since a lane is there or not).
+// A rule of the schema that names a lane that was not picked has nothing to apply to, and is not an error.
+func (s *Schema) Pick(names []string) ([]SchemaLane, error) {
+	if len(names) == 0 {
+		return append([]SchemaLane(nil), s.Lanes...), nil
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		if want[n] {
+			return nil, fmt.Errorf("lane %q is named twice", n)
+		}
+		want[n] = true
+	}
+	var out []SchemaLane
+	for _, l := range s.Lanes {
+		if want[l.Name] {
+			out = append(out, l)
+			delete(want, l.Name)
+		}
+	}
+	for _, n := range names { // in the order they were asked for, so the one that is reported is always the same
+		if want[n] {
+			return nil, fmt.Errorf("%q is not a lane of %s", n, s.Name)
+		}
+	}
+	return out, nil
+}

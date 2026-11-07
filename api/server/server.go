@@ -43,6 +43,8 @@ type Server struct {
 	// schemaFile is the user's own annotation schema, the layer under a corpus's schema.yaml files; empty
 	// for none (annotation.Load).
 	schemaFile string
+	// schemasDir is the user's folder of annotation schemas (the ones edited, and the person's own); empty for none.
+	schemasDir string
 	// settingsFile is the user's preferences (settings.Load); empty for the defaults.
 	settingsFile string
 
@@ -50,11 +52,25 @@ type Server struct {
 	docs     *document.Store
 	docsErr  error
 	docsOnce sync.Once
+
+	// schemaEdit serialises edits to the schema files.
+	schemaEdit sync.Mutex
+
+	// the editor a schema file is opened in (schemas_open.go); nil for the environment, the real one
+	getenv      func(string) string
+	goos        string
+	startEditor func(argv []string, path string) error
 }
 
 // WithSettingsFile names the user's settings file.
 func (s *Server) WithSettingsFile(path string) *Server {
 	s.settingsFile = path
+	return s
+}
+
+// WithSchemasDir names the user's folder of annotation schemas to make annotations from.
+func (s *Server) WithSchemasDir(dir string) *Server {
+	s.schemasDir = dir
 	return s
 }
 
@@ -145,6 +161,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
 	mux.HandleFunc("POST /api/tiers/{id...}", s.saveTiers)
+	mux.HandleFunc("GET /api/annotation-schemas", s.annotationSchemas)
+	mux.HandleFunc("POST /api/annotations/{id...}", s.createAnnotation)
+	mux.HandleFunc("POST /api/lanes/{id...}", s.changeLanes)
+	mux.HandleFunc("POST /api/annotation-schemas/{id}/edit", s.editSchema)
+	mux.HandleFunc("POST /api/annotation-schemas/{id}/open", s.openSchema)
 	mux.HandleFunc("POST /api/analyze", s.analyze)
 	mux.HandleFunc("POST /api/spectral-slice", s.spectralSlice)
 	var h http.Handler = mux

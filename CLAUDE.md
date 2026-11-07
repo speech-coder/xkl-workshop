@@ -38,7 +38,7 @@ reasoning is recorded.
 - **Annotation editing** (W55–W83), in Edit mode, one lane at a time (W60), every step undoable and saved
   as a new revision of the annotation's JSON document (W87; the TextGrid is imported once and never written),
   with autosave optional (W65): edit a label (W57); move a boundary, with the others at the same instant (W59) or alone (W64); add and delete landmarks (W63, W74)
-  and intervals (W73); intervals with no label (W75); **Split** and **Merge** (W77–W78, W81);
+  and intervals (W73); intervals with no label (W75); **Insert** (which cuts an interval or adds a landmark, W74, W77–W78, W81, W86) and **Merge**;
   **Copy, Paste and Cut** inside the app (W82–W83: Ctrl+C / Ctrl+V / Ctrl+X); find, replace and delete in
   the labels (W70–W73, Ctrl+F). Rules come from the annotation schema in YAML (W55): containment (W62)
   is enforced; nesting between lanes is listed, not enforced (W80); a boundary stops at a landmark it

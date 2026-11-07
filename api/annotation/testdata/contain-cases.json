@@ -47,5 +47,13 @@
    "rules": [{"child": "phones", "parent": "*"}],
    "lanes": [{"name": "phones", "items": [{"start": 1, "end": 2, "label": "a"}]},
              {"name": "words", "items": [{"start": 5, "end": 6, "label": "w"}]}],
-   "violations": [{"rule": 0, "lane": "phones", "start": 1, "label": "a"}]}
+   "violations": [{"rule": 0, "lane": "phones", "start": 1, "label": "a"}]},
+  {"name": "a rule whose parent lane is not in the annotation is inert: nothing to be inside, so nothing is outside",
+   "rules": [{"child": "LM", "parent": "phones"}],
+   "lanes": [{"name": "LM", "items": [{"start": 1.5, "end": 1.5, "label": "V", "point": true}]}],
+   "violations": []},
+  {"name": "a rule is inert for a lane whose only possible parent is itself",
+   "rules": [{"child": "*", "parent": "*"}],
+   "lanes": [{"name": "only", "items": [{"start": 1, "end": 2, "label": "a"}]}],
+   "violations": []}
 ]
