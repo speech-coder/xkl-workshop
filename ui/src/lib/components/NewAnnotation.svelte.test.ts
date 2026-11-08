@@ -139,3 +139,41 @@ describe('NewAnnotation', () => {
 		expect(document.body.textContent).toContain('No annotation schema is available');
 	});
 });
+
+describe('NewAnnotation when the page reads the schemas again', () => {
+	// The page re-reads the schema files every few seconds and hands over new objects for the same schemas.
+	const again = (s: AnnotationSchema): AnnotationSchema => ({ ...s, lanes: s.lanes.map((l) => ({ ...l })) });
+
+	function open() {
+		const props = $state({ schemas: [lamit, timit], recording: 'MGDB_003_v1' });
+		mounted.push(mount(NewAnnotation, { target: document.body, props }));
+		flushSync();
+		return props;
+	}
+
+	it('keeps the lanes the person unticked and the name they typed', () => {
+		const props = open();
+		const box = (lane: string) => document.querySelector<HTMLInputElement>(`input[data-lane="${lane}"]`)!;
+		box('LM').click();
+		const name = document.querySelector<HTMLInputElement>('input[type=text]')!;
+		name.value = 'mine';
+		name.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		props.schemas = [again(lamit), again(timit)];
+		flushSync();
+		expect(box('LM').checked).toBe(false);
+		expect(box('words').checked).toBe(true);
+		expect(document.querySelector<HTMLInputElement>('input[type=text]')!.value).toBe('mine');
+	});
+
+	it('still starts again from every lane when the schema itself changed', () => {
+		const props = open();
+		const box = (lane: string) => document.querySelector<HTMLInputElement>(`input[data-lane="${lane}"]`)!;
+		box('LM').click();
+		flushSync();
+		props.schemas = [{ ...again(lamit), revision: 2, lanes: [...lamit.lanes, { name: 'extra', kind: 'point' }] }, timit];
+		flushSync();
+		expect(box('LM').checked).toBe(true);
+		expect(box('extra').checked).toBe(true);
+	});
+});

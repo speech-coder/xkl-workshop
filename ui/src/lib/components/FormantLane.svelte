@@ -60,7 +60,7 @@
 	let extra = $derived(maxFormants > 0 ? Math.max(0, peaks.length - maxFormants) : 0);
 </script>
 
-<div class="formants">
+<div class="formants" data-track="formants">
 	<div class="name" style="flex-basis: {gutter}">
 		f0 / formants
 		{#if representation}<em>{representation}</em>{/if}

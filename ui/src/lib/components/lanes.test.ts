@@ -498,7 +498,7 @@ describe('every time lane draws the cursor', () => {
 describe('the toolbar and the find bar are there for a level of landmark lanes alone', () => {
 	it('their block is gated on either kind of lane, not on interval lanes only', () => {
 		const route = readFileSync(ROUTE, 'utf8');
-		const at = route.indexOf('class="toolbar"');
+		const at = route.indexOf('<EditToolbar');
 		expect(at).toBeGreaterThan(0);
 		const gate = route.slice(route.lastIndexOf('{#if', at), at);
 		expect(gate).toContain('labelTiers.length');

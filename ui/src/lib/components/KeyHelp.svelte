@@ -28,65 +28,119 @@
 		'Help'
 	];
 	const byGroup = (g: string): Binding[] => BINDINGS.filter((b) => b.group === g);
+
+	let dialog = $state<HTMLDialogElement | null>(null);
+	const titleId = `keyhelp-title-${Math.random().toString(36).slice(2, 8)}`;
+
+	$effect(() => {
+		if (!dialog) return;
+		if (open && !dialog.open) {
+			dialog.showModal();
+			dialog.querySelector<HTMLElement>('button.close')?.focus();
+		} else if (!open && dialog.open) {
+			dialog.close();
+		}
+	});
+
+	// Escape closes through the owner, so `open` and the element cannot disagree.
+	function cancel(event: Event) {
+		event.preventDefault();
+		onClose();
+	}
 </script>
 
-{#if open}
-	<div
-		class="scrim"
-		role="button"
-		tabindex="-1"
-		aria-label="Close help"
-		onclick={(e) => e.target === e.currentTarget && onClose()}
-		onkeydown={(e) => e.key === 'Escape' && onClose()}
-	>
-		<!-- Closing only on a click that lands on the scrim itself, rather than
-		     stopping propagation inside the panel, keeps the panel a plain
-		     non-interactive container. -->
-		<div class="panel" role="dialog" tabindex="-1" aria-label="Keyboard commands">
-			<header>
-				<h2>Keyboard commands</h2>
-				<p>From the Motif xkl Time and Audio menus.</p>
-			</header>
-			<div class="groups">
-				{#each GROUPS as group (group)}
-					<section>
-						<h3>{group}</h3>
-						<dl>
-							{#each byGroup(group) as binding (binding.display)}
-								<dt><kbd>{binding.display}</kbd></dt>
-								<dd>{binding.action}</dd>
-							{/each}
-						</dl>
-					</section>
-				{/each}
-			</div>
-			<footer>Press <kbd>?</kbd> or <kbd>Esc</kbd> to close.</footer>
+<!-- A dialog of the page's own, in the top layer, like the others (GoToTime, ChoiceDialog): the browser takes the keyboard into it, closes it on
+     Escape, and paints a backdrop, and it cannot be sized by anything but the window it is in. -->
+<dialog bind:this={dialog} aria-labelledby={titleId} oncancel={cancel} onclick={(e) => e.target === dialog && onClose()} onkeydown={(e) => e.key === '?' && (e.preventDefault(), onClose())}>
+	<header>
+		<div>
+			<h2 id={titleId}>Keyboard commands</h2>
+			<p>From the Motif xkl Time and Audio menus.</p>
+		</div>
+		<button type="button" class="close" aria-label="Close" title="Close (Esc)" onclick={onClose}>×</button>
+	</header>
+	<div class="scroll">
+		<div class="groups">
+			{#each GROUPS as group (group)}
+				<section>
+					<h3>{group}</h3>
+					<dl>
+						{#each byGroup(group) as binding (binding.display)}
+							<dt><kbd>{binding.display}</kbd></dt>
+							<dd>{binding.action}</dd>
+						{/each}
+					</dl>
+				</section>
+			{/each}
 		</div>
 	</div>
-{/if}
+	<footer>Press <kbd>?</kbd> or <kbd>Esc</kbd> to close.</footer>
+</dialog>
 
 <style>
-	.scrim {
-		position: fixed;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		padding: 1.5rem;
-		background: rgb(0 0 0 / 0.45);
-		border: 0;
-		z-index: 50;
-	}
-	.panel {
-		max-width: 640px;
-		width: 100%;
-		max-height: 100%;
-		overflow: auto;
-		background: var(--surface);
+	/* Never bigger than the window it is in: the width is the window's less a margin, up to a width that reads, and the list scrolls
+	   inside it; the header with its close button and the footer stay where they are. */
+	dialog {
+		box-sizing: border-box;
+		width: min(1100px, calc(100vw - 2rem));
+		max-width: none;
+		max-height: calc(100vh - 2rem);
+		max-height: calc(100dvh - 2rem);
+		padding: 0;
 		border: 1px solid var(--border);
 		border-radius: 8px;
-		padding: 1.1rem 1.25rem;
+		background: var(--surface);
+		color: var(--text);
+		font-family: var(--font-ui);
 		text-align: left;
-		cursor: default;
+		overflow: hidden;
+	}
+	dialog[open] {
+		display: flex;
+		flex-direction: column;
+	}
+	dialog::backdrop {
+		background: rgb(0 0 0 / 0.45);
+	}
+	header {
+		flex: none;
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.9rem 1.1rem 0.4rem 1.25rem;
+	}
+	.scroll {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		padding: 0.3rem 1.25rem 0.6rem;
+	}
+	footer {
+		flex: none;
+		padding: 0.5rem 1.25rem 0.8rem;
+		border-top: 1px solid var(--border);
+	}
+	.close {
+		flex: none;
+		width: 2rem;
+		height: 2rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--surface);
+		color: var(--muted);
+		font: inherit;
+		font-size: 1.3rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.close:hover {
+		background: var(--surface-hover);
+		color: var(--text);
+	}
+	.close:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
 	header h2 {
 		margin: 0;
@@ -95,13 +149,13 @@
 		color: var(--text);
 	}
 	header p {
-		margin: 0.2rem 0 0.9rem;
+		margin: 0.2rem 0 0;
 		font-size: 0.75rem;
 		color: var(--faint);
 	}
 	.groups {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
 		gap: 0.9rem 1.5rem;
 	}
 	h3 {
@@ -125,6 +179,7 @@
 		margin: 0;
 		font-size: 0.78rem;
 		color: var(--text);
+		overflow-wrap: anywhere;
 	}
 	kbd {
 		display: inline-block;
@@ -142,7 +197,6 @@
 		text-align: center;
 	}
 	footer {
-		margin-top: 1rem;
 		font-size: 0.72rem;
 		color: var(--faint);
 	}

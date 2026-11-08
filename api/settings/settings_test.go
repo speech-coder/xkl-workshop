@@ -3,6 +3,8 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -35,7 +37,7 @@ func TestAKeyLeftOutKeepsItsDefault(t *testing.T) {
 
 func TestAnEmptyFileIsTheDefaults(t *testing.T) {
 	s, err := Parse(nil, "c.yaml")
-	if err != nil || s != Defaults() {
+	if err != nil || !reflect.DeepEqual(s, Defaults()) {
 		t.Fatalf("%+v %v", s, err)
 	}
 }
@@ -55,7 +57,7 @@ func TestWhatIsWrongIsAnErrorNamingTheFileWithTheDefaultsBack(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "my.yaml") {
 			t.Errorf("%s: err = %v", name, err)
 		}
-		if s != Defaults() {
+		if !reflect.DeepEqual(s, Defaults()) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
@@ -113,7 +115,7 @@ func TestUISizeOutOfRangeOrMisspeltIsAnError(t *testing.T) {
 		"ui:\n  fontsize: 12\n":   "fontsize",
 	} {
 		s, err := Parse([]byte(in), "c.yaml")
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "c.yaml") || s != Defaults() {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "c.yaml") || !reflect.DeepEqual(s, Defaults()) {
 			t.Errorf("%q: %+v %v", in, s, err)
 		}
 	}
@@ -144,5 +146,48 @@ func TestTheAnnotatorIsANameSetOnce(t *testing.T) {
 	}
 	if _, err := Parse([]byte("annotator: "+strings.Repeat("é", 200)+"\n"), "c.yaml"); err != nil {
 		t.Errorf("200 characters: %v", err)
+	}
+}
+
+func TestTracksAreAllUntilTheFileChoosesSome(t *testing.T) {
+	// No file, and a file that does not mention them: every track, as the page was before the menu.
+	if s := Defaults(); !slices.Equal(s.UI.Tracks, Tracks) {
+		t.Fatalf("defaults: %v", s.UI.Tracks)
+	}
+	s, err := Parse([]byte("ui:\n  zoom: 1.5\n"), "c.yaml")
+	if err != nil || !slices.Equal(s.UI.Tracks, Tracks) {
+		t.Fatalf("a file without ui.tracks: %v %v", s.UI.Tracks, err)
+	}
+	// A list replaces the default whole, it is not added to it.
+	s, err = Parse([]byte("ui:\n  tracks: [spectrogram, f0]\n"), "c.yaml")
+	if err != nil || !slices.Equal(s.UI.Tracks, []string{"spectrogram", "f0"}) {
+		t.Fatalf("a list: %v %v", s.UI.Tracks, err)
+	}
+	// An empty list is a choice too: the waveform alone, not "nothing said".
+	s, err = Parse([]byte("ui:\n  tracks: []\n"), "c.yaml")
+	if err != nil || s.UI.Tracks == nil || len(s.UI.Tracks) != 0 {
+		t.Fatalf("an empty list: %#v %v", s.UI.Tracks, err)
+	}
+	// The waveform may be named; it means nothing.
+	if _, err := Parse([]byte("ui:\n  tracks: [waveform, energy]\n"), "c.yaml"); err != nil {
+		t.Fatalf("waveform: %v", err)
+	}
+}
+
+func TestATrackNobodyKnowsIsAnErrorNamingIt(t *testing.T) {
+	for in, want := range map[string]string{
+		"ui:\n  tracks: [pitch]\n":               `"pitch"`,
+		"ui:\n  tracks: [energy, Spectrogram]\n": `"Spectrogram"`,
+		"ui:\n  tracks: spectrogram\n":           "line 2",
+	} {
+		s, err := Parse([]byte(in), "c.yaml")
+		if err == nil || !strings.Contains(err.Error(), want) || !slices.Equal(s.UI.Tracks, Tracks) {
+			t.Errorf("%q: %v (%v)", in, err, s.UI.Tracks)
+		}
+	}
+	// The message says what the names are.
+	_, err := Parse([]byte("ui:\n  tracks: [pitch]\n"), "c.yaml")
+	if err == nil || !strings.Contains(err.Error(), "annotations") {
+		t.Errorf("it should list the tracks: %v", err)
 	}
 }

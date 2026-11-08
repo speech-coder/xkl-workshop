@@ -881,3 +881,37 @@ describe('TierLane intervals with no label', () => {
 		expect(document.querySelector('.hover-label')?.textContent?.trim()).toBe('(silence)');
 	});
 });
+
+describe('TierLane right-click', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
+	];
+	const rightClick = (el: HTMLElement) => {
+		const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+		el.dispatchEvent(e);
+		return e.defaultPrevented;
+	};
+
+	it('asks to change the label of the interval that was right-clicked, only that one, and keeps the browser menu away', () => {
+		const asked: string[] = [];
+		const [a, b] = lane(zoomed, ivs, { onContext: (iv: { id: string }) => asked.push(iv.id) });
+		expect(rightClick(b)).toBe(true);
+		expect(asked).toEqual(['b']);
+		expect(rightClick(a)).toBe(true);
+		expect(asked).toEqual(['b', 'a']);
+	});
+	it('does not select or zoom on a right click', () => {
+		const selected: string[] = [];
+		const zoomedTo: string[] = [];
+		const [a] = lane(zoomed, ivs, { onContext: () => {}, onSelect: (iv: { id: string }) => selected.push(iv.id), onZoom: (iv: { id: string }) => zoomedTo.push(iv.id) });
+		rightClick(a);
+		expect(selected).toEqual([]);
+		expect(zoomedTo).toEqual([]);
+	});
+	it('leaves the click to the page when there is no one to ask', () => {
+		const [a] = lane(zoomed, ivs, {});
+		expect(rightClick(a)).toBe(false);
+	});
+});
+

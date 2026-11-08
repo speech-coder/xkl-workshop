@@ -258,7 +258,7 @@
 	);
 </script>
 
-<div class="lane" style="height: {height}px">
+<div class="lane" data-track="spectrogram" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">
 		<span class="label">{name}</span>
 		<span class="value">{params.window_ms.toFixed(1)} ms</span>

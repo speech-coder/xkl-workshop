@@ -13,6 +13,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -54,10 +56,20 @@ const MaxAnnotatorLen = 200
 // UI is how big the interface is drawn, for a screen that does not scale it for the person at it. Both default to
 // "not chosen": the zoom is then the shell's automatic one, the font size the page's own. The desktop's `-zoom`
 // flag wins over Zoom. Zoom is read when the app starts; FontSize when focus next returns to the window.
+//
+// Tracks is which tracks a new view shows (design 15, §4): the page offers the same tracks in a menu, and this is where
+// that menu starts. A file that leaves it out gets every track; `tracks: []` is the waveform alone, which every view
+// has. The names are Tracks.
 type UI struct {
-	Zoom     float64 `yaml:"zoom" json:"zoom"`
-	FontSize float64 `yaml:"font_size" json:"font_size"`
+	Zoom     float64  `yaml:"zoom" json:"zoom"`
+	FontSize float64  `yaml:"font_size" json:"font_size"`
+	Tracks   []string `yaml:"tracks" json:"tracks"`
 }
+
+// Tracks are the names a view's tracks go by in the settings file, in the order the page draws them. The waveform is
+// not among them because it cannot be hidden; "waveform" is still accepted in a list, and means nothing. The page's own
+// list (ui/src/lib/tracks) is the same, and a test in each holds the two together.
+var Tracks = []string{"spectrogram", "energy", "f0", "annotations", "formants", "slice", "detail"}
 
 // Autosave is off unless the file turns it on. It saves only where the destination is already settled (the page
 // decides: a copy that is already an `_edited` file, or the choice made earlier for the recording), and never opens
@@ -70,7 +82,7 @@ type Autosave struct {
 
 // Defaults is what a person who has no file has.
 func Defaults() Settings {
-	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}}
+	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}, UI: UI{Tracks: slices.Clone(Tracks)}}
 }
 
 // Error names the file a problem is in.
@@ -122,6 +134,11 @@ func (s Settings) validate() error {
 	}
 	if f := s.UI.FontSize; f != 0 && (f < MinFontSize || f > MaxFontSize || f != f) {
 		return fmt.Errorf("ui.font_size is %v: leave it out for the default, or give pixels from %d to %d", f, MinFontSize, MaxFontSize)
+	}
+	for _, name := range s.UI.Tracks {
+		if name != "waveform" && !slices.Contains(Tracks, name) {
+			return fmt.Errorf("ui.tracks has %q: the tracks are %s (the waveform is always shown)", name, strings.Join(Tracks, ", "))
+		}
 	}
 	return nil
 }

@@ -37,6 +37,7 @@ import {
 	splitInterval,
 	splitProblem,
 	intervalAfter,
+	joinSteps,
 	minPieceSeconds,
 	inTimeOrder,
 	type FileTier,
@@ -717,5 +718,40 @@ describe('what was added or cut and is gone can no longer be edited', () => {
 			expect(splitProblem(noEdits(), src, tier, 1 + 1 / r, minPieceSeconds(r)), String(r)).toBeNull();
 			expect(splitProblem(noEdits(), src, tier, 1 + 0.4 / r, minPieceSeconds(r)), String(r)).not.toBeNull();
 		}
+	});
+});
+
+describe('a label and a move as one step', () => {
+	it('is one Undo that takes both back, and one Redo that does both again', () => {
+		const e0 = noEdits();
+		const labelled = setLabel(e0, a, 'x', 'y');
+		const both = joinSteps(e0, moveBoundaries(labelled, [{ ref: a, original: 1, t: 1.5 }]));
+		expect(labelOf(both, a, 'x')).toBe('y');
+		expect(boundOf(both, a, 1)).toBe(1.5);
+		expect(both.undone).toHaveLength(1);
+		const back = undo(both);
+		expect(labelOf(back, a, 'x')).toBe('x');
+		expect(boundOf(back, a, 1)).toBe(1);
+		expect(canUndo(back)).toBe(false);
+		const again = redo(back);
+		expect(labelOf(again, a, 'x')).toBe('y');
+		expect(boundOf(again, a, 1)).toBe(1.5);
+	});
+	it('keeps the steps before it, and is no step when nothing changed', () => {
+		const earlier = setLabel(noEdits(), b, 'p', 'q');
+		const both = joinSteps(earlier, moveBoundaries(setLabel(earlier, a, 'x', 'y'), [{ ref: a, original: 1, t: 2 }]));
+		expect(both.undone).toHaveLength(2);
+		expect(joinSteps(earlier, earlier)).toBe(earlier);
+	});
+	it('adds no step of its own to what was just inserted: the change is part of the insert', () => {
+		const inserted = insertPoint(noEdits(), a, 1, '?');
+		const named = joinSteps(inserted, nameInserted(inserted, a, 'V'), true);
+		expect(labelOf(named, a, '')).toBe('V');
+		expect(named.undone).toEqual(inserted.undone);
+		const placed = joinSteps(inserted, movePoint(nameInserted(inserted, a, 'V'), a, 1, 1.25), true);
+		expect(placed.undone).toEqual(inserted.undone);
+		expect(pointOf(placed, a, 1)).toBe(1.25);
+		// one Undo takes the whole landmark back
+		expect(isEdited(undo(placed), a)).toBe(false);
 	});
 });

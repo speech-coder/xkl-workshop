@@ -85,7 +85,18 @@ export function deleteLaneQuestion(lane: string, kind: 'interval' | 'point', ite
 				: `${labelled} ${labelled === 1 ? 'label' : 'labels'}`;
 	return {
 		title: `Delete the lane ${lane}?`,
-		body: `It takes ${what} with it. The change is saved at once, and the annotation as it was is kept in its history.`
+		body: `It takes ${what} with it. ${BREAKS} The change is saved at once, and the annotation as it was is kept in its history.`
+	};
+}
+
+/** Said whenever a lane is deleted or renamed: lanes are found by their names, by rules, by schemas and by other annotations. */
+export const BREAKS = 'Rules, schemas and other annotations find a lane by its name, so this may break any existing annotation that has a lane of this name.';
+
+/** The question asked before a lane is renamed, naming both names, and the schema when its file is renamed with it. */
+export function renameLaneQuestion(from: string, to: string, schemaName: string | null): { title: string; body: string } {
+	return {
+		title: `Rename the lane ${from} to ${to}?`,
+		body: `${BREAKS}${schemaName ? ` The lane is renamed in the file of the schema ${schemaName} too, so annotations made from it earlier will have a lane that the schema no longer names.` : ''} The change is saved at once, and the annotation as it was is kept in its history.`
 	};
 }
 

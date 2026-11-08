@@ -3,17 +3,18 @@
 	import WaveformLane from '$lib/components/WaveformLane.svelte';
 	import TierLane, { type Boundary } from '$lib/components/TierLane.svelte';
 	import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
-	import { checkContain, unreadableRules, type CLane } from '$lib/tiers/contain';
+	import { checkContain, unreadableRules, type CLane, type Violation } from '$lib/tiers/contain';
 	import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
 	import { autosaveTarget, NO_AUTOSAVE } from '$lib/tiers/autosave';
 	import { tiersToSave } from '$lib/tiers/document';
 	import { mergeSets } from '$lib/tiers/sets';
 	import { recordingName } from '$lib/tiers/newannotation';
-	import { copyTool, cutTool, deleteTool, insertTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
+	import { copyTool, cutTool, deleteTool, insertTool, labelTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
 	import NewAnnotation from '$lib/components/NewAnnotation.svelte';
 	import LaneMenu from '$lib/components/LaneMenu.svelte';
 	import LaneDialog from '$lib/components/LaneDialog.svelte';
-	import { deleteLaneQuestion, laneTools, moveTarget, noRelations, relationEdits, relationsOf, rulesNaming, suggestions as laneSuggestions } from '$lib/tiers/lanes';
+	import type { Relations } from '$lib/tiers/lanes';
+	import { deleteLaneQuestion, renameLaneQuestion, laneTools, moveTarget, noRelations, relationEdits, relationsOf, rulesNaming, suggestions as laneSuggestions } from '$lib/tiers/lanes';
 	import { schemaChangeNote } from '$lib/tiers/schemawatch';
 	import PointLane from '$lib/components/PointLane.svelte';
 	import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
@@ -26,11 +27,16 @@
 	import FormantLane from '$lib/components/FormantLane.svelte';
 	import TraceLane from '$lib/components/TraceLane.svelte';
 	import DetailLane from '$lib/components/DetailLane.svelte';
+	import TracksMenu from '$lib/components/TracksMenu.svelte';
+	import EditToolbar from '$lib/components/EditToolbar.svelte';
+	import LabelPopup from '$lib/components/LabelPopup.svelte';
+	import { allTracks, cannotHide, fromNames, hasFrequencyColumn, keyNote, needsSlice, toggle as toggleTrack, type Shown, type Track } from '$lib/tracks/tracks';
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import GoToTime from '$lib/components/GoToTime.svelte';
 	import SearchBar from '$lib/components/SearchBar.svelte';
 	import { findMatches, compile, matchKey, noQuery, position, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
 	import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
+	import { planWide, wideSummary, type ReplaceScope, type WidePlan } from '$lib/tiers/replacewide';
 	import { strandRoom } from '$lib/tiers/strand';
 	import { describe as describeIssue, disagreements, issueKey, pairsOf, type CheckLane, type Disagreement } from '$lib/tiers/nesting';
 	import CheckBar from '$lib/components/CheckBar.svelte';
@@ -66,6 +72,7 @@
 		splitProblem,
 		minPieceSeconds,
 		isDeleted,
+		joinSteps,
 		intervalLabelProblem,
 		type Ref
 	} from '$lib/tiers/edits';
@@ -99,6 +106,7 @@
 		createTimeline,
 		scrollBySamples,
 		sampleToMs,
+		sampleToX,
 		sampleToSeconds,
 		xToSample,
 		type TimelineState
@@ -176,6 +184,31 @@
 	let selectionStart = $state<number | null>(null);
 	let selectionEnd = $state<number | null>(null);
 	let helpOpen = $state(false);
+
+	/**
+	 * The tracks shown (design 15, §4): the waveform always, and any of the rest. A hidden track is not drawn and does
+	 * not ask for anything (the energy and F0 contours below, the slice in seek, the spectrogram by not being there).
+	 * It starts as the settings file says and is the person's after that; for now it is the page's, and later the view's.
+	 */
+	let shown = $state<Shown>(allTracks());
+	let tracksMenuOpen = $state(false);
+	/** A popup of the toolbar is open: its keys (Escape, the arrows) are the popup's, not the page's. */
+	let toolbarPopupOpen = $state(false);
+	/** The settings default is applied once, so a later read of the file (when focus returns) does not undo a choice. */
+	let tracksDefaulted = false;
+	/** What a key that needed a hidden track said, until the next key or a few seconds. */
+	let keyMessage = $state<string | null>(null);
+	let keyMessageTimer: ReturnType<typeof setTimeout> | null = null;
+	function sayKey(text: string | null) {
+		if (keyMessageTimer !== null) clearTimeout(keyMessageTimer);
+		keyMessage = text;
+		keyMessageTimer = text ? setTimeout(() => (keyMessage = null), 6000) : null;
+	}
+	/** What the menu dims: the annotations while they are being edited (tracks/tracks.ts says why). */
+	let trackReasons = $derived.by<Partial<Record<Track, string>>>(() => ({ annotations: (shown.has('annotations') && cannotHide('annotations', editMode)) || undefined }));
+	const showTrack = (track: Track) => {
+		if (!shown.has(track)) shown = toggleTrack(shown, track);
+	};
 	/**
 	 * Spectrogram contrast, the same three knobs the original exposes through
 	 * its '8' dialog, plus one it does not.
@@ -253,6 +286,8 @@
 	let laneDialog = $state<{ mode: 'add' | 'properties'; name: string | null } | null>(null);
 	let laneError = $state<string | null>(null);
 	let laneBusy = $state(false);
+	/** A rename the person has asked for and has not yet confirmed. */
+	let askRename = $state<{ r: LaneSubmit; from: string } | null>(null);
 	let askLaneDelete = $state<{ name: string; kind: 'interval' | 'point'; items: number; labelled: number } | null>(null);
 	/** Why the annotation on screen cannot be edited (a folder that cannot be written to, the hosted corpus), or ''. */
 	let setReadOnly = $derived(tierSets[tierSetIndex]?.read_only ?? '');
@@ -480,19 +515,55 @@
 		selectionEnd = null;
 		void loadTiers(selected);
 
+		energyAsked = null;
+		f0Asked = null;
+		// The manifest says what the file is, and the timeline comes from it; the energy request is the one that has
+		// always carried it. With the energy track shown it is that request, whole, as before. With it hidden it is
+		// the same request over the first 10 ms, which answers with the same manifest and one frame (checked against
+		// the service), and the whole contour is asked for if the track is shown later.
 		const item = selected;
+		const wantEnergy = untrack(() => shown.has('energy'));
+		if (wantEnergy) loadEnergy(item, true);
+		else
+			analyze(item, [{ type: 'energy' }], { t0_ms: 0, t1_ms: 10 })
+				.then((res) => item === selected && applyManifest(res._manifest))
+				.catch((e) => (error = String(e)));
+	});
+
+	function applyManifest(m: { pcm_sample_rate: number; pcm_duration_samples: number }) {
+		pcmRate = m.pcm_sample_rate;
+		timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, laneWidth);
+	}
+
+	/** The items whose whole energy and F0 contours have been asked for, so that showing a track asks once. */
+	let energyAsked: string | null = null;
+	let f0Asked: string | null = null;
+
+	function loadEnergy(item: string, withManifest: boolean) {
+		energyAsked = item;
 		analyze(item, [{ type: 'energy' }])
 			.then((res) => {
-				const m = res._manifest;
-				pcmRate = m.pcm_sample_rate;
+				if (item !== selected) return;
 				// By type, not by position: the service is free to return
 				// layers in any order, and reading index 0 is a bug that only
 				// appears once a second analysis is added to the request.
 				energyLayer = res.layers.find((l) => l.type === 'energy') ?? null;
-				timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, laneWidth);
+				if (withManifest) applyManifest(res._manifest);
 			})
-			.catch((e) => (error = String(e)));
+			.catch((e) => {
+				energyAsked = null;
+				error = String(e);
+			});
+	}
 
+	// Showing the energy or the F0 track asks for its contour; hiding one asks for nothing and keeps what it had.
+	$effect(() => {
+		if (selected && shown.has('energy') && energyAsked !== selected) loadEnergy(selected, false);
+	});
+	$effect(() => {
+		const item = selected;
+		if (!item || !shown.has('f0') || f0Asked === item) return;
+		f0Asked = item;
 		// Optional, and failing quietly on purpose: an older DSP service does
 		// not have this analyzer, and the right outcome there is a page
 		// missing one lane rather than a red error over a page that otherwise
@@ -517,7 +588,7 @@
 	 * anything else (a rename of one added earlier, named or not) it only closes the field. Set where Insert makes one
 	 * and cleared wherever a name field closes or another one is opened by any other way.
 	 */
-	let justAdded: { kind: 'interval' | 'point'; item: number; index: number } | null = null;
+	let justAdded = $state<{ kind: 'interval' | 'point'; item: number; index: number } | null>(null);
 	const isJustAdded = (kind: 'interval' | 'point', ref: { item: number; index: number }) =>
 		justAdded !== null && justAdded.kind === kind && justAdded.item === ref.item && justAdded.index === ref.index;
 
@@ -528,16 +599,22 @@
 		editingId = id;
 	}
 
+	/**
+	 * Change the label of the selected interval or landmark. It is the selection that is changed, wherever the cursor is: the
+	 * cursor does not have to be on the item (the end mark that selecting an interval draws goes as soon as the cursor moves, the
+	 * selection does not).
+	 */
 	function editSelected() {
-		const name = steppingTier;
-		const marks = pointTiers.find((t) => t.name === name);
-		if (marks && selectedPoint?.item === marks.item) {
+		if (selectedPoint) {
 			requestEditLandmark();
 			return;
 		}
-		const lane = labelTiers.find((t) => t.name === name);
+		const picked = selectedRef ? labelTiers.find((t) => t.item === selectedRef!.item) : undefined;
+		const byRef = picked ? [...picked.intervals, ...picked.empties].find((x) => x.id === selectedRef!.id) : undefined;
+		// no selection kept (a stepping tier's, as before): the interval whose end mark is drawn
+		const lane = picked ?? labelTiers.find((t) => t.name === steppingTier);
 		const sel = intervalEnd;
-		const iv = lane && sel ? [...lane.intervals, ...lane.empties].find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined;
+		const iv = byRef ?? (lane && sel ? [...lane.intervals, ...lane.empties].find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined);
 		if (!iv || !lane) {
 			saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
 			return;
@@ -545,11 +622,57 @@
 		requestEdit(lane.item, iv.id);
 	}
 
+	/**
+	 * Edit mode, for what needs it. A right click on a label says what is wanted, so it is entered if it is not on, unless the annotation
+	 * cannot be edited (then the reason is said).
+	 */
+	function openForEditing(): boolean {
+		if (editMode) return true;
+		if (setReadOnly) {
+			saveNote = { text: `This annotation cannot be edited: ${setReadOnly}.`, failed: false };
+			return false;
+		}
+		setEditMode(true);
+		return editMode;
+	}
+
+	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2 and the toolbar's Label. */
+	function labelIntervalByMouse(tier: (typeof labelTiers)[number], iv: { id: string; start_sample: number; end_sample: number }) {
+		if (saving || !openForEditing()) return;
+		activeTier = tier.name;
+		intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+		selectedRef = { item: tier.item, id: iv.id };
+		selectedPoint = null;
+		editingPoint = false;
+		requestEdit(tier.item, iv.id);
+	}
+
+	/** A right click on a landmark: its label in the popup, the cursor where it was. */
+	function labelLandmarkByMouse(tier: (typeof pointTiers)[number], sample: number) {
+		if (saving || !openForEditing()) return;
+		activeTier = tier.name;
+		selectLandmark(tier, sample);
+		intervalEnd = null;
+		requestEditLandmark();
+	}
+
+	/**
+	 * The browser's own context menu ("Inspect element", "Reload"...) is not this page's: it is left out everywhere but in a field where text
+	 * can be typed (copy and paste), and Shift + right-click still brings it up for whoever is developing the page. A right click on a label
+	 * or a landmark is the lanes' own, and has already been taken by then.
+	 */
+	function onContextMenu(event: MouseEvent) {
+		if (event.shiftKey || event.defaultPrevented) return;
+		const el = event.target as HTMLElement | null;
+		if (el?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+		event.preventDefault();
+	}
+
 	/** The label of the selected landmark: in Edit mode, in its lane. */
 	function requestEditLandmark() {
 		if (!selectedPoint) return;
 		if (!editMode) {
-			saveNote = { text: 'Switch to Edit mode (the Edit button above the lanes) to change a label.', failed: false };
+			saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
 			return;
 		}
 		if (saving) return;
@@ -562,7 +685,7 @@
 	/** Edit a label: in Edit mode, and then that lane is the one being edited. */
 	function requestEdit(item: number, id: string) {
 		if (!editMode) {
-			saveNote = { text: 'Switch to Edit mode (the Edit button above the lanes) to change a label.', failed: false };
+			saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
 			return;
 		}
 		if (saving) return;
@@ -586,6 +709,8 @@
 		editingPoint = false;
 		dragging = null;
 		saveNote = null;
+		// Editing is of the lanes: they are shown for it (and cannot be hidden while it lasts).
+		if (on) showTrack('annotations');
 		if (on) {
 			// The lane the reader is at: the selected label's, else the stepping tier's, else the first.
 			const here =
@@ -708,7 +833,7 @@
 	 * A boundary put at `sample` in a tier of the level on screen, and with it the boundaries of other lanes
 	 * that are at the same instant (tiers/links.ts): all to the one time, as one step to undo.
 	 */
-	function moveTierBoundary(item: number, bound: number, sample: number, alone = false) {
+	function moveTierBoundary(item: number, bound: number, sample: number, alone = false, follow = true) {
 		const set = tierSets[tierSetIndex];
 		if (!set || saving || !timeline.sampleRate) return;
 		const rate = timeline.sampleRate;
@@ -724,7 +849,7 @@
 		if (moves.length === 0) return;
 		edits = moveBoundaries(edits, moves);
 		beforeHold = null; // the move is made: the cursor stays where it went
-		followBoundary(item, bound, sample, false);
+		if (follow) followBoundary(item, bound, sample, false);
 	}
 
 	// Landmarks. One is selected by clicking its tick; in the lane being edited it then has a handle, and F2 types over
@@ -756,7 +881,7 @@
 		return { sample: Math.round(p.t_s * rate), text: p.text, ...room };
 	}
 
-	function moveLandmark(item: number, index: number, sample: number) {
+	function moveLandmark(item: number, index: number, sample: number, follow = true) {
 		const set = tierSets[tierSetIndex];
 		// a landmark that was added has no place in the file: its own is where it is now
 		const original = index < 0 ? 0 : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.t_s;
@@ -765,7 +890,7 @@
 		const t = index > 0 && sample === Math.round(original * rate) ? original : sample / rate;
 		edits = movePoint(edits, { source: set.source, item, index }, original, t);
 		beforeHold = null;
-		seek(sample);
+		if (follow) seek(sample);
 	}
 
 	function commitLandmarkLabel(item: number, index: number, text: string) {
@@ -804,6 +929,161 @@
 			edits = cancelInserted(edits, { source: set.source, item: sel.item, index: sel.index });
 			selectedPoint = null;
 		}
+	}
+
+	/**
+	 * The label being typed, in a popup above its lane (components/LabelPopup.svelte): of what Insert has just made (a landmark at
+	 * the cursor, the interval that starts at a new boundary), or of an interval or landmark that was already there (F2, Enter on a
+	 * label, the toolbar's Label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
+	 * stays in view. Null when no label is being typed.
+	 */
+	let labelPopup = $derived.by(() => {
+		const rate = timeline.sampleRate;
+		if (!rate) return null;
+		if (editingId !== null) {
+			const meta = labelMeta[editingId];
+			if (!meta) return null;
+			const tier = labelTiers.find((t) => t.item === meta.ref.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === editingId);
+			if (!tier || !iv) return null;
+			const fresh = isJustAdded('interval', meta.ref);
+			// the place of its start: the boundary between it and the one before, with the room dragging gives it, and the boundaries of other
+			// lanes at the same instant that go with it. The first interval starts where the recording does.
+			const bd = iv.startBound === null ? undefined : tier.boundaries.find((b) => b.bound === iv.startBound);
+			const links = bd ? linksFor(tier.item, bd.bound) : [];
+			return {
+				kind: 'interval' as const, fresh, lane: tier.name, sample: iv.start_sample, end: iv.end_sample, text: iv.label,
+				title: fresh ? `New boundary in ${tier.name}` : `Label of the interval in ${tier.name}`,
+				what: fresh ? 'the interval that starts here' : 'the interval',
+				item: tier.item, bound: iv.startBound, index: 0,
+				time: { text: ((iv.start_sample / rate) * 1000).toFixed(2), locked: bd ? null : iv.startBound === null ? 'This is the start of the recording: it cannot move' : 'This boundary cannot be moved here' },
+				linked: links.length,
+				room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample },
+				roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample },
+				target: { kind: 'interval' as const, item: tier.item, id: editingId, index: 0, bound: iv.startBound, fresh, linked: links.length, room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample }, roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample } }
+			};
+		}
+		if (!editingPoint || !selectedPoint) return null;
+		const tier = pointTiers.find((t) => t.item === selectedPoint!.item);
+		const p = tier?.points.find((x) => x.index === selectedPoint!.index);
+		if (!tier || !p) return null;
+		const fresh = isJustAdded('point', selectedPoint);
+		const sel = landmarkSelection(tier);
+		const room = sel ? { lo: sel.lo, hi: sel.hi } : { lo: Math.round(p.t_s * rate), hi: Math.round(p.t_s * rate) };
+		return {
+			kind: 'point' as const, fresh, lane: tier.name, sample: Math.round(p.t_s * rate), end: Math.round(p.t_s * rate), text: p.text,
+			title: fresh ? `New landmark in ${tier.name}` : `Label of the landmark in ${tier.name}`,
+			what: 'the landmark',
+			item: tier.item, bound: null as number | null, index: p.index,
+			time: { text: ((p.t_s) * 1000).toFixed(2), locked: sel ? null : 'This landmark cannot move' },
+			linked: 0, room, roomLinked: room,
+			target: { kind: 'point' as const, item: tier.item, id: '', index: p.index, bound: null as number | null, fresh, linked: 0, room, roomLinked: room }
+		};
+	});
+
+	// Where the popup goes, measured from the page: the cursor's x in the lane being edited (the timeline's, W6, on the lane's
+	// own track) and the lane's top and bottom. It follows the lane when the view is zoomed or scrolled or the window resized. The
+	// lane is brought into view first, since the popup is of no use if the lane it names is not on the screen.
+	let popupAnchor = $state<{ x: number; laneTop: number; laneBottom: number } | null>(null);
+	let popupTick = $state(0);
+	let popupScrolledTo: string | null = null;
+	let popupRevealedFor: string | null = null;
+	$effect(() => {
+		const p = labelPopup;
+		void [timeline.viewStartSample, timeline.samplesPerPixel, laneWidth, popupTick];
+		if (!p) {
+			popupAnchor = null;
+			popupScrolledTo = null;
+			popupRevealedFor = null;
+			return;
+		}
+		const lane = document.querySelector<HTMLElement>(`[data-tier="${CSS.escape(p.lane)}"]`);
+		const track = lane?.querySelector<HTMLElement>('.track');
+		const key = `${p.lane}:${p.sample}`;
+		if (lane && popupScrolledTo !== key) {
+			popupScrolledTo = key;
+			lane.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		}
+		// Some of the item is in view (an interval whose start is off the left edge still is): the popup points at the edge of what is
+		// seen, and the view is left alone. None of it in view (a landmark off the screen, an interval beyond an edge): the view is moved to
+		// it, once (not the cursor, which stays where it is). If it is still not there, or is scrolled away again while the name is being
+		// typed, the popup stays and points at the edge of the lane the place is beyond: the naming is not given up.
+		const viewEnd = timeline.viewStartSample + laneWidth * timeline.samplesPerPixel;
+		const inView = p.end >= timeline.viewStartSample && p.sample <= viewEnd;
+		if (lane && track && !inView && popupRevealedFor !== key && timeline.sampleRate) {
+			popupRevealedFor = key;
+			const into = p.sample - (timeline.viewStartSample + (laneWidth * timeline.samplesPerPixel) / 4);
+			timeline = scrollBySamples(timeline, into, laneWidth);
+			return;
+		}
+		if (lane && track) {
+			const t = track.getBoundingClientRect();
+			const x = t.left + Math.min(Math.max(sampleToX(timeline, p.sample), 0), t.width);
+			const l = lane.getBoundingClientRect();
+			popupAnchor = { x, laneTop: l.top, laneBottom: l.bottom };
+			return;
+		}
+		// no such lane on the page: nothing to point at, so it is left as it is made (as a name asked for out of view always was)
+		popupAnchor = null;
+		untrack(() => (p.kind === 'interval' ? intervalNameUnshown() : landmarkLabelUnshown()));
+	});
+
+
+	/**
+	 * What the popup is the label of, as it was when it opened, with the room the item has. A blur can end the popup after the page has
+	 * moved on (a click on another lane clears the item that was being named), and what was typed must still go where it was typed, and
+	 * be judged by the room it had then.
+	 */
+	type PopupTarget = {
+		kind: 'interval' | 'point';
+		item: number;
+		id: string;
+		index: number;
+		bound: number | null;
+		fresh: boolean;
+		linked: number;
+		room: { lo: number; hi: number };
+		roomLinked: { lo: number; hi: number };
+	};
+
+	/** Why a place typed in the popup (ms) is not one the item may have, or null: it stops at its neighbours, as dragging does. */
+	function timeProblemFor(ms: number, alone: boolean, t: PopupTarget): string | null {
+		const rate = timeline.sampleRate;
+		if (!rate) return null;
+		const sample = Math.round((ms * rate) / 1000);
+		const room = alone ? t.room : t.roomLinked;
+		if (sample >= room.lo && sample <= room.hi) return null;
+		const ms2 = (n: number) => ((n / rate) * 1000).toFixed(2);
+		return `It can go from ${ms2(room.lo)} to ${ms2(room.hi)} ms: it stops at its neighbours${!alone && t.linked > 0 ? ' and those of the boundaries that go with it' : ''}`;
+	}
+
+	/**
+	 * The popup's Enter: the label, and where the start goes if it was changed, as ONE step to undo. The cursor stays where it is (a
+	 * drag moves it to the boundary; typing a place in a popup does not). It works from what the popup was opened for, not from the
+	 * page's state now.
+	 */
+	function commitPopup(text: string, move: { ms: number; alone: boolean } | null, t: PopupTarget) {
+		const rate = timeline.sampleRate;
+		if (!rate) return;
+		const before = edits;
+		if (t.kind === 'interval') commitLabel(t.id, text);
+		else commitLandmarkLabel(t.item, t.index, text);
+		if (move) {
+			const afterLabel = edits;
+			const sample = Math.round((move.ms * rate) / 1000);
+			if (t.kind === 'interval' && t.bound !== null) moveTierBoundary(t.item, t.bound, sample, move.alone, false);
+			else if (t.kind === 'point') moveLandmark(t.item, t.index, sample, false);
+			// asked for and not done (saving, or nothing found to move): say so, rather than close with the old place and no word
+			if (edits === afterLabel) saveNote = { text: 'The place typed was not changed: nothing could be moved there now.', failed: true };
+		}
+		edits = joinSteps(before, edits, t.fresh);
+	}
+
+	/** Put the cursor in view, so that what is inserted at it can be seen and named. */
+	function keepCursorInView() {
+		if (cursorSample === null) return;
+		const before: NavState = { timeline, cursorSample, selectionStart, selectionEnd };
+		applyNav(moveCursorSamples(before, 0, laneWidth), cursorSample);
 	}
 
 	function undoLabel(redo: boolean) {
@@ -1024,6 +1304,46 @@
 		}
 	}
 
+	type LaneSubmit = { name: string; kind: 'interval' | 'point'; before: string; role?: string; modifies?: string; relations?: Relations; inSchema?: boolean };
+
+	/** What the lane dialog asked for, once it is asked and confirmed where that is needed. */
+	async function submitLane(r: LaneSubmit) {
+		const d = laneDialog;
+		if (!d) return;
+		let done: boolean;
+		if (d.mode === 'add') {
+			done = await runLaneOp({ op: 'add', name: r.name, kind: r.kind, ...(r.before ? { before: r.before } : {}), ...(r.role ? { role: r.role } : {}), ...(r.modifies ? { modifies: r.modifies } : {}) });
+			// asked first: only with the box ticked does the schema get the lane too, before the schema's own lane that this one goes before
+			if (done && r.inSchema) {
+				const at = currentSchema?.lanes.some((l) => l.name === r.before) ? r.before : '';
+				// the lane is in the annotation whatever the schema says, so the dialog closes either way (a retry would add it twice);
+				// the status line says whether the schema took it
+				await runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `The lane ${r.name} is in the annotation; the schema was not changed: ` });
+			}
+		} else {
+			const own = d.name ?? '';
+			const renamed = r.name !== own;
+			done = renamed ? await runLaneOp({ op: 'rename', name: own, new_name: r.name }) : true;
+			// the lane has its new name now, whatever happens next: a retry is of the relations, not of the rename
+			if (done && renamed) laneDialog = { mode: 'properties', name: r.name };
+			// asked first: the schema's file follows the rename only with the box ticked, and then carries the lane's relations along
+			let followed = false;
+			if (done && renamed && r.inSchema) {
+				done = await runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `${own} is renamed ${r.name} in the annotation; the schema was not changed: ` });
+				followed = done;
+				// the annotation has its new name, so the dialog does not stay on a rename it cannot repeat: the status line says what is where
+				if (!done) laneDialog = null;
+			}
+			if (done && r.relations) {
+				// a lane with a new name has no entries under it in the schema unless the rename was followed into it: everything it
+				// is given is written for the new name
+				const before = renamed && !followed ? noRelations() : relationsOf(currentSchema, r.name);
+				done = await runSchemaEdits(r.name, relationEdits(r.name, before, r.relations));
+			}
+		}
+		if (done) laneDialog = null;
+	}
+
 	function openLaneMenu(name: string, x: number, y: number) {
 		laneMenu = { name, x, y };
 	}
@@ -1161,6 +1481,10 @@
 			if (!r || !current()) return;
 			autosave = r.settings.autosave;
 			applyFontSize(r.settings.ui?.font_size ?? 0);
+			if (!tracksDefaulted) {
+				tracksDefaulted = true;
+				shown = fromNames(r.settings.ui?.tracks);
+			}
 			settingsError = r.error ?? null;
 		});
 	}
@@ -1182,7 +1506,12 @@
 			askDiscard !== null ||
 			askClose ||
 			askMerge !== null ||
-			askNesting !== null;
+			askNesting !== null ||
+			askReplace !== null ||
+			askWide !== null ||
+			askDelete !== null ||
+			askRename !== null ||
+			askLaneDelete !== null;
 		if (!cfg.enabled || !item || !dirty || busy || e === autosaveFailedFor) return;
 		const target = autosaveTarget(
 			sourcesEdited(e),
@@ -1260,7 +1589,7 @@
 		// Ctrl+J, Insert or Delete would change the annotations behind a question that is about how they were.
 		if (document.querySelector('dialog[open]')) return;
 		// A lane's menu is open: the keys are the menu's (Escape, the arrows, Enter), not the annotation's behind it.
-		if (laneMenu) return;
+		if (laneMenu || tracksMenuOpen || toolbarPopupOpen) return;
 		// Never steal a keystroke aimed at a control. Without this, choosing a
 		// file with the keyboard would zoom the waveform instead.
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (labelTiers.length || pointTiers.length)) {
@@ -1340,6 +1669,13 @@
 		event.preventDefault();
 		applyNav(result.state, before.cursorSample);
 
+		// A key for a track that is hidden says so rather than doing nothing (design 15, §4.3).
+		const hidden = keyNote(result.request?.kind, shown);
+		if (hidden) {
+			sayKey(hidden);
+			return;
+		}
+		sayKey(null);
 		switch (result.request?.kind) {
 			case 'goto-time':
 				promptForTime();
@@ -1847,6 +2183,7 @@
 	});
 
 	function openSearch() {
+		showTrack('annotations'); // Find goes to what it finds, and a hidden lane cannot show it
 		searchOpen = true;
 		queueMicrotask(() => searchBar?.focus());
 	}
@@ -1877,9 +2214,37 @@
 		applyNav(moveCursorSamples({ ...before, timeline: tl, cursorSample: m.start }, 0, laneWidth), before.cursorSample);
 	}
 
+	/** An item the containment check lists (the toolbar's popup): the page goes to it as it goes to a find result. */
+	function goToOutside(v: Violation | undefined) {
+		if (!v) return;
+		const rate = timeline.sampleRate;
+		const start = Math.round(v.item.start * rate);
+		const interval = labelTiers.find((t) => t.name === v.lane);
+		const iv = interval?.intervals.find((x) => x.start_sample === start && x.label === v.item.label);
+		if (interval && iv) {
+			goToMatch({ lane: v.lane, item: interval.item, kind: 'interval', id: iv.id, index: 0, start: iv.start_sample, end: iv.end_sample, label: iv.label });
+			return;
+		}
+		const points = pointTiers.find((t) => t.name === v.lane);
+		const p = points?.points.find((x) => Math.round(x.t_s * rate) === start && x.text === v.item.label);
+		if (points && p) {
+			goToMatch({ lane: v.lane, item: points.item, kind: 'point', id: '', index: p.index, start, end: null, label: p.text });
+			return;
+		}
+		// it was changed since the list was drawn: say so rather than do nothing
+		saveNote = { text: `"${v.item.label}" in ${v.lane} is not where it was: the list has changed, open it again.`, failed: false };
+	}
+
 	// Replace. Only in Edit mode, and only in the lane being edited (the one-lane rule of Edit mode).
 	let replacement = $state('');
 	let askReplace = $state<ReplacePlan | null>(null);
+	/** Where Replace all works, and (for more than the lane being edited) what it would do, asked about first. */
+	let replaceScope = $state<ReplaceScope>('lane');
+	let askWide = $state<WidePlan | null>(null);
+	// a recording with one annotation has no "all annotations"
+	$effect(() => {
+		if (replaceScope === 'recording' && tierSets.length < 2) replaceScope = 'annotation';
+	});
 
 	/** The file's reference to a matched label, and what the file has there. */
 	function labelTarget(m: Match): { ref: Ref; original: string } | null {
@@ -1890,7 +2255,7 @@
 	}
 
 	function canReplaceNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askWide === null;
 	}
 
 	/** Replace in the current match and go on to the next. With no match selected it only goes to the next one. */
@@ -1919,6 +2284,7 @@
 
 	function replaceAll() {
 		if (!canReplaceNow()) return;
+		if (replaceScope !== 'lane') return replaceWide(replaceScope);
 		const plan = planReplace(matches, query, replacement, editLane);
 		if (plan.changes.length === 0) {
 			const why = plan.invalid > 0 ? `${plan.invalid} would be left invalid: ${plan.invalidWhy}` : plan.otherLanes > 0 ? `the ${plan.otherLanes} ${plan.otherLanes === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it` : 'nothing matches';
@@ -1927,6 +2293,39 @@
 		}
 		saveNote = null;
 		askReplace = plan;
+	}
+
+	function replaceWide(scope: Exclude<ReplaceScope, 'lane'>) {
+		const plan = planWide(tierSets, tierSetIndex, edits, query, replacement, scope);
+		if (plan.changes.length === 0) {
+			const why =
+				plan.invalid > 0
+					? `${plan.invalid} would be left invalid: ${plan.invalidWhy}`
+					: plan.readOnly.length > 0
+						? `the matches are in ${plan.readOnly.map((r) => `${r.name} (${r.why})`).join(', ')}, which cannot be changed`
+						: 'nothing matches';
+			saveNote = { text: `Nothing to replace ${scope === 'annotation' ? 'in this annotation' : 'in this recording'}: ${why}.`, failed: false };
+			return;
+		}
+		saveNote = null;
+		askWide = plan;
+	}
+
+	function doReplaceWide() {
+		const plan = askWide;
+		askWide = null;
+		if (!plan || saving) return;
+		edits = setLabels(edits, plan.changes.map((c) => ({ ref: c.ref, original: c.original, text: c.text })));
+	}
+
+	/** What the question says: how many labels, in which annotations and lanes, and what is left alone. */
+	function widePrompt(plan: WidePlan): string {
+		const sum = wideSummary(plan);
+		const lines = [`"${query.text}" becomes "${replacement}" in ${plan.changes.length === 1 ? '1 label' : `${plan.changes.length} labels`}: ${sum.map((v) => `${v.name} (${v.lanes.map((l) => `${l.lane} ${l.n}`).join(', ')})`).join('; ')}.`];
+		for (const r of plan.readOnly) lines.push(`${r.matches} ${r.matches === 1 ? 'match' : 'matches'} in ${r.name} ${r.matches === 1 ? 'is' : 'are'} not changed: ${r.why}.`);
+		if (plan.invalid > 0) lines.push(`${plan.invalid} would be left invalid (${plan.invalidWhy}) and ${plan.invalid === 1 ? 'is' : 'are'} not changed.`);
+		if (sum.length > 1) lines.push('Each annotation is saved by itself when you save.');
+		return lines.join(' ');
 	}
 
 	function doReplaceAll() {
@@ -1977,7 +2376,7 @@
 	}
 
 	function splitIntervalHere() {
-		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null || askMerge !== null) return;
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askWide !== null || askDelete !== null || askMerge !== null) return;
 		const set = tierSets[tierSetIndex];
 		const lane = labelTiers.find((t) => t.item === editLane);
 		const file = set?.tiers.find((t) => t.item === editLane);
@@ -1989,6 +2388,7 @@
 			saveNote = { text: 'Click in the waveform to put the cursor where the new boundary goes.', failed: false };
 			return;
 		}
+		keepCursorInView();
 		const rate = timeline.sampleRate;
 		const t = cursorSample / rate;
 		const minGap = minPieceSeconds(rate); // a part is at least a sample long
@@ -2016,7 +2416,7 @@
 	let askMerge = $state<{ item: number; index: number; first: string; second: string; join: boolean } | null>(null);
 
 	function canChangeNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null && askConflict === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askWide === null && askDelete === null && askMerge === null && askConflict === null;
 	}
 
 	function mergeSelected() {
@@ -2118,7 +2518,7 @@
 	// The tools say what they will do, and when they cannot, why: dimmed, not hidden (lib/tiers/toolbar.ts).
 	let tool = $derived.by(() => {
 		const st: ToolbarState = { editMode, editKind, editLane, editLaneName: editLane === null ? null : (laneName(editLane) ?? null), selection, clipLabel: clip?.label ?? null };
-		return { insert: insertTool(st), merge: mergeTool(st), cut: cutTool(st), copy: copyTool(st), paste: pasteTool(st), del: deleteTool(st) };
+		return { label: labelTool(st), insert: insertTool(st), merge: mergeTool(st), cut: cutTool(st), copy: copyTool(st), paste: pasteTool(st), del: deleteTool(st) };
 	});
 
 	/** The selected interval or landmark, as something to copy (View mode too, in any lane). */
@@ -2270,7 +2670,7 @@
 	// Insert a landmark. In Edit mode, in the landmark lane being edited, at the cursor; its name is typed straight
 	// away (Escape drops the landmark again), and a place the rules forbid is refused with the reason.
 	function insertLandmark() {
-		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askDelete !== null || askMerge !== null) return;
+		if (!editMode || saving || editingId !== null || editingPoint || askReplace !== null || askWide !== null || askDelete !== null || askMerge !== null) return;
 		const set = tierSets[tierSetIndex];
 		const lane = pointTiers.find((t) => t.item === editLane);
 		if (!set || !lane) {
@@ -2288,6 +2688,7 @@
 			return;
 		}
 		saveNote = null;
+		keepCursorInView();
 		const ref = { source: set.source, item: lane.item, index: nextInsertIndex(edits, set.source, lane.item) };
 		edits = insertPoint(edits, ref, cursorSample / rate, '?');
 		selectedRef = null;
@@ -2298,7 +2699,7 @@
 	}
 
 	function canDeleteNow(): boolean {
-		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askDelete === null && askMerge === null && askConflict === null;
+		return editMode && !saving && editingId === null && !editingPoint && askReplace === null && askWide === null && askDelete === null && askMerge === null && askConflict === null;
 	}
 
 	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
@@ -2654,6 +3055,8 @@
 	function seek(sample: number, live = false) {
 		cursorSample = sample;
 		if (!selected) return;
+		// No track reads the slice: nothing is asked for (and a track shown later asks, see below).
+		if (!needsSlice(shown)) return;
 
 		// The window must lie entirely inside the signal. Within half a window
 		// of either end there is simply no spectrum - the Motif xkl declined
@@ -2673,6 +3076,25 @@
 		const wait = live ? Math.max(0, LIVE_SLICE_MS - (performance.now() - lastSliceAt)) : 120;
 		sliceTimer = setTimeout(() => requestSlice(sample), wait);
 	}
+
+	// Hiding the last track that reads the slice drops what was asked for and was not yet answered, and what had been
+	// answered, which would be stale when it is shown again; showing one asks for the instant the cursor is on.
+	$effect(() => {
+		const need = needsSlice(shown);
+		untrack(() => {
+			if (need) {
+				if (cursorSample !== null) seek(cursorSample);
+				return;
+			}
+			if (sliceTimer !== null) clearTimeout(sliceTimer);
+			sliceToken++;
+			slice = null;
+			dftSlice = null;
+			smoothedSlice = null;
+			lpcSlice = null;
+			sliceNote = null;
+		});
+	});
 
 	async function requestSlice(sample: number) {
 		if (!selected) return;
@@ -2731,7 +3153,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeydown} onbeforeunload={warnBeforeLeaving} />
+<svelte:window onkeydown={onKeydown} onbeforeunload={warnBeforeLeaving} onresize={() => labelPopup && popupTick++} onscrollcapture={() => labelPopup && popupTick++} oncontextmenu={onContextMenu} />
 
 <main>
 	<header>
@@ -2752,11 +3174,13 @@
 			{sampleToSeconds(timeline, timeline.totalSamples).toFixed(2)} s ·
 			{timeline.samplesPerPixel.toFixed(1)} samples/px
 		</span>
-		<button class="help" type="button" onclick={() => (helpOpen = true)}>? keys</button>
+		<TracksMenu {shown} reasons={trackReasons} bind:open={tracksMenuOpen} onToggle={(t) => (shown = toggleTrack(shown, t))} onPreset={(tracks) => (shown = new Set(tracks))} />
+		<button class="help xk-button xk-small" type="button" onclick={() => (helpOpen = true)}>? keys</button>
 		<ThemeToggle mode={themeMode} onChange={setTheme} />
 	</header>
 
 	{#if error}<p class="error">{error}</p>{/if}
+	{#if keyMessage}<p class="hint" role="status" data-key-message>{keyMessage}</p>{/if}
 
 	{#if selected}
 		<!-- One wheel handler for the whole stack: every lane shows the same
@@ -2771,7 +3195,7 @@
 
 		     One wheel and one click handler for the whole grid, since every
 		     panel shows the same instant. -->
-		<div class="workspace" onwheel={onWheel} onclick={onLaneClick} role="presentation">
+		<div class="workspace" class:single={!hasFrequencyColumn(shown)} onwheel={onWheel} onclick={onLaneClick} role="presentation">
 			<div class="lanes">
 					<WaveformLane
 					bind:this={waveform}
@@ -2789,17 +3213,19 @@
 					{selectionEnd}
 				/>
 
-				<SpectrogramLane
-					item={selected}
-					{timeline}
-					width={laneWidth}
-					{cursorSample}
-					endSample={intervalEnd ? otherOf(intervalEnd) : null}
-					gutter="{GUTTER_PX}px"
-					themeKey={drawKey}
-					rangeDb={gramRangeDb}
-					windowMs={gramWindowMs}
-				/>
+				{#if shown.has('spectrogram')}
+					<SpectrogramLane
+						item={selected}
+						{timeline}
+						width={laneWidth}
+						{cursorSample}
+						endSample={intervalEnd ? otherOf(intervalEnd) : null}
+						gutter="{GUTTER_PX}px"
+						themeKey={drawKey}
+						rangeDb={gramRangeDb}
+						windowMs={gramWindowMs}
+					/>
+				{/if}
 
 				<TimeLane
 					{timeline}
@@ -2809,114 +3235,82 @@
 					gutter="{GUTTER_PX}px"
 				/>
 
-				<TraceLane
-					name="energy"
-					layer={energyLayer}
-					{timeline}
-					width={laneWidth}
-					{cursorSample}
-					endSample={intervalEnd ? otherOf(intervalEnd) : null}
-					gutter="{GUTTER_PX}px"
-					unit="dB"
-					themeKey={drawKey}
-					note={energyLayer ? null : 'No energy layer.'}
-				/>
+				{#if shown.has('energy')}
+					<TraceLane
+						name="energy"
+						layer={energyLayer}
+						{timeline}
+						width={laneWidth}
+						{cursorSample}
+						endSample={intervalEnd ? otherOf(intervalEnd) : null}
+						gutter="{GUTTER_PX}px"
+						unit="dB"
+						themeKey={drawKey}
+						note={energyLayer ? null : 'No energy layer.'}
+					/>
+				{/if}
 
-				<!-- gapBelow={0}: 0 Hz is UNVOICED, a reading and not a hole.
-				     Drawn as a pitch it would sit on the floor of the lane;
-				     drawn through, it would connect the pitch before a silence
-				     to the pitch after and invent a glide nobody spoke. The
-				     line has to break. -->
-				<TraceLane
-					name="f0"
-					layer={f0Layer}
-					{timeline}
-					width={laneWidth}
-					{cursorSample}
-					endSample={intervalEnd ? otherOf(intervalEnd) : null}
-					gutter="{GUTTER_PX}px"
-					unit="Hz"
-					gapBelow={0}
-					themeKey={drawKey}
-					note={f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
-				/>
+				{#if shown.has('f0')}
+					<!-- gapBelow={0}: 0 Hz is UNVOICED, a reading and not a hole.
+					     Drawn as a pitch it would sit on the floor of the lane;
+					     drawn through, it would connect the pitch before a silence
+					     to the pitch after and invent a glide nobody spoke. The
+					     line has to break. -->
+					<TraceLane
+						name="f0"
+						layer={f0Layer}
+						{timeline}
+						width={laneWidth}
+						{cursorSample}
+						endSample={intervalEnd ? otherOf(intervalEnd) : null}
+						gutter="{GUTTER_PX}px"
+						unit="Hz"
+						gapBelow={0}
+						themeKey={drawKey}
+						note={f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
+					/>
+				{/if}
 
 				<!-- Placeholder: labels read from the Praat sidecars for
 				     display only. Nothing here mints an identifier - that is
 				     the importer's decision (O1), and W8 records that ids
 				     cannot be retrofitted. -->
-				{#if labelTiers.length || pointTiers.length}
-					<div class="toolbar" role="toolbar" aria-label="Editing annotations">
-						<button
-							type="button"
-							class="mode"
-							aria-pressed={editMode}
-							disabled={saving || (!editMode && setReadOnly !== '')}
-							title={editMode
-								? 'Back to viewing: nothing can be changed by accident'
-								: setReadOnly
-									? `This annotation cannot be edited: ${setReadOnly}`
-									: 'Edit the labels and boundaries of one lane'}
-							onclick={() => setEditMode(!editMode)}
-						>
-							{editMode ? 'Editing' : 'Viewing'}
-						</button>
-						<span class="group" role="group" aria-label="History">
-							<button type="button" onclick={() => undoLabel(false)} disabled={saving || !canUndo(edits)} title="Undo (Ctrl+Z)">Undo</button>
-							<button type="button" onclick={() => undoLabel(true)} disabled={saving || !canRedo(edits)} title="Redo (Ctrl+Shift+Z)">Redo</button>
-						</span>
-						<span class="group" role="group" aria-label="Make">
-							<span class="tool" title={tool.insert.title}><button type="button" class="insert" onclick={insertHere} disabled={saving || !tool.insert.enabled} title={tool.insert.title}>Insert</button></span>
-							<span class="tool" title={tool.merge.title}><button type="button" onclick={mergeSelected} disabled={saving || !tool.merge.enabled} title={tool.merge.title}>Merge</button></span>
-						</span>
-						<span class="group" role="group" aria-label="Clipboard and remove">
-							<span class="tool" title={tool.cut.title}><button type="button" onclick={cutSelected} disabled={saving || !tool.cut.enabled} title={tool.cut.title}>Cut</button></span>
-							<span class="tool" title={tool.copy.title}><button type="button" onclick={copySelected} disabled={!tool.copy.enabled} title={tool.copy.title}>Copy</button></span>
-							<span class="tool" title={tool.paste.title}><button type="button" onclick={pasteHere} disabled={saving || !tool.paste.enabled} title={tool.paste.title}>Paste</button></span>
-							<span class="tool" title={tool.del.title}><button type="button" class="delete" onclick={deleteSelected} disabled={saving || !tool.del.enabled} title={tool.del.title}>Delete</button></span>
-						</span>
-						<span class="group" role="group" aria-label="Review">
-							<button type="button" class="find" aria-pressed={searchOpen} onclick={() => (searchOpen ? closeSearch() : openSearch())} title="Find in the labels (Ctrl+F)">Find</button>
-							{#if nestingPairs > 0}
-								<button type="button" class="nesting" class:warn={nestingIssues.length > 0} aria-pressed={nestingOpen} onclick={() => (nestingOpen ? closeNesting() : openNesting())} title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it (F8: next)">Nesting{nestingIssues.length > 0 ? `: ${nestingIssues.length}` : ''}</button>
-							{/if}
-						</span>
-						<span class="status" role="status" class:failed={saveNote?.failed}>
-							{#if editMode && editLane !== null}
-								<span class="lane">Editing {laneName(editLane)}</span> ·
-							{/if}
-							{#if dirty}
-								<strong>{editCount(edits)} unsaved {editCount(edits) === 1 ? 'edit' : 'edits'}</strong>
-							{:else}
-								No changes
-							{/if}
-							{#if autosave.enabled}
-								· <span title="Saves {autosave.seconds} s after the last change, where it was already settled how to save this recording">autosave on</span>
-							{/if}
-							{#if settingsError}
-								· <span class="outside" title={settingsError}>settings file not used</span>
-							{/if}
-							{#if unreadable.length}
-								· <span class="outside" title="The schema's contain rules number {unreadable.map((i) => i + 1).join(', ')}">
-									{unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read
-								</span>
-							{/if}
-							{#if outside.length}
-								·
-								<span
-									class="outside"
-									title={outside
-										.slice(0, 8)
-										.map((v) => `${v.lane} "${v.item.label}" at ${(v.item.start * 1000).toFixed(0)} ms ${v.reason}`)
-										.join('\n')}
-								>
-									{outside.length} outside {outside.length === 1 ? 'its' : 'their'} parent lane
-								</span>
-							{/if}
-							{#if saveNote}· <span class="note">{saveNote.text}</span>{/if}
-						</span>
-						<button type="button" class="save" onclick={() => void saveEdits()} disabled={saving || !dirty} title="Save (Ctrl+S)">Save</button>
-					</div>
+				{#if (labelTiers.length || pointTiers.length) && (shown.has('annotations') || dirty)}
+					<EditToolbar
+						{editMode}
+						readOnly={setReadOnly}
+						{saving}
+						canUndo={canUndo(edits)}
+						canRedo={canRedo(edits)}
+						tools={tool}
+						{dirty}
+						editCount={editCount(edits)}
+						{saveNote}
+						{autosave}
+						laneName={editMode && editLane !== null ? (laneName(editLane) ?? null) : null}
+						findOpen={searchOpen}
+						{nestingOpen}
+						{nestingPairs}
+						nestingCount={nestingIssues.length}
+						outside={outside.map((v) => ({ lane: v.lane, label: v.item.label, ms: v.item.start * 1000, reason: v.reason }))}
+						unreadable={unreadable.map((i) => i + 1)}
+						{settingsError}
+						bind:popupOpen={toolbarPopupOpen}
+						onMode={setEditMode}
+						onUndo={() => undoLabel(false)}
+						onRedo={() => undoLabel(true)}
+						onLabel={editSelected}
+						onInsert={insertHere}
+						onMerge={mergeSelected}
+						onCut={cutSelected}
+						onCopy={copySelected}
+						onPaste={pasteHere}
+						onDelete={deleteSelected}
+						onFind={() => (searchOpen ? closeSearch() : openSearch())}
+						onNesting={() => (nestingOpen ? closeNesting() : openNesting())}
+						onSave={() => void saveEdits()}
+						onGoTo={(i) => goToOutside(outside[i])}
+					/>
 					{#if nestingOpen && nestingPairs > 0}
 						<CheckBar
 							label="Nesting"
@@ -2934,6 +3328,8 @@
 							bind:query
 							bind:zoom={searchZoom}
 							bind:replacement
+							bind:scope={replaceScope}
+							annotations={tierSets.length}
 							editing={editMode}
 							onReplace={replaceOne}
 							onReplaceAll={replaceAll}
@@ -2953,150 +3349,154 @@
 				     once, and the waveform, the spectrogram and the spectrum
 				     are what the page is FOR - so the annotation stack is the
 				     part that gives way. -->
-				<div class="tiers" data-tier-scroll>
-				{#if labelTiers.length}
-					<div class="tier-group">
-						{#each labelTiers as tier, i (tier.name)}
-							<TierLane
-								name={tier.name}
-								intervals={shownIntervals(tier)}
-								{timeline}
-								{cursorSample}
-								endSample={intervalEnd ? otherOf(intervalEnd) : null}
-								gutter="{GUTTER_PX}px"
-								flushTop={i > 0}
-								flushBottom={i < labelTiers.length - 1}
-								active={steppingTier === tier.name}
-								canStepBack={canStep(tier.name, -1)}
-								canStepForward={canStep(tier.name, 1)}
-								onStep={(d) => stepTier(tier.name, d)}
-								onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
-								onSelect={(iv) => {
-									activeTier = tier.name;
-									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
-									selectedRef = { item: tier.item, id: iv.id };
-									selectedPoint = null;
-									editingPoint = false;
-									if (editMode) chooseEditLane(tier.item);
-									seek(iv.start_sample);
-								}}
-								onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
-								editingId={shownIntervals(tier).some((x) => x.id === editingId) ? editingId : null}
-								onEdit={(iv) => {
-									activeTier = tier.name;
-									intervalEnd = { start: iv.start_sample, end: iv.end_sample };
-									selectedRef = { item: tier.item, id: iv.id };
-									requestEdit(tier.item, iv.id);
-								}}
-								onEditCommit={(iv, text) => commitLabel(iv.id, text)}
-								onEditCancel={cancelIntervalName}
-								onEditKeep={keepIntervalName}
-								onEditUnshown={intervalNameUnshown}
-								boundaries={shownBoundaries(tier)}
-								roomFor={roomOfBoundary(tier.item)}
-								onBoundaryDrag={(bd, sample, alone) => dragBoundary(tier.item, bd, sample, alone)}
-								locked={saving || editingId !== null}
-								editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
-								onChooseEdit={() => chooseEditLane(tier.item)}
-								onBoundaryMove={(bd, sample, alone) => moveTierBoundary(tier.item, bd.bound, sample, alone)}
-							/>
-						{/each}
-					</div>
-				{/if}
-
-				<!-- Every point tier of the selected level. These were counted
-				     and dropped, which showed two of the ten tiers in the
-				     richest LaMIT file - and the eight missing ones are the
-				     landmarks. -->
-				{#if pointTiers.length}
-					<div class="tier-group">
-						{#each pointTiers as tier, i (tier.name)}
-							<PointLane
-								name={tier.name}
-								points={tier.points}
-								{timeline}
-								width={laneWidth}
-								{cursorSample}
-								endSample={intervalEnd ? otherOf(intervalEnd) : null}
-								gutter="{GUTTER_PX}px"
-								themeKey={drawKey}
-								onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
-								flushTop={i > 0}
-								flushBottom={i < pointTiers.length - 1}
-								active={steppingTier === tier.name}
-								canStepBack={canStep(tier.name, -1)}
-								canStepForward={canStep(tier.name, 1)}
-								onStep={(d) => stepTier(tier.name, d)}
-								onSelect={(sample) => {
-									activeTier = tier.name;
-									selectLandmark(tier, sample);
-									seek(sample);
-								}}
-								onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}
-								editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
-								onChooseEdit={() => chooseEditLane(tier.item)}
-								selection={editLane === tier.item ? landmarkSelection(tier) : null}
-								editingLabel={editingPoint && selectedPoint?.item === tier.item}
-								onPointMove={(sample) => selectedPoint && moveLandmark(selectedPoint.item, selectedPoint.index, sample)}
-								onPointDrag={(sample) => {
-									if (sample === null) return restoreCursor();
-									holdCursor();
-									seek(sample, true);
-								}}
-								onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
-								onEditCancel={cancelLandmarkLabel}
-								onEditKeep={keepLandmarkLabel}
-								onEditUnshown={landmarkLabelUnshown}
-							/>
-						{/each}
-					</div>
-				{/if}
-
-				</div>
-
-				{#if tiersError}
-					<p class="hint problem" role="alert">
-						The annotations of this recording could not be read: {tiersError}
-						<button type="button" onclick={() => selected && void loadTiers(selected)}>Try again</button>
-					</p>
-				{:else if selected && tiersLoaded && tierSets.length === 0 && !canCreate}
-					<p class="hint" role="note">This recording has no annotation, and annotations cannot be made here: the hosted corpus is read-only.</p>
-				{:else if selected && tiersLoaded && (tierSets.length === 0 || newOpen)}
-					<NewAnnotation
-						schemas={schemasList}
-						recording={recordingName(selected)}
-						taken={tierSets.map((x) => x.variant)}
-						busy={creating}
-						error={createError ?? schemasError}
-						hasAnnotation={tierSets.length > 0}
-						onCreate={makeAnnotation}
-						onCancel={tierSets.length > 0 ? () => ((newOpen = false), (createError = null)) : null}
-					/>
-				{/if}
-				{#if setReadOnly}
-					<p class="hint readonly" role="note">Read-only: {setReadOnly}.</p>
-				{/if}
-				{#if tierSets[tierSetIndex]?.notes}
-					<details class="hint import-notes">
-						<summary>The import of this annotation changed some of it</summary>
-						<p>{tierSets[tierSetIndex].notes}</p>
-					</details>
-				{/if}
-				{#if tierSets.length > 1}
-					<p class="hint">
-						{tierSets.length} annotation levels ·
-						<select bind:value={tierSetIndex}>
-							{#each tierSets as set, i (set.source)}
-								<option value={i}>{set.variant || set.source}{set.read_only ? ' (read-only)' : ''}</option>
+				{#if shown.has('annotations')}
+					<div class="tiers" data-tier-scroll data-track="annotations">
+					{#if labelTiers.length}
+						<div class="tier-group">
+							{#each labelTiers as tier, i (tier.name)}
+								<TierLane
+									name={tier.name}
+									intervals={shownIntervals(tier)}
+									{timeline}
+									{cursorSample}
+									endSample={intervalEnd ? otherOf(intervalEnd) : null}
+									gutter="{GUTTER_PX}px"
+									flushTop={i > 0}
+									flushBottom={i < labelTiers.length - 1}
+									active={steppingTier === tier.name}
+									canStepBack={canStep(tier.name, -1)}
+									canStepForward={canStep(tier.name, 1)}
+									onStep={(d) => stepTier(tier.name, d)}
+									onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
+									onContext={(iv) => labelIntervalByMouse(tier, iv)}
+									onSelect={(iv) => {
+										activeTier = tier.name;
+										intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+										selectedRef = { item: tier.item, id: iv.id };
+										selectedPoint = null;
+										editingPoint = false;
+										if (editMode) chooseEditLane(tier.item);
+										seek(iv.start_sample);
+									}}
+									onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}
+									hotSample={labelPopup?.lane === tier.name ? Math.max(labelPopup.sample, Math.ceil(timeline.viewStartSample)) : null}
+									onEdit={(iv) => {
+										activeTier = tier.name;
+										intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+										selectedRef = { item: tier.item, id: iv.id };
+										requestEdit(tier.item, iv.id);
+									}}
+									onEditCommit={(iv, text) => commitLabel(iv.id, text)}
+									onEditCancel={cancelIntervalName}
+									onEditKeep={keepIntervalName}
+									onEditUnshown={intervalNameUnshown}
+									boundaries={shownBoundaries(tier)}
+									roomFor={roomOfBoundary(tier.item)}
+									onBoundaryDrag={(bd, sample, alone) => dragBoundary(tier.item, bd, sample, alone)}
+									locked={saving || editingId !== null}
+									editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
+									onChooseEdit={() => chooseEditLane(tier.item)}
+									onBoundaryMove={(bd, sample, alone) => moveTierBoundary(tier.item, bd.bound, sample, alone)}
+								/>
 							{/each}
-						</select>
-						· {labelTiers.length + pointTiers.length} tiers
-					</p>
-				{/if}
-				{#if tierSets.length > 0 && !newOpen && !setReadOnly && canCreate}
-					<p class="hint">
-						<button type="button" class="new-annotation" onclick={() => (newOpen = true)} title="Make another annotation of this recording from a schema">New annotation…</button>
-					</p>
+						</div>
+					{/if}
+
+					<!-- Every point tier of the selected level. These were counted
+					     and dropped, which showed two of the ten tiers in the
+					     richest LaMIT file - and the eight missing ones are the
+					     landmarks. -->
+					{#if pointTiers.length}
+						<div class="tier-group">
+							{#each pointTiers as tier, i (tier.name)}
+								<PointLane
+									name={tier.name}
+									points={tier.points}
+									{timeline}
+									width={laneWidth}
+									{cursorSample}
+									endSample={intervalEnd ? otherOf(intervalEnd) : null}
+									gutter="{GUTTER_PX}px"
+									themeKey={drawKey}
+									onMenu={editMode ? (x, y) => openLaneMenu(tier.name, x, y) : null}
+									flushTop={i > 0}
+									flushBottom={i < pointTiers.length - 1}
+									active={steppingTier === tier.name}
+									canStepBack={canStep(tier.name, -1)}
+									canStepForward={canStep(tier.name, 1)}
+									onStep={(d) => stepTier(tier.name, d)}
+									onContext={(sample) => labelLandmarkByMouse(tier, sample)}
+									onSelect={(sample) => {
+										activeTier = tier.name;
+										selectLandmark(tier, sample);
+										seek(sample);
+									}}
+									onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}
+									editState={!editMode ? 'off' : editLane === tier.item ? 'editing' : 'choose'}
+									onChooseEdit={() => chooseEditLane(tier.item)}
+									selection={editLane === tier.item ? landmarkSelection(tier) : null}
+									hotSample={labelPopup?.lane === tier.name ? Math.max(labelPopup.sample, Math.ceil(timeline.viewStartSample)) : null}
+									onPointMove={(sample) => selectedPoint && moveLandmark(selectedPoint.item, selectedPoint.index, sample)}
+									onPointDrag={(sample) => {
+										if (sample === null) return restoreCursor();
+										holdCursor();
+										seek(sample, true);
+									}}
+									onEditCommit={(text) => selectedPoint && commitLandmarkLabel(selectedPoint.item, selectedPoint.index, text)}
+									onEditCancel={cancelLandmarkLabel}
+									onEditKeep={keepLandmarkLabel}
+									onEditUnshown={landmarkLabelUnshown}
+								/>
+							{/each}
+						</div>
+					{/if}
+
+					</div>
+
+					{#if tiersError}
+						<p class="hint problem" role="alert">
+							The annotations of this recording could not be read: {tiersError}
+							<button type="button" onclick={() => selected && void loadTiers(selected)}>Try again</button>
+						</p>
+					{:else if selected && tiersLoaded && tierSets.length === 0 && !canCreate}
+						<p class="hint" role="note">This recording has no annotation, and annotations cannot be made here: the hosted corpus is read-only.</p>
+					{:else if selected && tiersLoaded && (tierSets.length === 0 || newOpen)}
+						<NewAnnotation
+							schemas={schemasList}
+							recording={recordingName(selected)}
+							taken={tierSets.map((x) => x.variant)}
+							busy={creating}
+							error={createError ?? schemasError}
+							hasAnnotation={tierSets.length > 0}
+							onCreate={makeAnnotation}
+							onCancel={tierSets.length > 0 ? () => ((newOpen = false), (createError = null)) : null}
+						/>
+					{/if}
+					{#if setReadOnly}
+						<p class="hint readonly" role="note">Read-only: {setReadOnly}.</p>
+					{/if}
+					{#if tierSets[tierSetIndex]?.notes}
+						<details class="hint import-notes">
+							<summary>The import of this annotation changed some of it</summary>
+							<p>{tierSets[tierSetIndex].notes}</p>
+						</details>
+					{/if}
+					{#if tierSets.length > 1}
+						<p class="hint">
+							{tierSets.length} annotation levels ·
+							<select bind:value={tierSetIndex}>
+								{#each tierSets as set, i (set.source)}
+									<option value={i}>{set.variant || set.source}{set.read_only ? ' (read-only)' : ''}</option>
+								{/each}
+							</select>
+							· {labelTiers.length + pointTiers.length} tiers
+						</p>
+					{/if}
+					{#if tierSets.length > 0 && !newOpen && !setReadOnly && canCreate}
+						<p class="hint">
+							<button type="button" class="new-annotation" onclick={() => (newOpen = true)} title="Make another annotation of this recording from a schema">New annotation…</button>
+						</p>
+					{/if}
 				{/if}
 
 				<!-- The readings moved to the right column, above the plot they
@@ -3110,63 +3510,93 @@
 				{/if}
 			</div>
 
-			<div class="lanes">
-				<!-- Above the plot, not below the waveform. These numbers ARE
-				     the peaks the plot marks - same array, same order, F1..Fn -
-				     so reading a label and finding its arrow should not cost a
-				     glance across the page. -->
-				<!-- Always rendered, never {#if slice}. Vanishing was the
-				     largest jump of all: within half a window of either end
-				     there is no slice, so moving the cursor there removed the
-				     lane and pulled the whole plot up the page. -->
-				<FormantLane
-					f0Hz={slice ? slice.f0_hz : null}
-					peaks={slice?.peaks ?? []}
-					rmsDb={slice?.rms_db ?? null}
-					representation={slice?._manifest.representation ?? null}
-					note={sliceNote}
-					gutter="{GUTTER_PX}px"
-				/>
+			{#if hasFrequencyColumn(shown)}
+				<div class="lanes">
+					{#if shown.has('formants')}
+						<!-- Above the plot, not below the waveform. These numbers ARE
+						     the peaks the plot marks - same array, same order, F1..Fn -
+						     so reading a label and finding its arrow should not cost a
+						     glance across the page. -->
+						<!-- Always rendered, never {#if slice}. Vanishing was the
+						     largest jump of all: within half a window of either end
+						     there is no slice, so moving the cursor there removed the
+						     lane and pulled the whole plot up the page. -->
+						<FormantLane
+							f0Hz={slice ? slice.f0_hz : null}
+							peaks={slice?.peaks ?? []}
+							rmsDb={slice?.rms_db ?? null}
+							representation={slice?._manifest.representation ?? null}
+							note={sliceNote}
+							gutter="{GUTTER_PX}px"
+						/>
+					{/if}
 
-				<SpectrumLane
-					dft={dftSlice?.spectrum ?? null}
-					smoothed={smoothedSlice?.spectrum ?? null}
-					lpc={lpcSlice?.spectrum ?? null}
-					showSmoothed={envelopeShown.smoothed}
-					showLpc={envelopeShown.lpc}
-					onToggle={(which, on) => {
-						// Two switches in, one mode out - through the same
-						// mapping the flags came from, so the boxes and the
-						// fetch can never disagree about what is on screen.
-						mode = envelopeMode(
-							which === 'smoothed' ? on : envelopeShown.smoothed,
-							which === 'lpc' ? on : envelopeShown.lpc
-						);
-						refreshSlice();
-					}}
-					annotations={sliceCaptions}
-					lpcCoefficients={lpcSlice ? lpcCoefficients : 0}
-					peaksOn={lpcSlice ? 'lpc' : smoothedSlice ? 'smoothed' : 'none'}
-					peaks={mode === 'none' ? [] : (slice?.peaks ?? [])}
-					f0Hz={slice?.f0_hz ?? 0}
-					sampleRate={timeline.sampleRate}
-					windowMs={SLICE_WINDOW_MS}
-					gutter="{GUTTER_PX}px"
-					themeKey={drawKey}
-					note={dftSlice ? null : (sliceNote ?? 'Click a lane to analyse that instant.')}
-				/>
+					{#if shown.has('slice')}
+						<SpectrumLane
+							dft={dftSlice?.spectrum ?? null}
+							smoothed={smoothedSlice?.spectrum ?? null}
+							lpc={lpcSlice?.spectrum ?? null}
+							showSmoothed={envelopeShown.smoothed}
+							showLpc={envelopeShown.lpc}
+							onToggle={(which, on) => {
+								// Two switches in, one mode out - through the same
+								// mapping the flags came from, so the boxes and the
+								// fetch can never disagree about what is on screen.
+								mode = envelopeMode(
+									which === 'smoothed' ? on : envelopeShown.smoothed,
+									which === 'lpc' ? on : envelopeShown.lpc
+								);
+								refreshSlice();
+							}}
+							annotations={sliceCaptions}
+							lpcCoefficients={lpcSlice ? lpcCoefficients : 0}
+							peaksOn={lpcSlice ? 'lpc' : smoothedSlice ? 'smoothed' : 'none'}
+							peaks={mode === 'none' ? [] : (slice?.peaks ?? [])}
+							f0Hz={slice?.f0_hz ?? 0}
+							sampleRate={timeline.sampleRate}
+							windowMs={SLICE_WINDOW_MS}
+							gutter="{GUTTER_PX}px"
+							themeKey={drawKey}
+							note={dftSlice ? null : (sliceNote ?? 'Click a lane to analyse that instant.')}
+						/>
+					{/if}
 
-				<DetailLane
-					{decoded}
-					sampleRate={timeline.sampleRate}
-					totalSamples={timeline.totalSamples}
-					{cursorSample}
-					windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
-					gutter="{GUTTER_PX}px"
-					themeKey={drawKey}
-				/>
-			</div>
+					{#if shown.has('detail')}
+						<DetailLane
+							{decoded}
+							sampleRate={timeline.sampleRate}
+							totalSamples={timeline.totalSamples}
+							{cursorSample}
+							windowSamples={Math.round((SLICE_WINDOW_MS * timeline.sampleRate) / 1000)}
+							gutter="{GUTTER_PX}px"
+							themeKey={drawKey}
+						/>
+					{/if}
+				</div>
+			{/if}
 		</div>
+	{/if}
+
+	<!-- The name of what Insert just made, above the lane being edited, pointing at the cursor in it. -->
+	{#if labelPopup && popupAnchor}
+		{#key `${labelPopup.lane}:${labelPopup.sample}`}
+			<LabelPopup
+				title={labelPopup.title}
+				at="{sampleToMs(timeline, labelPopup.sample).toFixed(0)} ms"
+				what={labelPopup.what}
+				text={labelPopup.text}
+				fresh={labelPopup.fresh}
+				anchor={popupAnchor}
+				time={labelPopup.time}
+				linked={labelPopup.linked}
+				target={labelPopup.target}
+				timeProblemOf={(ms, alone, t) => timeProblemFor(ms, alone, t as PopupTarget)}
+				problemOf={(text, t) => ((t as PopupTarget).kind === 'interval' ? intervalLabelProblem(text) : labelProblem(text))}
+				onCommit={(text, move, t) => commitPopup(text, move, t as PopupTarget)}
+				onCancel={(t) => ((t as PopupTarget).kind === 'interval' ? cancelIntervalName() : cancelLandmarkLabel())}
+				onKeep={(t) => ((t as PopupTarget).kind === 'interval' ? keepIntervalName() : keepLandmarkLabel())}
+			/>
+		{/key}
 	{/if}
 </main>
 
@@ -3204,44 +3634,32 @@
 	ruleNotice={laneDialog?.mode === 'properties' ? rulesNaming(tierSets[tierSetIndex]?.rules, laneDialog.name ?? '') : []}
 	error={laneError}
 	busy={laneBusy}
-	onSubmit={async (r) => {
+	onSubmit={(r) => {
 		const d = laneDialog;
 		if (!d) return;
-		let done: boolean;
-		if (d.mode === 'add') {
-			done = await runLaneOp({ op: 'add', name: r.name, kind: r.kind, ...(r.before ? { before: r.before } : {}), ...(r.role ? { role: r.role } : {}), ...(r.modifies ? { modifies: r.modifies } : {}) });
-			// asked first: only with the box ticked does the schema get the lane too, before the schema's own lane that this one goes before
-			if (done && r.inSchema) {
-				const at = currentSchema?.lanes.some((l) => l.name === r.before) ? r.before : '';
-				// the lane is in the annotation whatever the schema says, so the dialog closes either way (a retry would add it twice);
-				// the status line says whether the schema took it
-				await runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `The lane ${r.name} is in the annotation; the schema was not changed: ` });
-			}
-		} else {
-			const own = d.name ?? '';
-			const renamed = r.name !== own;
-			done = renamed ? await runLaneOp({ op: 'rename', name: own, new_name: r.name }) : true;
-			// the lane has its new name now, whatever happens next: a retry is of the relations, not of the rename
-			if (done && renamed) laneDialog = { mode: 'properties', name: r.name };
-			// asked first: the schema's file follows the rename only with the box ticked, and then carries the lane's relations along
-			let followed = false;
-			if (done && renamed && r.inSchema) {
-				done = await runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `${own} is renamed ${r.name} in the annotation; the schema was not changed: ` });
-				followed = done;
-				// the annotation has its new name, so the dialog does not stay on a rename it cannot repeat: the status line says what is where
-				if (!done) laneDialog = null;
-			}
-			if (done && r.relations) {
-				// a lane with a new name has no entries under it in the schema unless the rename was followed into it: everything it
-				// is given is written for the new name
-				const before = renamed && !followed ? noRelations() : relationsOf(currentSchema, r.name);
-				done = await runSchemaEdits(r.name, relationEdits(r.name, before, r.relations));
-			}
+		// a rename is always asked about first, and says that it may break existing annotations
+		if (d.mode === 'properties' && r.name !== (d.name ?? '')) {
+			askRename = { r, from: d.name ?? '' };
+			return;
 		}
-		if (done) laneDialog = null;
+		void submitLane(r);
 	}}
 	onOpenFile={() => void openSchemaInEditor()}
 	onClose={() => ((laneDialog = null), (laneError = null))}
+/>
+<ChoiceDialog
+	open={askRename !== null}
+	title={askRename ? renameLaneQuestion(askRename.from, askRename.r.name, askRename.r.inSchema ? (currentSchema?.name ?? null) : null).title : ''}
+	body={askRename ? renameLaneQuestion(askRename.from, askRename.r.name, askRename.r.inSchema ? (currentSchema?.name ?? null) : null).body : ''}
+	cancelPrimary
+	note="Cancel keeps the name."
+	choices={[{ value: 'rename', label: 'Rename the lane', hint: 'Saved at once; the annotation as it was is kept in its history.' }]}
+	onChoose={(v) => {
+		const a = askRename;
+		askRename = null;
+		if (v === 'rename' && a) void submitLane(a.r);
+	}}
+	onClose={() => (askRename = null)}
 />
 <ChoiceDialog
 	open={askLaneDelete !== null}
@@ -3293,6 +3711,21 @@
 		else askReplace = null;
 	}}
 	onClose={() => (askReplace = null)}
+/>
+<ChoiceDialog
+	open={askWide !== null}
+	title={askWide ? `Replace in ${askWide.changes.length} ${askWide.changes.length === 1 ? 'label' : 'labels'}${wideSummary(askWide).length > 1 ? `, in ${wideSummary(askWide).length} annotations` : ''}?` : ''}
+	body={askWide ? widePrompt(askWide) : ''}
+	choices={askWide
+		? [{ value: 'replace', label: `Replace in ${askWide.changes.length} ${askWide.changes.length === 1 ? 'label' : 'labels'}`, hint: 'One step: Undo puts them all back. Nothing is saved until you save.' }]
+		: []}
+	cancelPrimary
+	note="Cancel changes nothing."
+	onChoose={(v) => {
+		if (v === 'replace') doReplaceWide();
+		else askWide = null;
+	}}
+	onClose={() => (askWide = null)}
 />
 <ChoiceDialog
 	open={askDelete !== null}
@@ -3401,10 +3834,23 @@
 			gap: 0.5rem;
 		}
 	}
+	/* One row, every item centred on it (not on a text baseline: the select, the buttons and the wordmark differ in
+	   height). When the window is too narrow the items wrap as whole items, rather than being squeezed until a
+	   button's label breaks onto two lines. */
 	header {
 		display: flex;
-		align-items: baseline;
-		gap: 1rem;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+	}
+	header > :global(*) {
+		flex: none;
+	}
+	/* The recording's name gives way first: it may be a long path, and it is the one item that can be cut short. */
+	header > select {
+		flex: 1 1 12rem;
+		min-width: 0;
+		max-width: 42rem;
 	}
 	h1 {
 		display: flex;
@@ -3417,6 +3863,7 @@
 		user-select: none;
 	}
 	.meta {
+		white-space: nowrap;
 		color: var(--muted);
 		font-size: 0.8rem;
 		font-variant-numeric: tabular-nums;
@@ -3456,7 +3903,8 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	@media (min-width: 1100px) {
-		.workspace {
+		/* with no frequency track the time tracks take the whole width */
+		.workspace:not(.single) {
 			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 			align-items: start;
 		}
@@ -3480,74 +3928,6 @@
 		font-size: 0.85rem;
 	}
 	/* Above the lanes: the mode, undo and redo, save, and what is unsaved and which lane is being edited. */
-	.toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.4rem;
-		margin-bottom: 0.4rem;
-		color: var(--muted);
-		font-size: 0.85rem;
-	}
-	.toolbar strong {
-		color: var(--text);
-	}
-	/* a group of tools that act alike; a thin divider between groups */
-	.toolbar .group {
-		display: inline-flex;
-		gap: 0.3rem;
-		align-items: center;
-	}
-	/* the reason a dimmed tool is dimmed is on the span as well: a disabled button may not show its own tooltip */
-	.toolbar .tool {
-		display: inline-flex;
-	}
-	.toolbar .status {
-		flex: 1;
-		min-width: 12rem;
-	}
-	.toolbar .group + .group,
-	.toolbar button.mode + .group {
-		padding-left: 0.4rem;
-		border-left: 1px solid var(--border);
-	}
-	.toolbar button.save {
-		margin-left: auto;
-	}
-	.toolbar button.delete:not(:disabled) {
-		color: var(--danger);
-	}
-	.toolbar button {
-		padding: 0.1rem 0.7rem;
-		border: 1px solid var(--border);
-		border-radius: 4px;
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		cursor: pointer;
-	}
-	.toolbar button:disabled {
-		color: var(--faint);
-		cursor: default;
-	}
-	.toolbar button.mode[aria-pressed='true'] {
-		border: 2px solid var(--edited);
-		color: var(--edited);
-		font-weight: 700;
-		padding: calc(0.1rem - 1px) calc(0.7rem - 1px);
-	}
-	.toolbar .lane {
-		color: var(--edited);
-		font-weight: 700;
-	}
-	.toolbar .outside {
-		color: var(--danger);
-		text-decoration: underline dotted;
-		cursor: help;
-	}
-	.toolbar .status.failed .note {
-		color: var(--danger);
-	}
 	.hint kbd {
 		padding: 0.05rem 0.3rem;
 		border: 1px solid var(--border);
@@ -3556,19 +3936,5 @@
 		font: inherit;
 		font-family: var(--font-code);
 		font-size: 0.75rem;
-	}
-	.help {
-		background: var(--surface);
-		color: var(--muted);
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		padding: 0.25rem 0.6rem;
-		font: inherit;
-		font-size: 0.75rem;
-		cursor: pointer;
-	}
-	.help:hover {
-		background: var(--surface-hover);
-		color: var(--text);
 	}
 </style>

@@ -197,7 +197,7 @@
 	});
 </script>
 
-<div class="trace" style="height: {height}px">
+<div class="trace" data-track={name} style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">
 		<div class="line">
 			<span class="label">{name}:</span>

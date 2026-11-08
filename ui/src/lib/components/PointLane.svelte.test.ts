@@ -343,3 +343,38 @@ describe('PointLane editing', () => {
 		expect([log.unshown, log.cancels, log.keeps]).toEqual([1, 0, 0]);
 	});
 });
+
+describe('PointLane right-click', () => {
+	function withContext(onContext: ((sample: number) => void) | null) {
+		const calls: number[] = [];
+		mounted.push(mount(PointLane, { target: document.body, props: { name: 'LM', points, timeline: view, width: 800, onContext: onContext === null ? null : (s: number) => (calls.push(s), onContext(s)) } }));
+		flushSync();
+		const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+		// the canvas sits at the left edge of the page: clientX is x; 20 samples to a pixel, so the landmarks are at x 200 and 600
+		vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 40, width: 800, height: 40, x: 0, y: 0, toJSON() {} });
+		const right = (x: number) => {
+			const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x });
+			canvas.dispatchEvent(e);
+			return e.defaultPrevented;
+		};
+		return { calls, right };
+	}
+
+	it('asks to change the label of the landmark that was right-clicked, as its sample, and keeps the browser menu away', () => {
+		const v = withContext(() => {});
+		expect(v.right(200)).toBe(true);
+		expect(v.right(600)).toBe(true);
+		expect(v.calls).toEqual([4000, 12000]);
+	});
+	it('takes a click within a few pixels of a landmark for it, and not one away from every landmark', () => {
+		const v = withContext(() => {});
+		expect(v.right(203)).toBe(true);
+		expect(v.calls).toEqual([4000]);
+		expect(v.right(400)).toBe(false);
+		expect(v.calls).toEqual([4000]);
+	});
+	it('leaves the click to the page when there is no one to ask', () => {
+		const v = withContext(null);
+		expect(v.right(200)).toBe(false);
+	});
+});

@@ -11,7 +11,7 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-function show(over: { summary?: string; problem?: string | null; query?: Partial<Query>; editing?: boolean } = {}) {
+function show(over: { summary?: string; problem?: string | null; query?: Partial<Query>; editing?: boolean; annotations?: number } = {}) {
 	const calls = { steps: [] as number[], closed: 0, replace: 0, all: 0, del: 0, delAll: 0 };
 	const query: Query = $state({ ...noQuery(), ...over.query });
 	const props = {
@@ -22,6 +22,7 @@ function show(over: { summary?: string; problem?: string | null; query?: Partial
 		zoom: false,
 		editing: over.editing ?? false,
 		replacement: '',
+		annotations: over.annotations ?? 1,
 		onReplace: () => calls.replace++,
 		onReplaceAll: () => calls.all++,
 		onDelete: () => calls.del++,
@@ -179,5 +180,37 @@ describe('SearchBar replace', () => {
 		key('Enter');
 		expect(calls.steps).toEqual([1]);
 		expect(calls.replace).toBe(0);
+	});
+
+	describe('where Replace all works', () => {
+		const scope = () => document.querySelector<HTMLSelectElement>('select.scope')!;
+		const options = () => Array.from(scope().options).map((o) => o.value);
+
+		it('is the lane being edited unless chosen, and offers every lane of the annotation', () => {
+			show({ editing: true });
+			expect(scope().value).toBe('lane');
+			expect(options()).toEqual(['lane', 'annotation']);
+		});
+
+		it('offers all the annotations of the recording only when there are more than one, saying how many', () => {
+			show({ editing: true, annotations: 3 });
+			expect(options()).toEqual(['lane', 'annotation', 'recording']);
+			expect(Array.from(scope().options).at(-1)!.textContent).toContain('all 3 annotations');
+		});
+
+		it('the choice is on the button, and Replace all is still one button that asks the page', () => {
+			const { calls } = show({ editing: true, annotations: 2 });
+			scope().value = 'recording';
+			scope().dispatchEvent(new Event('change', { bubbles: true }));
+			flushSync();
+			expect(byTitle(/Replace in every match/).title).toContain('every annotation of this recording');
+			byTitle(/Replace in every match/).click();
+			expect(calls.all).toBe(1);
+		});
+
+		it('is unavailable while viewing, as replacing is', () => {
+			show({ editing: false });
+			expect(scope().disabled).toBe(true);
+		});
 	});
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { AnnotationSchema, NewAnnotation } from '../api/client';
 	import { allLanes, fileNameOf, lanesProblem, lanesToSend, variantProblem } from '../tiers/newannotation';
@@ -41,11 +42,17 @@
 	let typed = $state<string | null>(null);
 	let variant = $derived(typed ?? schema?.short_name ?? '');
 
-	// choosing a schema starts from all of its lanes, and a name of its own
+	// choosing a schema starts from all of its lanes, and a name of its own. What counts as choosing is a different
+	// schema (or one whose lanes changed), not a new object for the same one: the page reads the schemas again every
+	// few seconds, and each reading is new objects, which must not undo the lanes the person has just unticked.
+	let schemaKey = $derived(schema ? [schema.id, schema.revision, schema.hash ?? '', [...allLanes(schema)].join('\u0000')].join('|') : '');
 	$effect(() => {
-		ticked.clear();
-		if (schema) for (const name of allLanes(schema)) ticked.add(name);
-		typed = null;
+		void schemaKey;
+		untrack(() => {
+			ticked.clear();
+			if (schema) for (const name of allLanes(schema)) ticked.add(name);
+			typed = null;
+		});
 	});
 
 	let why = $derived(!schema ? 'There is no schema to make an annotation from.' : variantProblem(variant, taken) ?? lanesProblem(schema, ticked));

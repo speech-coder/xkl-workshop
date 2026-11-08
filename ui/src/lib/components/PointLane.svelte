@@ -54,9 +54,11 @@
 		onMenu = null,
 		selection = null,
 		editingLabel = false,
+		hotSample = null,
 		onPointMove = (_sample: number) => {},
 		onPointDrag = (_sample: number | null) => {},
 		onEditCommit = (_text: string) => {},
+		onContext = null,
 		onEditCancel = () => {},
 		onEditKeep = () => {},
 		onEditUnshown = () => {}
@@ -89,10 +91,14 @@
 		selection?: PointSel | null;
 		/** Its label is being typed over. */
 		editingLabel?: boolean;
+		/** Where the lane's label popup is pointing: a heavy line is drawn there, so the place named cannot be missed. */
+		hotSample?: number | null;
 		onPointMove?: (sample: number) => void;
 		/** Where the landmark is while it is held, and null when it is let go or the drag is dropped. */
 		onPointDrag?: (sample: number | null) => void;
 		onEditCommit?: (text: string) => void;
+		/** A right click on a landmark: the page changes its label. Away from one, or null: the click is left to the page. */
+		onContext?: ((sample: number) => void) | null;
 		/** Escape: the typing is dropped, and with it a landmark that was just added. */
 		onEditCancel?: () => void;
 		/** The field was left with nothing to change (the same text, or what cannot be a label): the landmark stays as it is. */
@@ -116,6 +122,7 @@
 		const data = points;
 		const cursor = cursorSample;
 		const end = endSample;
+		const hot = hotSample;
 		void themeKey;
 
 		const dpr = window.devicePixelRatio || 1;
@@ -175,6 +182,24 @@
 			const x = Math.round(sampleToX(t, cursor)) + 0.5;
 			g.strokeStyle = cursorColour;
 			g.lineWidth = 1;
+			g.beginPath();
+			g.moveTo(x, 0);
+			g.lineTo(x, height);
+			g.stroke();
+		}
+
+		// where the label popup points: a halo, then the line itself, in the colour of the lane being edited
+		if (hot !== null && editedColour) {
+			const x = Math.round(sampleToX(t, hot)) + 0.5;
+			g.globalAlpha = 0.28;
+			g.strokeStyle = editedColour;
+			g.lineWidth = 7;
+			g.beginPath();
+			g.moveTo(x, 0);
+			g.lineTo(x, height);
+			g.stroke();
+			g.globalAlpha = 1;
+			g.lineWidth = 3;
 			g.beginPath();
 			g.moveTo(x, 0);
 			g.lineTo(x, height);
@@ -422,6 +447,12 @@
 			bind:this={canvas}
 			onclick={onClick}
 			ondblclick={onDoubleClick}
+			oncontextmenu={(e) => {
+				const sample = onContext ? landmarkAt(e) : null;
+				if (sample === null || !onContext) return;
+				e.preventDefault();
+				onContext(sample);
+			}}
 			style="width: {width}px; height: {height}px"
 		></canvas>
 		{#if editState === 'editing' && selection}

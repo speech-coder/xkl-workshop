@@ -469,7 +469,7 @@ export async function createAnnotation(item: string, req: NewAnnotation): Promis
 export interface UserSettings {
 	autosave: { enabled: boolean; seconds: number };
 	/** 0 is not chosen: the shell's automatic zoom, the page's own font size. */
-	ui?: { zoom: number; font_size: number };
+	ui?: { zoom: number; font_size: number; /** Which tracks a new view shows; absent (an older server) is all of them. */ tracks?: string[] };
 }
 
 /** The preferences, or null when the server cannot say (an older server, or none: the defaults then). */

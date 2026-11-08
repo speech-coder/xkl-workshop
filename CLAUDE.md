@@ -26,6 +26,12 @@ reasoning is recorded.
   `d`/`s`/`l`/`L`, `n`/`N`, `<`/`>`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists
   them, and a test asserts the list and the dispatcher cannot disagree in
   either direction.
+- **Tracks you can choose** (W96, design 15): a Tracks menu in the header shows or hides the spectrogram, energy, F0,
+  annotations, formants, spectral slice and detail tracks (the waveform is always there); a hidden track asks the
+  service for nothing; `ui.tracks` in the settings file is the default. The page's buttons and menus share
+  `ui/src/lib/theme/controls.css`.
+- **The Edit/View toolbar** (W97, design 16): a command bar over a status strip, `EditToolbar.svelte`; tools that cannot act
+  are dimmed with their reason; the items outside their parent lane are a chip that opens a list.
 - **The spectral slice** draws the smoothed spectrum, the LPC envelope, or both
   at once, with the LPC order settable from 2 to 20 (W32).
 - **Energy and F0 contours**, each a line on the shared timeline with the value
@@ -35,12 +41,12 @@ reasoning is recorded.
   (W28).
 - **Levelled request logging** in both back ends (W29): the level filters
   requests, never startup, and a request's severity comes from the request.
-- **Annotation editing** (W55–W83), in Edit mode, one lane at a time (W60), every step undoable and saved
+- **Annotation editing** (W55–W83), in Edit mode, one lane at a time (W60; Replace all can reach more, W95), every step undoable and saved
   as a new revision of the annotation's JSON document (W87; the TextGrid is imported once and never written),
   with autosave optional (W65): edit a label (W57); move a boundary, with the others at the same instant (W59) or alone (W64); add and delete landmarks (W63, W74)
   and intervals (W73); intervals with no label (W75); **Insert** (which cuts an interval or adds a landmark, W74, W77–W78, W81, W86) and **Merge**;
-  **Copy, Paste and Cut** inside the app (W82–W83: Ctrl+C / Ctrl+V / Ctrl+X); find, replace and delete in
-  the labels (W70–W73, Ctrl+F). Rules come from the annotation schema in YAML (W55): containment (W62)
+  **Copy, Paste and Cut** inside the app (W82–W83: Ctrl+C / Ctrl+V / Ctrl+X); find, replace (in a lane, an
+  annotation or a whole recording, W95) and delete in the labels (W70–W73, Ctrl+F). Rules come from the annotation schema in YAML (W55): containment (W62)
   is enforced; nesting between lanes is listed, not enforced (W80); a boundary stops at a landmark it
   would strand (W79). Closing the desktop window with unsaved edits asks first (W61). `?` lists the keys.
 - **The desktop app** (Wails v3, `desktop/`; W51, W53): the real SPA in a native window with the `xkl-ws`

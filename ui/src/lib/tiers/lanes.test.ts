@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AnnotationSchema } from '../api/client';
-import { deleteLaneQuestion, laneNameProblem, laneTools, moveTarget, noRelations, relationEdits, relationsOf, rulesNaming, suggestions } from './lanes';
+import { deleteLaneQuestion, renameLaneQuestion, laneNameProblem, laneTools, moveTarget, noRelations, relationEdits, relationsOf, rulesNaming, suggestions } from './lanes';
 
 const schema: AnnotationSchema = {
 	id: 'x',
@@ -149,5 +149,18 @@ describe('how a lane relates to the others, as the schema’s file says', () => 
 			{ op: 'set_parent', lane: 'phones', parent: '' },
 			{ op: 'set_inside', lane: 'phones', others: [] }
 		]);
+	});
+});
+
+describe('the questions before a lane is deleted or renamed', () => {
+	it('say that it may break any existing annotation', () => {
+		expect(deleteLaneQuestion('words', 'interval', 3, 1).body).toMatch(/may break any existing annotation/);
+		expect(renameLaneQuestion('words', 'tokens', null).body).toMatch(/may break any existing annotation/);
+	});
+	it('name both names, and the schema only when it is renamed too', () => {
+		const q = renameLaneQuestion('words', 'tokens', null);
+		expect(q.title).toBe('Rename the lane words to tokens?');
+		expect(q.body).not.toContain('file of the schema');
+		expect(renameLaneQuestion('words', 'tokens', 'TIMIT').body).toContain('file of the schema TIMIT too');
 	});
 });

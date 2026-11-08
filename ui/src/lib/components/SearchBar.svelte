@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Query } from '$lib/tiers/search';
+	import type { ReplaceScope } from '$lib/tiers/replacewide';
 
 	/**
 	 * Find in the text labels: the text, how it is matched, where, and a step to the previous and next match.
@@ -16,6 +17,8 @@
 		zoom = $bindable(false),
 		editing = false,
 		replacement = $bindable(''),
+		scope = $bindable<ReplaceScope>('lane'),
+		annotations = 1,
 		onReplace = () => {},
 		onReplaceAll = () => {},
 		onDelete = () => {},
@@ -36,6 +39,10 @@
 		editing?: boolean;
 		/** What the matches are replaced with. */
 		replacement?: string;
+		/** Where "Replace all" works: the lane being edited, every lane of this annotation, or every annotation of the recording. */
+		scope?: ReplaceScope;
+		/** How many annotations the recording has on this page: with one, "every annotation" is the same as "this annotation". */
+		annotations?: number;
 		/** Replace the current match, and go on to the next. */
 		onReplace?: () => void;
 		onReplaceAll?: () => void;
@@ -124,7 +131,12 @@
 			onkeydown={replaceKeydown}
 		/>
 		<button type="button" disabled={!editing} title={editing ? 'Replace in the current match and go to the next (Enter in this field)' : 'Switch to Edit mode to replace'} onclick={(e) => { onReplace(); release(e); }}>Replace</button>
-		<button type="button" disabled={!editing} title={editing ? 'Replace in every match in the lane being edited (asks first)' : 'Switch to Edit mode to replace'} onclick={(e) => { onReplaceAll(); release(e); }}>Replace all</button>
+		<select class="scope" aria-label="Where Replace all works" title="Where Replace all works. Replace, Delete and Delete all work on the lane being edited." disabled={!editing} value={scope} onchange={(e) => (scope = e.currentTarget.value as ReplaceScope)}>
+			<option value="lane" selected={scope === 'lane'}>in the lane being edited</option>
+			<option value="annotation" selected={scope === 'annotation'}>in every lane of this annotation</option>
+			{#if annotations > 1}<option value="recording" selected={scope === 'recording'}>in all {annotations} annotations of this recording</option>{/if}
+		</select>
+		<button type="button" disabled={!editing} title={editing ? `Replace in every match ${scope === 'lane' ? 'in the lane being edited' : scope === 'annotation' ? 'in this annotation' : 'in every annotation of this recording'} (asks first)` : 'Switch to Edit mode to replace'} onclick={(e) => { onReplaceAll(); release(e); }}>Replace all</button>
 		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete the current match: its interval or landmark (asks first)' : 'Switch to Edit mode to delete'} onclick={(e) => { onDelete(); release(e); }}>Delete</button>
 		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete every match in the lane being edited (asks first)' : 'Switch to Edit mode to delete'} onclick={(e) => { onDeleteAll(); release(e); }}>Delete all</button>
 		{#if !editing}<span class="hint">Replacing and deleting are available in Edit mode.</span>{/if}

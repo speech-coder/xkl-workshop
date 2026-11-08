@@ -85,7 +85,9 @@
 		onBoundaryDrag = (_boundary: Boundary | null, _sample: number, _alone: boolean) => {},
 		roomFor = (b: Boundary): Room => b,
 		editingId = null,
+		hotSample = null,
 		onEdit = (_interval: Interval) => {},
+		onContext = null,
 		onEditCommit = (_interval: Interval, _text: string) => {},
 		onEditCancel = () => {},
 		onEditKeep = () => {},
@@ -138,8 +140,12 @@
 		roomFor?: (boundary: Boundary) => Room;
 		/** The interval whose label is being typed over, if it is one of this lane's. */
 		editingId?: string | null;
+		/** Where the lane's label popup is pointing: a heavy line is drawn there, so the place named cannot be missed. */
+		hotSample?: number | null;
 		/** Enter or F2 on a focused label: the reader wants to type over it. */
 		onEdit?: (interval: Interval) => void;
+		/** A right click on an interval (anywhere in it): the page changes its label. Null: the click is left to the page. */
+		onContext?: ((interval: Interval) => void) | null;
 		/** Enter, or the field losing focus, with a label that is valid and different. */
 		onEditCommit?: (interval: Interval, text: string) => void;
 		/** Escape: what was typed is dropped, and with it an interval that was just cut. */
@@ -155,6 +161,7 @@
 	// place you cannot see where you are.
 	let cursorX = $derived(cursorSample === null ? null : sampleToX(timeline, cursorSample));
 	let endX = $derived(endSample === null ? null : sampleToX(timeline, endSample));
+	let hotX = $derived(hotSample === null ? null : sampleToX(timeline, hotSample));
 
 	// The label under the pointer, shown whole in a layer of its own: a label wider than its interval is
 	// cut to the interval's box, and this is where the rest can be read. Not on a click: on hover and focus.
@@ -502,6 +509,11 @@
 					style="left: {box.left}px; width: {box.width}px"
 					onclick={() => onSelect(iv)}
 					ondblclick={() => onZoom(iv)}
+					oncontextmenu={(e) => {
+						if (!onContext) return;
+						e.preventDefault();
+						onContext(iv);
+					}}
 					onmouseenter={(e) => pointerEnter(iv, e.currentTarget)}
 					onmouseleave={pointerLeave}
 					onfocus={(e) => focusEnter(iv, e.currentTarget)}
@@ -583,6 +595,9 @@
 		{/if}
 		{#if cursorX !== null}
 			<div class="cursor" style="left: {cursorX}px"></div>
+		{/if}
+		{#if hotX !== null}
+			<div class="hot-mark" style="left: {hotX}px"></div>
 		{/if}
 		{#if endX !== null}
 			<div class="end-cursor" style="left: {endX}px"></div>
@@ -766,6 +781,17 @@
 		bottom: 0;
 		width: 1px;
 		background: var(--wave-cursor);
+		pointer-events: none;
+	}
+	/* Where the label popup points: wider than the cursor, in the colour of the lane being edited, with a halo */
+	.hot-mark {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 3px;
+		margin-left: -1px;
+		background: var(--edited);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--edited) 28%, transparent);
 		pointer-events: none;
 	}
 	/* The end of the interval just selected: its own colour, not a second cursor. */

@@ -3,6 +3,7 @@
 	// hardcodes a colour.
 	import '$lib/theme/fonts.css';
 	import '$lib/theme/theme.css';
+	import '$lib/theme/controls.css';
 	import AuthGate from '$lib/auth/AuthGate.svelte';
 
 	// The favicon is declared in app.html, not here. A <svelte:head> link only

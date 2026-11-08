@@ -1,0 +1,116 @@
+/*
+ * The controls the page's bars share: a button, and the menu a button opens.
+ *
+ * One definition, so the Tracks menu (design 15) and the editing toolbar (design 16) look like parts of one
+ * application, and a change to how a button looks is made once. Every value is a theme token (theme.css): nothing here
+ * is a colour. Loaded once, with the theme, by +layout.svelte.
+ *
+ *   .xk-button          a button: the toolbar's, the header's
+ *   .xk-small           the header's size
+ *   [aria-disabled]    a command that cannot act now (dashed, and its tooltip says why); use it, not `disabled`, where the reason matters
+ *   .xk-menu            the panel a menu button opens
+ *   .xk-menu-item       one row of it, a button; aria-checked rows show a tick
+ *   .xk-menu-heading    a caption between groups
+ *   .xk-menu-rule       a thin line between groups
+ *
+ * A component adds what is its own (a pressed mode, a danger colour) in its own style block, which wins over this by
+ * specificity, as it should.
+ */
+.xk-button {
+	padding: 0.1rem 0.7rem;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.xk-button:hover:not(:disabled):not([aria-disabled='true']) {
+	background: var(--surface-hover);
+}
+.xk-button:disabled {
+	color: var(--faint);
+	cursor: default;
+}
+/* a command that cannot act now: still focusable, so its reason can be read; not told apart by colour alone (the edge is dashed) */
+.xk-button[aria-disabled='true'] {
+	border-style: dashed;
+	color: var(--faint);
+	cursor: default;
+}
+.xk-button:focus-visible,
+.xk-menu-item:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+.xk-button[aria-expanded='true'] {
+	background: var(--surface-hover);
+}
+.xk-button.xk-small {
+	padding: 0.25rem 0.6rem;
+	border-radius: 6px;
+	color: var(--muted);
+	font-size: 0.75rem;
+}
+.xk-button.xk-small:hover:not(:disabled) {
+	color: var(--text);
+}
+
+.xk-menu {
+	position: absolute;
+	z-index: 30;
+	min-width: 13rem;
+	padding: 0.25rem;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface);
+	box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+	display: flex;
+	flex-direction: column;
+	font-size: 0.85rem;
+}
+.xk-menu-item {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.3rem 0.6rem;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.xk-menu-item:hover:not(:disabled),
+.xk-menu-item:focus-visible {
+	background: var(--surface-hover);
+}
+.xk-menu-item:disabled {
+	color: var(--faint);
+	cursor: default;
+}
+/* the tick column is always there, so labels line up whether or not a row is ticked */
+.xk-menu-item[aria-checked]::before {
+	content: '';
+	flex: none;
+	width: 1em;
+	text-align: center;
+	color: var(--accent-text);
+}
+.xk-menu-item[aria-checked='true']::before {
+	content: '✓';
+}
+.xk-menu-heading {
+	padding: 0.3rem 0.6rem 0.1rem;
+	color: var(--muted);
+	font-size: 0.7rem;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+.xk-menu-rule {
+	margin: 0.25rem 0;
+	border: 0;
+	border-top: 1px solid var(--border);
+}

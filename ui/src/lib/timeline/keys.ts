@@ -419,12 +419,12 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'F2 / Enter',
-		action: 'Edit the selected label (Enter on a focused label); Enter keeps it, Esc drops it'
+		action: 'Change the label of the selected interval or landmark in a popup over its lane, pointing at it (so the cursor need not be moved to it); Enter on a focused label does the same; Enter keeps it, Esc leaves it as it was'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
-		display: 'Viewing / Editing button',
+		display: 'View | Edit switch',
 		action: 'Switch Edit mode on or off; in it one lane (marked) is edited, and clicking another lane\'s name or label chooses it'
 	},
 	{
@@ -538,6 +538,12 @@ export const BINDINGS: Binding[] = [
 		keys: [],
 		display: 'Double-click a label',
 		action: 'Zoom to it: an interval with half its length either side, a landmark with half a second'
+	},
+	{
+		group: 'Mouse',
+		keys: [],
+		display: 'Right-click a label or a landmark',
+		action: 'Change its label in a popup (Shift: the browser\'s menu)'
 	},
 	{
 		group: 'Mouse',

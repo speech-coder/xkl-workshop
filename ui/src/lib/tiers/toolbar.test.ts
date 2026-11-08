@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyTool, cutTool, deleteTool, describeSelection, insertTool, mergeTool, pasteTool, type Selection, type ToolbarState } from './toolbar';
+import { copyTool, cutTool, deleteTool, describeSelection, insertTool, labelTool, mergeTool, pasteTool, type Selection, type ToolbarState } from './toolbar';
 
 const iv: Selection = { item: 1, lane: 'words', kind: 'interval', label: 'a' };
 const lm: Selection = { item: 3, lane: 'LM', kind: 'point', label: 'V' };
@@ -11,6 +11,20 @@ describe('what the selection is called', () => {
 		expect(describeSelection({ ...iv, label: '', empty: 'silence' })).toBe('the silence stretch of words');
 		expect(describeSelection({ ...iv, label: ' ' })).toBe('the unlabeled stretch of words');
 		expect(describeSelection(lm)).toBe('the landmark "V" of LM');
+	});
+});
+
+describe('Label', () => {
+	it('is for the selection, of any lane, and says which', () => {
+		expect(labelTool(state()).enabled).toBe(true);
+		expect(labelTool(state()).title).toBe('Change the label of the label "a" of words (F2)');
+		expect(labelTool(state({ selection: lm, editKind: 'point' })).title).toBe('Change the label of the landmark "V" of LM (F2)');
+		// in another lane than the one being edited: the lane then becomes the one being edited, as F2 always did
+		expect(labelTool(state({ selection: lm })).enabled).toBe(true);
+	});
+	it('is dimmed with the reason when nothing is selected, or when not editing', () => {
+		expect(labelTool(state({ selection: null }))).toEqual({ enabled: false, title: 'Select an interval or a landmark first, then change its label (F2)' });
+		expect(labelTool(state({ editMode: false }))).toEqual({ enabled: false, title: 'Switch to Edit mode to change a label' });
 	});
 });
 

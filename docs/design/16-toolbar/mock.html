@@ -1,0 +1,182 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Toolbar redesign mockup</title>
+<style>
+@font-face{font-family:'IBM Plex Sans';font-weight:400;src:url(fonts/IBMPlexSans-Regular.woff2)}
+@font-face{font-family:'IBM Plex Sans';font-weight:500;src:url(fonts/IBMPlexSans-Medium.woff2)}
+@font-face{font-family:'IBM Plex Sans';font-weight:600;src:url(fonts/IBMPlexSans-SemiBold.woff2)}
+@font-face{font-family:'Charis SIL';src:url(fonts/Charis-Regular.woff2)}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;font-family:'IBM Plex Sans','Charis SIL',system-ui,sans-serif;font-size:13px}
+.frame{display:none;padding:16px;width:743px;background:var(--bg);color:var(--text)}
+.frame.on{display:block}
+.frame.wide{width:1180px}.frame.narrow{width:470px}
+[data-theme=sand]{--bg:#f2e8d5;--surface:#f9f2e4;--hover:rgb(61 52 39/.07);--sunken:rgb(61 52 39/.055);--border:#d9caae;--text:#3b3226;--muted:#6b5f4d;--faint:#8b7d63;--edited:#9a3412;--danger:#a33224;--tipbg:#3d3427;--tipfg:#f2e8d5}
+[data-theme=dark]{--bg:#0f0f12;--surface:#16161a;--hover:rgb(255 255 255/.07);--sunken:rgb(255 255 255/.04);--border:#2a2a32;--text:#e6e6ee;--muted:#8a8a99;--faint:#6a6a78;--edited:#fbbf24;--danger:#ff8080;--tipbg:#e6e6ee;--tipfg:#0f0f12}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;position:relative;display:inline-flex;align-items:center;gap:6px}
+
+/* ---- row 1: command bar ---- */
+.bar{display:flex;align-items:center;gap:2px;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.bar.editing{border-color:color-mix(in srgb,var(--edited) 50%,var(--border));box-shadow:0 0 0 3px color-mix(in srgb,var(--edited) 10%,transparent)}
+.seg{display:inline-flex;padding:2px;background:var(--sunken);border:1px solid var(--border);border-radius:8px;margin-right:4px}
+.seg button{height:26px;padding:0 10px;border-radius:6px;font-weight:500;color:var(--muted)}
+.seg button.on{background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0/.1)}
+.seg.edit button.on{color:var(--edited)}
+.ib,.tb{height:32px;border-radius:7px;justify-content:center}
+.ib{width:32px}.tb{padding:0 10px;font-weight:500}
+.ib:hover:not(:disabled),.tb:hover:not(:disabled){background:var(--hover)}
+button:disabled{opacity:.36;cursor:default}
+.ib.del:hover:not(:disabled){color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.ib[aria-pressed=true]{background:var(--hover)}
+.vr{width:1px;height:18px;background:var(--border);margin:0 5px}
+.grow{flex:1;min-width:0}
+.count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:11px;font-weight:600;line-height:18px;text-align:center;background:color-mix(in srgb,var(--danger) 16%,transparent);color:var(--danger)}
+.save{height:32px;padding:0 12px 0 11px;border-radius:7px;font-weight:600;background:var(--text);color:var(--surface);margin-left:4px}
+.save,.save kbd{white-space:nowrap}.save kbd{font:inherit;font-size:11px;font-weight:500;opacity:.6;margin-left:2px}
+.save.clean{background:transparent;color:var(--faint);box-shadow:inset 0 0 0 1px var(--border);font-weight:500}
+.save.busy{background:var(--text);opacity:.8}
+.save.fail{background:var(--danger);color:#fff}
+@keyframes sp{to{transform:rotate(360deg)}}.spin{animation:sp 1s linear infinite}
+
+/* tooltips */
+.tip{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--tipbg);color:var(--tipfg);padding:5px 9px;border-radius:6px;font-size:12px;font-weight:400;display:none;z-index:9;box-shadow:0 4px 14px rgb(0 0 0/.22)}
+.tip kbd{font:inherit;font-size:11px;opacity:.65;margin-left:6px}
+.tip.show{display:block}.tip small{display:block;opacity:.7;font-size:11.5px;margin-top:1px}
+
+/* ---- row 2: status strip ---- */
+.status{display:flex;align-items:center;gap:10px;height:34px;padding:0 4px;margin-top:4px;font-size:12.5px;color:var(--muted)}
+.lane{height:24px;padding:0 8px 0 7px;border-radius:999px;font-weight:600;color:var(--edited);background:color-mix(in srgb,var(--edited) 12%,transparent)}
+.lane svg{width:13px;height:13px}.lane .lbl{font-weight:400;opacity:.75;margin-right:1px}
+.dirty{display:inline-flex;align-items:center;gap:7px;color:var(--text);font-weight:600;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--edited)}
+.dot.ok{background:#4d7c4a}.dot.fail{background:var(--danger)}
+.quiet{white-space:nowrap}
+.msg{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted)}
+.msg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg svg{width:14px;height:14px;color:#4d7c4a}
+.msg a{color:var(--text);font-weight:500;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.msg.err{color:var(--danger)}.msg.err svg{color:var(--danger)}
+.warn{height:24px;padding:0 9px 0 7px;border-radius:999px;color:var(--danger);font-weight:500;background:color-mix(in srgb,var(--danger) 10%,transparent);white-space:nowrap}
+.warn svg{width:14px;height:14px}
+.warn[aria-expanded=true]{background:color-mix(in srgb,var(--danger) 18%,transparent)}
+
+/* popover + menu */
+.anchor{position:relative}
+.pop{position:absolute;right:0;top:calc(100% + 6px);width:352px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px rgb(61 52 39/.22);z-index:8;color:var(--text);overflow:hidden}
+.pop h4{margin:0;padding:10px 12px 8px;font-size:13px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.pop h4 span{font-weight:400;color:var(--muted);font-size:12px}
+.pop ul{list-style:none;margin:0;padding:0 4px 4px}
+.pop li{display:grid;grid-template-columns:62px 1fr auto;gap:8px;align-items:baseline;padding:6px 8px;border-radius:6px;font-size:12.5px}
+.pop li:hover{background:var(--hover)}
+.pop li code{font-family:'IBM Plex Sans';font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+.pop li em{font-family:'Charis SIL',serif;font-style:normal;font-size:14px}
+.pop li s{text-decoration:none;color:var(--muted);font-size:12px}
+.pop li small{grid-column:2/4;color:var(--danger);font-size:12px;margin-top:-3px}
+.pop footer{border-top:1px solid var(--border);padding:8px 12px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
+.pop footer a{color:var(--text);font-weight:500;cursor:pointer}
+.menu{position:absolute;right:0;top:calc(100% + 6px);width:200px;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px rgb(61 52 39/.22);z-index:8}
+.menu button{width:100%;height:30px;padding:0 8px;border-radius:6px;font-size:12.5px;justify-content:flex-start}
+.menu button:hover{background:var(--hover)}.menu kbd{margin-left:auto;font:inherit;font-size:11px;color:var(--faint)}
+.menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+
+/* lane stub (context only) */
+.lanes{margin-top:12px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
+.lr{display:grid;grid-template-columns:96px 1fr 120px 150px;height:46px;border-top:1px solid var(--border)}.lr:first-child{border-top:0}
+.lr>div{padding:0 10px;display:flex;align-items:center;border-left:1px solid var(--border);font-family:'Charis SIL',serif;font-size:15px}
+.lr>div:first-child{border:0;font:600 11px 'IBM Plex Sans';letter-spacing:.06em;color:var(--muted)}
+.lr.ed{outline:2px solid var(--edited);outline-offset:-2px}.lr.ed>div:first-child{color:var(--edited)}
+.lr i{color:var(--muted)}
+.dim{background:var(--sunken)}
+.cap{font:600 11px 'IBM Plex Sans';letter-spacing:.08em;color:var(--faint);text-transform:uppercase;margin:0 0 6px 2px}
+.cap+.cap,.stack>*+*{margin-top:14px}
+.compare img{display:block;width:743px;margin:-16px -16px 14px}
+.compare .after{margin-top:6px}
+</style></head><body>
+<script>
+const P={
+ undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+ redo:'<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ merge:'<path d="m8 6 4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.2 2.9L4 22"/><path d="m20 22-5-5"/>',
+ cut:'<circle cx="6" cy="6" r="3"/><path d="M8.1 8.1 12 12"/><path d="M20 4 8.1 15.9"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>',
+ copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+ paste:'<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+ trash:'<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+ find:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+ save:'<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+ pen:'<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+ alert:'<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/>',
+ nest:'<path d="M3 4h18v16H3z"/><path d="M8 9h13M13 14h8"/>',
+ chev:'<path d="m6 9 6 6 6-6"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>',
+ more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+ spin:'<path d="M21 12a9 9 0 1 1-6.2-8.55"/>',
+ x:'<path d="M18 6 6 18M6 6l12 12"/>'
+};
+const I=(n,c='')=>`<svg class="${c}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const ib=(n,label,key,o={})=>`<button class="ib ${o.cls||''}" aria-label="${label}" ${o.dis?'disabled':''} ${o.pressed?'aria-pressed="true"':''}>${I(n)}<span class="tip ${o.tip?'show':''}">${label}${key?`<kbd>${key}</kbd>`:''}${o.why?`<small>${o.why}</small>`:''}</span></button>`;
+const vr='<i class="vr"></i>';
+
+function bar(o){
+ const ed=o.mode==='edit', n=o.narrow;
+ const seg=`<span class="seg ${ed?'edit':''}"><button class="${ed?'':'on'}">${I('find').replace(/<path[^>]*>|<circle[^>]*>/g,'')}View</button><button class="${ed?'on':''}">${I('pen')}Edit</button></span>`.replace(/<svg[^>]*><\/svg>/,'');
+ let tools='';
+ if(ed){
+  tools+=ib('undo','Undo','Ctrl Z')+ib('redo','Redo','Ctrl Shift Z',{dis:1})+vr;
+  tools+= n ? ib('plus','Insert','Ins') : `<button class="tb">${I('plus')}Insert<span class="tip ${o.tipInsert?'show':''}">Insert a label at the cursor<kbd>Ins</kbd></span></button>`;
+  tools+= ib('merge','Merge with the next interval','',{dis:o.mergeDis,tip:o.tipMerge,why:o.tipMerge?'Select an interval that has one after it':''});
+  if(!n){tools+=vr+ib('cut','Cut','Ctrl X')+ib('copy','Copy','Ctrl C')+ib('paste','Paste','Ctrl V')+vr+ib('trash','Delete','Del',{cls:'del'});}
+  else tools+=`<span class="anchor">${ib('more','More: cut, copy, paste, delete','',{pressed:o.menu})}${o.menu?`<div class="menu"><button>${I('cut')}Cut<kbd>Ctrl X</kbd></button><button>${I('copy')}Copy<kbd>Ctrl C</kbd></button><button>${I('paste')}Paste<kbd>Ctrl V</kbd></button><hr><button style="color:var(--danger)">${I('trash')}Delete<kbd>Del</kbd></button></div>`:''}</span>`;
+ } else {
+  tools+=`<span class="quiet" style="padding:0 8px;font-size:12.5px;color:var(--faint)">Read-only. Switch to Edit to change labels and boundaries.</span>`;
+ }
+ const nest = n ? ib('nest','Nesting check','F8') : `<button class="tb">${I('nest')}Nesting${o.nesting?`<span class="count">${o.nesting}</span>`:''}</button>`;
+ let save;
+ const st=o.state||'idle';
+ if(!ed) save='';
+ else if(st==='saving') save=`<button class="save busy">${I('spin','spin')}${n?'':'Saving…'}</button>`;
+ else if(st==='failed') save=`<button class="save fail">${I('save')}${n?'':'Retry save'}</button>`;
+ else if(o.dirty) save=`<button class="save">${I('save')}${n?'':'Save<kbd>Ctrl S</kbd>'}</button>`;
+ else save=`<button class="save clean">${I('check')}${n?'':'Saved'}</button>`;
+ const row1=`<div class="bar ${ed?'editing':''}">${seg}${vr.replace('vr','vr" style="margin-left:0')}${tools}<span class="grow"></span>${ib('find','Find in labels','Ctrl F',{pressed:o.find})}${nest}${save}</div>`.replace(/<i class="vr" style="margin-left:0"><\/i>/,'');
+
+ // row 2
+ let left='';
+ if(ed) left+=`<button class="lane">${I('pen')}<span class="lbl">Lane</span> ${o.lane}${I('chev')}</button>`;
+ const st2=o.state||'idle';
+ if(st2==='failed') left+=`<span class="dirty"><i class="dot fail"></i>Not saved</span>`;
+ else if(st2==='saving') left+=`<span class="dirty"><i class="dot"></i>Saving ${o.dirty} ${o.dirty==1?'edit':'edits'}…</span>`;
+ else if(o.dirty) left+=`<span class="dirty"><i class="dot"></i>${o.dirty} unsaved ${o.dirty==1?'edit':'edits'}</span>`;
+ else left+=`<span class="dirty" style="font-weight:500;color:var(--muted)"><i class="dot ok"></i>All changes saved</span>`;
+ if(o.auto&&st2!=='failed'&&!n) left+=`<span class="quiet">${o.dirty?'Autosaves in '+o.auto+' s':'Autosave on'}</span>`;
+ let msg='';
+ if(o.msg&&!n) msg=`<span class="msg ${o.err?'err':''}">${I(o.err?'alert':'check')}<span>${o.msg}</span>${o.undo?'<a>Undo</a>':''}${o.retry?'<a>Retry</a>':''}</span>`;
+ const warn=o.outside?`<span class="anchor"><button class="warn" aria-expanded="${!!o.pop}">${I('alert')}${o.outside}${n?'':' outside parent lane'}${n?'':I('chev')}</button>${o.pop?popover(o.outside):''}</span>`:'';
+ const row2=`<div class="status">${left}${msg||'<span class="grow"></span>'}${msg?'<span class="grow" style="flex:0"></span>':''}${warn}</div>`;
+ return row1+row2;
+}
+function popover(n){
+ const rows=[['XSAMPA','E','1250 ms','Starts before its parent interval ends'],['LOOSE','2','1310 ms','Boundary has no match in IPA'],['LOOSE','1','0 ms','Extends past its parent interval'],['XSAMPA','S','0 ms','Boundary 12 ms from its parent’s']];
+ return `<div class="pop"><h4>${n} items outside their parent lane<span>IPA</span></h4><ul>${rows.map(r=>`<li><code>${r[0]}</code><em>${r[1]}</em><s>${r[2]}</s><small>${r[3]}</small></li>`).join('')}</ul><footer><span>and 3 more</span><a>Step through them · F8</a></footer></div>`;
+}
+const lanes=(ed=1)=>`<div class="lanes"><div class="lr ${ed?'ed':''}"><div>${ed?'✎ ':''}IPA</div><div>ʃ</div><div><i>ɛ#</i></div><div><i>(silence)</i></div></div><div class="lr"><div>XSAMPA</div><div>S</div><div>E</div><div class="dim"></div></div></div>`;
+
+const base={mode:'edit',lane:'IPA',dirty:2,auto:5,outside:7,nesting:2};
+const frames={
+ compare:{theme:'sand',html:()=>`<div class="compare"><img src="before.png"><p class="cap" style="margin-top:0">After</p>${bar({...base,msg:'Pasted “ɛ#” · 30 ms',undo:1})}</div>`},
+ edit:{theme:'sand',html:()=>bar({...base,msg:'Pasted “ɛ#” · 30 ms',undo:1})+lanes()},
+ view:{theme:'sand',html:()=>bar({...base,mode:'view',dirty:0,msg:null})+lanes(0)},
+ popover:{theme:'sand',h:520,html:()=>bar({...base,pop:1,msg:'Pasted “ɛ#” · 30 ms',undo:1})+lanes()},
+ tooltip:{theme:'sand',html:()=>bar({...base,mergeDis:1,tipMerge:1,msg:null})+'<div style="height:60px"></div>'+lanes()},
+ states:{theme:'sand',html:()=>`<div class="stack"><p class="cap">Clean, autosave on</p>${bar({...base,dirty:0,msg:null})}<p class="cap">Saving</p>${bar({...base,state:'saving',msg:null})}<p class="cap">Save failed</p>${bar({...base,state:'failed',msg:'Revision 8 exists on the server; reload to merge',err:1,retry:1})}</div>`},
+ narrow:{theme:'sand',cls:'narrow',html:()=>bar({...base,narrow:1,menu:1,msg:'Pasted “ɛ#” · 30 ms',undo:1,outside:7})+'<div style="height:150px"></div>'},
+ dark:{theme:'dark',html:()=>bar({...base,msg:'Pasted “ɛ#” · 30 ms',undo:1})+lanes()},
+ wide:{theme:'sand',cls:'wide',html:()=>bar({...base,msg:'Pasted “ɛ#”: the label and its length (30 ms); the rest left unlabeled',undo:1})+lanes()}
+};
+const q=new URLSearchParams(location.search).get('f')||'all';
+for(const[k,v]of Object.entries(frames)){
+ if(q!=='all'&&q!==k)continue;
+ const d=document.createElement('div');d.className='frame on '+(v.cls||'');d.dataset.theme=v.theme;d.innerHTML=(q==='all'?`<p class="cap">${k}</p>`:'')+v.html();document.body.appendChild(d);
+ if(q==='all')d.style.marginBottom='12px';else document.body.style.background=getComputedStyle(d).getPropertyValue('--bg');
+}
+</script></body></html>

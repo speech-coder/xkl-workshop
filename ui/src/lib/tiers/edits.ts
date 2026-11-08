@@ -208,6 +208,18 @@ export function moveBoundaries(e: Edits, moves: { ref: Ref; original: number; t:
 	return changed ? { current: next, undone: [...e.undone, e.current], redone: [] } : e;
 }
 
+/**
+ * Two changes made one after the other, as ONE step to undo: the label and the place of what a popup named and moved. `after` is
+ * what `before` became by the two; the steps between are folded into one that leads from `before` to `after`. Nothing changed is no
+ * step. For what was just inserted (`into`), the change is part of the insert's own step, which is already the last one: naming it was
+ * never a step of its own, and neither is putting it a little to one side.
+ */
+export function joinSteps(before: Edits, after: Edits, into = false): Edits {
+	if (after.current === before.current) return before;
+	if (into) return { current: after.current, undone: before.undone, redone: before.redone };
+	return { current: after.current, undone: [...before.undone, before.current], redone: [] };
+}
+
 export const canUndo = (e: Edits) => e.undone.length > 0;
 export const canRedo = (e: Edits) => e.redone.length > 0;
 

@@ -247,7 +247,7 @@
 	});
 </script>
 
-<div class="lane" style="height: {height}px">
+<div class="lane" data-track="slice" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">
 		<span class="label">spectrum</span>
 		<span class="value">{windowMs} ms</span>
