@@ -110,7 +110,7 @@ const selfCheckScript = `
       res.slice_round_trip_ms = lat;
       window.fetch = realFetch;
     }
-    // The Tracks menu (design 15, WT1): a hidden track is not drawn and asks for nothing. The requests are counted
+    // The Show menu of the tracks (design 15, WT1): a hidden track is not drawn and asks for nothing. The requests are counted
     // by what they ask for (the analyses of /api/analyze, and the slice), the lanes by their data-track.
     {
       const realFetch = window.fetch;
@@ -123,7 +123,7 @@ const selfCheckScript = `
       };
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
       const lanes = () => Array.from(document.querySelectorAll('[data-track]:not([role])')).map(e => e.getAttribute('data-track')).sort();
-      const menu = () => document.querySelector('[role=menu][aria-label=Tracks]');
+      const menu = () => document.querySelector('[role=menu][aria-label=Show]');
       const trigger = () => document.querySelector('button[aria-haspopup=menu]');
       const openMenu = async () => { if (!menu()) { trigger().click(); await wait(200); } };
       const preset = async (name) => { await openMenu(); document.querySelector('[data-preset="' + name + '"]').click(); await wait(300); };
@@ -179,6 +179,12 @@ const selfCheckScript = `
       asked.length = 0;
       await tick('f0'); await tick('f0');
       res.tracks_f0_toggled_asked = asked.slice();
+      // In Edit mode a preset that leaves the annotations out keeps them, and says so: a lane being edited is not taken off the page.
+      await preset('Everything'); await wait(500); // the Edit switch is in the toolbar, which is there while the annotations are
+      toggleMode(); await wait(400);
+      await preset('Waveform only');
+      res.tracks_edit_keeps_annotations = isEditing() && lanes().includes('annotations') && /annotations stay/.test((document.querySelector('[data-key-message]') || {}).textContent || '');
+      toggleMode(); await wait(400);
       await preset('Everything');
       await wait(500);
       res.tracks_back_lanes = lanes();
@@ -1983,6 +1989,19 @@ const selfCheckScript = `
     edited.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     await sleep(400);
     res.close_dirty = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+    // With edits not saved the annotations cannot be taken off the page (their toolbar, and its Save, goes with them): a preset that leaves
+    // them out keeps them and says so.
+    {
+      const q = (sel) => document.querySelector(sel);
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      if (isEditing()) { toggleMode(); await wait(400); } // viewing again, with the edit still not saved
+      q('button[aria-haspopup=menu]').click();
+      await wait(200);
+      const p = q('[data-preset="Waveform only"]');
+      if (p) p.click();
+      await wait(400);
+      res.unsaved_keeps_annotations = !isEditing() && !!q('.tier[data-tier=ipa]') && !!q('.toolbar button.save') && /unsaved edits/.test((q('[data-key-message]') || {}).textContent || '');
+    }
     await fetch('/__check/close', { method: 'POST' });
     await until('close_dialog', () => !!document.querySelector('dialog[open]'), 6000);
     const cd = document.querySelector('dialog[open]');
@@ -1991,6 +2010,179 @@ const selfCheckScript = `
     if (cd) cd.querySelector('[data-choice=cancel]').click();
     await sleep(4000); // longer than the shell's time limit for a page that does not answer
     res.close_kept = !document.querySelector('dialog[open]') && /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
+    // Several views of the page (design 15, WS1): Add view opens another card on the same recording; the keyboard acts on the active card;
+    // an annotation is edited in one card at a time; the close question counts every card; Ctrl+S saves the active card only.
+    try {
+      const q = (s, r) => (r || document).querySelector(s);
+      const qa = (s, r) => Array.from((r || document).querySelectorAll(s));
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const cards = () => qa('section.card');
+      const curOf = (c) => ((q('.timelane .value', c) || {}).textContent || '');
+      const statOf = (c) => ((q('.toolbar .status', c) || {}).textContent || '');
+      const keyW = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
+      const activate = async (c) => { c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await wait(150); };
+      const goTo = async (c, ms) => {
+        await activate(c);
+        for (let i = 0; i < 300; i++) { const v = parseFloat(curOf(c)); if (Math.abs(v - ms) < 5) break; const d = ms - v; keyW(d > 0 ? (d >= 50 ? 'F' : 'f') : (d <= -50 ? 'B' : 'b')); await wait(25); }
+      };
+      // the bar across the top is the window's: the mark, Add view, the keys list, then the theme; a view's header has neither button
+      res.mc_bar = qa('header.bar > *').map(e => (e.getAttribute('aria-label') || e.textContent || '').trim()).filter(t => t).join('|').replace(/\s+/g, ' ').startsWith('mxklab|Add view|? keys|') && !qa('section.card header button').some(b => /Add view|keys/.test(b.textContent));
+      q('header.bar button.help').click(); await wait(400);
+      res.mc_bar_keys = qa('dialog[open]').length === 1 && /Keyboard commands/.test((q('dialog[open] h2') || {}).textContent || '');
+      q('dialog[open] button.close').click(); await wait(300);
+      // print: Print and Ctrl+P ask the platform to print the page, once each. While it is got ready the page is light, with a legend under
+      // each view; afterprint puts it back. The window's own controls are marked to stay off paper
+      {
+        let prints = 0; const realPrint = window.print; window.print = () => { prints++; };
+        const chosen = document.documentElement.getAttribute('data-theme');
+        qa('header.bar button').find(b => b.textContent.trim() === 'Print').click();
+        await until('mc_print_called', () => prints === 1, 4000);
+        res.mc_print_light = document.documentElement.getAttribute('data-theme') === 'light' && qa('section.card .legend').length === cards().length && /Hz/.test((q('section.card .legend') || {}).textContent || '');
+        window.dispatchEvent(new Event('afterprint')); await wait(400);
+        res.mc_print_restored = document.documentElement.getAttribute('data-theme') === chosen && qa('section.card .legend').length === 0 && document.documentElement.style.zoom === '';
+        const kp = new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true, cancelable: true });
+        window.dispatchEvent(kp); await until('mc_print_second', () => prints === 2, 4000);
+        window.dispatchEvent(new Event('afterprint')); await wait(400);
+        window.print = realPrint;
+        res.mc_print = prints === 2 && kp.defaultPrevented;
+        res.mc_print_css = qa('header.bar .no-print').length >= 5 && Array.from(document.styleSheets).some(ss => { try { return Array.from(ss.cssRules).some(r => r.media && /print/.test(r.media.mediaText) && /no-print/.test(r.cssText) && /display:\s*none/.test(r.cssText)); } catch (e) { return false; } });
+      }
+      res.mc_one_card = cards().length === 1 && !q('button.close-view') && !q('label.columns');
+
+      // another view of the same recording
+      qa('header.bar button').find(b => /Add view/.test(b.textContent)).click();
+      await until('mc_second', () => cards().length === 2, 5000); await wait(1500);
+      const [c1, c2] = cards();
+      res.mc_two_cards = cards().length === 2 && c2.classList.contains('active') && !c1.classList.contains('active') && qa('button.close-view').length === 2 && !!q('label.columns');
+      res.mc_same_recording = q('header select', c1).value === q('header select', c2).value;
+
+      // the annotation that card 1 holds with an edit not saved cannot be edited in card 2
+      q('button.mode[data-mode=edit]', c2).click(); await wait(500);
+      res.mc_edit_refused = q('button.mode[data-mode=edit]', c2).getAttribute('aria-pressed') === 'false' && /edited in another view/.test((q('.toolbar .note', c2) || {}).textContent || '');
+
+      // each has its own cursor, and a key goes to the active one only
+      await goTo(c1, 1000); await goTo(c2, 2500);
+      const a1 = curOf(c1), a2 = curOf(c2);
+      res.mc_cursors_differ = /ms/.test(a1) && /ms/.test(a2) && a1 !== a2;
+      await activate(c1); keyW('F'); await wait(400);
+      res.mc_key_to_active = curOf(c1) !== a1 && curOf(c2) === a2;
+
+      // the wheel and a click answer in the active card only; the first press on another card only makes it the active one
+      const wheelOn = async (c, dy) => { q('.workspace', c).dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true })); await wait(300); };
+      const b1 = curOf(c1), b2 = curOf(c2);
+      await wheelOn(c2, 120);
+      res.mc_wheel_inactive = curOf(c2) === b2 && c1.classList.contains('active');
+      await wheelOn(c1, 120);
+      res.mc_wheel_active = curOf(c1) !== b1 && curOf(c2) === b2;
+      const wf = q('.lane canvas', c2), wr = wf.getBoundingClientRect();
+      const press = async () => {
+        for (const [t, C] of [['pointerdown', PointerEvent], ['pointerup', PointerEvent], ['click', MouseEvent]]) wf.dispatchEvent(new C(t, { bubbles: true, cancelable: true, clientX: wr.left + wr.width * 0.8, clientY: wr.top + wr.height / 2, button: 0, pointerId: 5 }));
+        await wait(400);
+      };
+      await press();
+      res.mc_click_activates_only = c2.classList.contains('active') && !c1.classList.contains('active') && curOf(c2) === b2;
+      await press();
+      res.mc_click_active_seeks = curOf(c2) !== b2;
+      // the same for a press on a label in the other view (which is not the active one now): it makes that view active and does nothing else
+      {
+        const before = curOf(c1);
+        const iv = qa('.tier button.interval:not(.empty)', c1)[3];
+        const hit = async () => {
+          for (const [t, C] of [['pointerdown', PointerEvent], ['pointerup', PointerEvent], ['click', MouseEvent]]) iv.dispatchEvent(new C(t, { bubbles: true, cancelable: true, button: 0, pointerId: 6 }));
+          await wait(400);
+        };
+        await hit();
+        res.mc_label_activates_only = !!iv && c1.classList.contains('active') && !c2.classList.contains('active') && curOf(c1) === before;
+        await hit();
+        res.mc_label_active_acts = curOf(c1) !== before;
+      }
+
+      // card 2 looks at the other recording and edits it: an edit there is its own
+      const s2 = q('header select', c2);
+      s2.value = 'zzbare'; s2.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('mc_other', () => !!q('.tier[data-tier=words]', c2), 10000); await wait(800);
+      res.mc_other_recording = q('header select', c1).value !== 'zzbare' && q('header select', c2).value === 'zzbare';
+      q('button.mode[data-mode=edit]', c2).click(); await wait(500);
+      await goTo(c2, 3500);
+      // the first interval of the lane being edited gets a label (one edit), through its label popup
+      const setLabel = async (text) => {
+        q('.tier button.interval', c2).click(); await wait(300);
+        keyW('F2');
+        await until('mc_label', () => !!q('[role=dialog][aria-label^="Label of"]'), 3000);
+        const inp = q('[role=dialog][aria-label^="Label of"] input');
+        inp.value = text; inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);
+      };
+      await setLabel('zz');
+      res.mc_second_dirty = /unsaved/.test(statOf(c2)) && /unsaved/.test(statOf(c1));
+
+      // export: every view's data in view, as one CSV file, handed to the shell with the file's own type; the second view shows everything
+      q('button[aria-haspopup=menu]', c2).click(); await wait(200);
+      q('[data-preset="Everything"]', c2).click(); await wait(1500);
+      await goTo(c2, 2000); await wait(2500); // the cursor is back at the start in a new recording, where there is no spectrum; the formants are read at the cursor
+      {
+        const sent = []; const realFetch = window.fetch;
+        window.fetch = (u, init) => { if (String(u).indexOf('/__shell/save') === 0) sent.push({ url: String(u), type: new Headers((init || {}).headers).get('content-type'), blobType: init && init.body && init.body.type }); return realFetch(u, init); };
+        qa('header.bar button').find(b => b.textContent.trim() === 'Export').click();
+        await until('mc_export_note', () => /^Saved /.test((q('header.bar .note') || {}).textContent || ''), 8000);
+        window.fetch = realFetch;
+        res.mc_export_sent = sent.length === 1 && /^\/__shell\/save\?name=mxklab-view-\d{8}-\d{6}\.csv$/.test(sent[0].url) && sent[0].type === 'text/csv;charset=utf-8' && sent[0].blobType === 'text/csv;charset=utf-8';
+        res.mc_export_note = (q('header.bar .note') || {}).textContent;
+      }
+
+      // a third view of that recording, on the other annotation: it can be edited there while the second edits its own, it may not be
+      // switched to the one the second is editing, and when the second saves it still shows the annotation it was on
+      qa('header.bar button').find(b => /Add view/.test(b.textContent)).click();
+      await until('mc_third', () => cards().length === 3, 5000); await wait(1500);
+      const c3 = cards()[2];
+      const pick = async (re) => {
+        const sel = q('p.hint select', c3);
+        const i = Array.from(sel.options).findIndex(o => re.test(o.textContent));
+        sel.value = String(i); sel.dispatchEvent(new Event('change', { bubbles: true })); await wait(600);
+        return sel;
+      };
+      const shows = () => (q('p.hint select', c3).selectedOptions[0] || {}).textContent || '';
+      const first = shows();
+      const other = /timit/i.test(first) ? /lamit/i : /timit/i;
+      await pick(other); const onOther = shows();
+      q('button.mode[data-mode=edit]', c3).click(); await wait(500);
+      res.mc_third_edits_other = q('button.mode[data-mode=edit]', c3).getAttribute('aria-pressed') === 'true' && onOther !== first;
+      await pick(new RegExp(first.trim().split(/[ (]/)[0], 'i')); // back to the annotation the second is editing, while editing
+      res.mc_switch_refused = shows() === onOther && /being edited in another view/.test((q('.toolbar .note', c3) || {}).textContent || '');
+      q('button.mode[data-mode=view]', c3).click(); await wait(400);
+
+      // the close question counts both
+      await fetch('/__check/close', { method: 'POST' });
+      await until('mc_close_dialog', () => !!q('dialog[open]'), 6000);
+      const d1 = q('dialog[open]');
+      res.mc_close_choices = d1 ? qa('[data-choice]', d1).map(b => b.getAttribute('data-choice')) : [];
+      res.mc_close_body = d1 ? (d1.textContent || '') : '';
+      if (d1) q('[data-choice=cancel]', d1).click();
+      await wait(500);
+
+      // Ctrl+S saves the active card (2) and not the other
+      await activate(c2); keyW('s', { ctrlKey: true });
+      for (let i = 0; i < 40 && /unsaved/.test(statOf(c2)); i++) await wait(100);
+      res.mc_third_kept_annotation = shows() === onOther;
+      res.mc_save_active_only = !/unsaved/.test(statOf(c2)) && /unsaved/.test(statOf(c1));
+      // (put back as it was, and saved again: the file is read at the end of the run by another check)
+      await setLabel(''); keyW('s', { ctrlKey: true });
+      for (let i = 0; i < 40 && /unsaved/.test(statOf(c2)); i++) await wait(100);
+      res.mc_put_back = !/unsaved/.test(statOf(c2)) && /unlabeled/.test(q('.tier button.interval', c2).textContent || '');
+
+      // so the close question is about one card now
+      await fetch('/__check/close', { method: 'POST' });
+      await until('mc_close_dialog2', () => !!q('dialog[open]'), 6000);
+      const d2 = q('dialog[open]');
+      res.mc_close_choices_one = d2 ? qa('[data-choice]', d2).map(b => b.getAttribute('data-choice')) : [];
+      if (d2) q('[data-choice=cancel]', d2).click();
+      await wait(500);
+
+      q('button.close-view', c3).click(); await wait(500);
+      // closing the saved card leaves the other, with its edit
+      q('button.close-view', c2).click(); await wait(600);
+      res.mc_closed = cards().length === 1 && /unsaved/.test(statOf(cards()[0])) && !q('button.close-view') && cards()[0].classList.contains('active') === false;
+    } catch (e) { res.mc_exception = String(e && e.message || e); }
   } catch (e) { res.exception = String(e && e.message || e); }
   res.close_final = !res.exception;
   await fetch('/__check', { method: 'POST', body: JSON.stringify(res) });

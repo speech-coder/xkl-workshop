@@ -12,7 +12,16 @@ import { fileURLToPath } from 'node:url';
  * written first.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROUTE = join(HERE, '..', '..', 'routes', '+page.svelte');
+// What the page did is in three files now (design 15, WR1 and WR2): the page that hosts a view, the card that draws it (its template), and the
+// controller that holds its state and what is done to it. A test reads the one it is about: the card for what is drawn (which props a lane is
+// given), the controller for what is done. Where a name is held (`view.x` in the card, `this.x` in the controller) is not what they are about,
+// so either is read as the bare name the page used to be written with.
+const CONTROLLER = join(HERE, '..', 'view', 'controller.svelte.ts');
+const CARD = join(HERE, 'ViewCard.svelte');
+const bare = (text: string) => text.replace(/(?<![\w$.])(?:view|this)\./g, '');
+const templateSource = () => bare(readFileSync(CARD, 'utf8'));
+const logicSource = () => bare(readFileSync(CONTROLLER, 'utf8'));
+const pageSource = templateSource;
 
 const read = (f: string) => readFileSync(join(HERE, f), 'utf8');
 const lanes = readdirSync(HERE).filter((f) => f.endsWith('Lane.svelte'));
@@ -72,11 +81,12 @@ describe('the lanes agree about what a track is', () => {
 });
 
 describe('the wheel and the click are bound once', () => {
-	const route = readFileSync(ROUTE, 'utf8');
+	const route = pageSource();
+	const logic = logicSource();
 
 	it('binds them on the stack, not in a lane', () => {
-		expect(route).toContain('onwheel={onWheel}');
-		expect(route).toContain('onclick={onLaneClick}');
+		expect(route).toContain('onWheel(e)');
+		expect(route).toContain('onLaneClick(e)');
 	});
 
 	it('no lane binds the wheel', () => {
@@ -95,7 +105,7 @@ describe('the wheel and the click are bound once', () => {
 		// TierLane's intervals are buttons and keep seeking to the boundary
 		// they name; the stack handler skips anything inside a control.
 		expect(read('TierLane.svelte')).toContain('onclick={() => onSelect(iv)}');
-		expect(route).toContain("closest('button, a, input, select, textarea')");
+		expect(logic).toContain("closest('button, a, input, select, textarea')");
 	});
 });
 
@@ -108,7 +118,8 @@ describe('the wheel and the click are bound once', () => {
  * would have found two arrows with no chip.
  */
 describe('the formant list and the spectrum markers agree', () => {
-	const route = readFileSync(ROUTE, 'utf8');
+	const route = pageSource();
+	const logic = logicSource();
 
 	it('both read the same slice', () => {
 		// One array, one slice. With two envelopes on screen this matters more
@@ -149,7 +160,7 @@ describe('the formant list and the spectrum markers agree', () => {
 	it('the mode has one encoding, converted in one place', () => {
 		// The enum and the two booleans carry the same fact. A second
 		// conversion written inline is how they start to disagree.
-		expect(route).toContain('envelopeFlags(mode)');
+		expect(logic).toContain('envelopeFlags(mode)');
 		expect(route).toContain('mode = envelopeMode(');
 	});
 
@@ -229,7 +240,8 @@ describe('the formant list and the spectrum markers agree', () => {
  * distinguishes them is the thing that is invisible when wrong.
  */
 describe('the contour lanes', () => {
-	const route = readFileSync(ROUTE, 'utf8');
+	const route = pageSource();
+	const logic = logicSource();
 
 	/** One <TraceLane …/> element, from its name attribute to its own close. */
 	function laneProps(name: string): string {
@@ -258,8 +270,8 @@ describe('the contour lanes', () => {
 		// One combined request would make the energy lane depend on an
 		// analyzer that older services do not have (W22: capabilities are
 		// discovered, not assumed).
-		expect(route).toContain("analyze(item, [{ type: 'energy' }])");
-		expect(route).toContain("analyze(item, [{ type: 'f0' }])");
+		expect(logic).toContain("analyze(item, [{ type: 'energy' }])");
+		expect(logic).toContain("analyze(item, [{ type: 'f0' }])");
 	});
 
 	it('the contours are shorter than the picture they support', () => {
@@ -299,9 +311,9 @@ describe('the contour lanes', () => {
 	it('layers are selected by type, not by position', () => {
 		// res.layers[0] is correct until a second analysis is added to a
 		// request, and then it is silently the wrong layer.
-		expect(route).toContain("res.layers.find((l) => l.type === 'energy')");
-		expect(route).toContain("res.layers.find((l) => l.type === 'f0')");
-		expect(route).not.toContain('res.layers[0]');
+		expect(logic).toContain("res.layers.find((l) => l.type === 'energy')");
+		expect(logic).toContain("res.layers.find((l) => l.type === 'f0')");
+		expect(logic).not.toContain('res.layers[0]');
 	});
 });
 
@@ -311,7 +323,8 @@ describe('the contour lanes', () => {
  * tiers, and the reader counted them and moved on.
  */
 describe('the annotation levels are all drawn', () => {
-	const route = readFileSync(ROUTE, 'utf8');
+	const route = pageSource();
+	const logic = logicSource();
 
 	it('point tiers are rendered, not tallied', () => {
 		expect(route).toContain('<PointLane');
@@ -339,7 +352,7 @@ describe('the annotation levels are all drawn', () => {
 		// offers a sorted list of samples the cursor can land on. Two
 		// implementations would drift, and the two lanes would stop behaving
 		// alike under the same key.
-		expect(route).toContain("from '$lib/tiers/step'");
+		expect(logic).toContain("from '$lib/tiers/step'");
 		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
 			expect(read(f), f).toContain('StepButtons');
 			expect(read(f), f).toContain('onStep');
@@ -389,10 +402,10 @@ describe('the annotation levels are all drawn', () => {
 		// Ten lanes can be on screen; naming all of them beside the plot
 		// would be a second copy of the stack rather than a caption for it.
 		// What it names is decided in tiers/caption.ts, tested there.
-		expect(route).toContain('sliceCaption(labelTiers, cursorSample, activeTier ? cursorAnnotation : null)');
+		expect(logic).toContain('sliceCaption(labelTiers, cursorSample, activeTier ? cursorAnnotation : null)');
 		// The stepped tier only once the reader has chosen one, not the first-tier fallback.
-		expect(route).toMatch(/activeTier \? cursorAnnotation : null/);
-		expect(route).toContain('if (!steppingTier || cursorSample === null) return null;');
+		expect(logic).toMatch(/activeTier \? cursorAnnotation : null/);
+		expect(logic).toContain('if (!steppingTier || cursorSample === null) return null;');
 	});
 
 	it('the end of a selected interval is a thin line in every lane on the time axis, in its own colour', () => {
@@ -410,7 +423,7 @@ describe('the annotation levels are all drawn', () => {
 		}
 		// the page selects it with an interval and drops it by the cursor's rule
 		expect(route).toContain('intervalEnd = { start: iv.start_sample, end: iv.end_sample };');
-		expect(route).toContain('endMarkAfterMove(intervalEnd, cursorSample)');
+		expect(logic).toContain('endMarkAfterMove(intervalEnd, cursorSample)');
 		// ...and passes it to every one of them: the waveform, the spectrogram, the time lane, the two
 		// traces, and the two kinds of tier
 		for (const lane of ['WaveformLane', 'SpectrogramLane', 'TimeLane', 'TraceLane', 'TierLane', 'PointLane']) {
@@ -422,7 +435,7 @@ describe('the annotation levels are all drawn', () => {
 
 	it('a double-click on a label zooms: an interval with half its length either side, a landmark with half a second', () => {
 		// The rules are tested in timeline/focus.test.ts; this is that the page applies them, to the right lane.
-		expect(route).toContain("from '$lib/timeline/focus'");
+		expect(route).toMatch(/from '(\$lib|\.\.)\/timeline\/focus'/);
 		expect(route).toContain('onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}');
 		expect(route).toContain('onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}');
 		expect(read('TierLane.svelte')).toContain('ondblclick={() => onZoom(iv)}');
@@ -434,7 +447,7 @@ describe('the annotation levels are all drawn', () => {
 		// "JavaScript - wails://localhost/". The page's own dialog has a title it chose.
 		expect(route).not.toMatch(/window\.(prompt|alert|confirm)/);
 		expect(route).toMatch(/^<GoToTime\s+open=\{gotoOpen\}/m);
-		expect(read('GoToTime.svelte')).toContain('<h2 id="goto-title">Go to time</h2>');
+		expect(read('GoToTime.svelte')).toContain('<h2 id="{uid}-title">Go to time</h2>');
 		// The dialog is told how long the recording is, from the same timeline the lanes draw.
 		expect(route).toMatch(/<GoToTime\s+open=\{gotoOpen\}\s+durationMs=\{[^<]*timeline\.totalSamples \/ timeline\.sampleRate/);
 	});
@@ -458,23 +471,23 @@ describe('the annotation levels are all drawn', () => {
 		// wheel only while there was room left meant that reaching the bottom
 		// and carrying on handed the same gesture to the cursor, and the time
 		// line jumped mid-scroll.
-		expect(route).toContain('ownsWheel(box)');
-		expect(route).not.toContain('event.deltaY)');
-		expect(route).toContain("closest?.('[data-tier-scroll]')");
+		expect(logic).toContain('ownsWheel(box)');
+		expect(logic).not.toContain('event.deltaY)');
+		expect(logic).toContain("closest?.('[data-tier-scroll]')");
 	});
 
 	it('the stepped tier is scrolled into view', () => {
 		// The scroller made a hole: with ten tiers and six visible, pressing
 		// < on a tier scrolled away moved the cursor and showed nothing.
-		expect(route).toContain("scrollIntoView({ block: 'nearest' })");
+		expect(logic).toContain("scrollIntoView({ block: 'nearest' })");
 		for (const f of ['TierLane.svelte', 'PointLane.svelte']) {
 			expect(read(f), f).toContain('data-tier={name}');
 		}
 	});
 
 	it('both kinds of tier come from the selected level', () => {
-		expect(route).toContain('set.point_tiers');
-		expect(route).toContain('tierSets[tierSetIndex]');
+		expect(logic).toContain('set.point_tiers');
+		expect(logic).toContain('tierSets[tierSetIndex]');
 	});
 });
 
@@ -497,7 +510,7 @@ describe('every time lane draws the cursor', () => {
 
 describe('the toolbar and the find bar are there for a level of landmark lanes alone', () => {
 	it('their block is gated on either kind of lane, not on interval lanes only', () => {
-		const route = readFileSync(ROUTE, 'utf8');
+		const route = pageSource();
 		const at = route.indexOf('<EditToolbar');
 		expect(at).toBeGreaterThan(0);
 		const gate = route.slice(route.lastIndexOf('{#if', at), at);

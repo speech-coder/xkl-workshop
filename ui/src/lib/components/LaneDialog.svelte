@@ -8,6 +8,8 @@
 	 * cannot change: an interval lane cannot become a landmark lane without losing what it is). It makes nothing: it says what
 	 * was chosen, and the page asks the server.
 	 */
+	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
+	const uid = $props.id();
 	let {
 		open = false,
 		mode = 'add',
@@ -132,9 +134,9 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="lane-dialog-title" oncancel={(e) => (e.preventDefault(), onClose())}>
+<dialog bind:this={dialog} aria-labelledby="{uid}-title" oncancel={(e) => (e.preventDefault(), onClose())}>
 	<form onsubmit={submit}>
-		<h2 id="lane-dialog-title">{mode === 'add' ? 'Add a lane' : `Properties of the lane ${own}`}</h2>
+		<h2 id="{uid}-title">{mode === 'add' ? 'Add a lane' : `Properties of the lane ${own}`}</h2>
 
 		{#if mode === 'add' && suggestions.length > 0}
 			<div class="suggest">

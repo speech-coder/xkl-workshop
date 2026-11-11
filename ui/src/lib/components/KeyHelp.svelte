@@ -25,6 +25,7 @@
 		'Spectrogram',
 		'Annotation',
 		'Mouse',
+		'Page',
 		'Help'
 	];
 	const byGroup = (g: string): Binding[] => BINDINGS.filter((b) => b.group === g);

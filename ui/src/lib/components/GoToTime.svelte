@@ -9,6 +9,8 @@
 	 * anything else. A native `<dialog>` takes the title the page gives it, the focus, and
 	 * Escape, and looks the same in the browser and in the desktop window.
 	 */
+	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
+	const uid = $props.id();
 	let {
 		open = false,
 		durationMs = null,
@@ -68,9 +70,9 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="goto-title" oncancel={cancel}>
+<dialog bind:this={dialog} aria-labelledby="{uid}-title" oncancel={cancel}>
 	<form onsubmit={submit}>
-		<h2 id="goto-title">Go to time</h2>
+		<h2 id="{uid}-title">Go to time</h2>
 		{#if durationMs !== null}
 			<p class="length">The recording is <strong>{formatSeconds(durationMs)}</strong> long.</p>
 		{/if}
@@ -84,10 +86,10 @@
 				autocomplete="off"
 				placeholder="e.g. 10.500, 10.5 s or 10500 ms"
 				aria-invalid={message ? 'true' : undefined}
-				aria-describedby={message ? 'goto-message' : undefined}
+				aria-describedby={message ? `${uid}-message` : undefined}
 			/>
 		</label>
-		{#if message}<p id="goto-message" class="message" role="alert">{message}</p>{/if}
+		{#if message}<p id="{uid}-message" class="message" role="alert">{message}</p>{/if}
 		<div class="buttons">
 			<button type="button" onclick={onClose}>Cancel</button>
 			<button type="submit" class="go">Go</button>

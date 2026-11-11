@@ -23,6 +23,12 @@ function show(shown: Shown = allTracks(), reasons: Partial<Record<Track, string>
 }
 
 describe('TracksMenu', () => {
+	it('is called Show (View is the annotation lane\'s), and its menu is the Show menu', () => {
+		const { trigger, open } = show();
+		expect(trigger().textContent).toMatch(/^Show/);
+		open();
+		expect(document.querySelector('[role=menu]')!.getAttribute('aria-label')).toBe('Show');
+	});
 	it('is closed until the button is pressed, and says so to a screen reader', () => {
 		const { trigger, open } = show();
 		expect(document.querySelector('[role=menu]')).toBeNull();

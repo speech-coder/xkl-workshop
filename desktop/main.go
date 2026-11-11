@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -142,6 +143,7 @@ func run() error {
 	// Set (in a check) when the window went through the close guard and closed.
 	var closedByGuard atomic.Bool
 	var win *application.WebviewWindow
+	var wails *application.App
 	// The page's answers to a close the window has refused (closeguard.go): it has the question, and it says to close.
 	asks := make(chan struct{}, 1)
 	// The page waits here to be told that the window was asked to close; no answer within 25 s is a plain "ask again".
@@ -158,6 +160,20 @@ func run() error {
 	mux.HandleFunc("POST /__shell/close", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		go guard.confirm()
+	})
+	// The page hands a file here (an export) and the person chooses where it goes, in the system's Save dialog; a check writes to the
+	// folder named by XKL_CHECK_SAVE_DIR instead, since a modal dialog cannot be answered from inside it.
+	mux.HandleFunc("POST /__shell/save", func(w http.ResponseWriter, r *http.Request) {
+		saveHandler(func(name string) (string, error) {
+			if *check != "" {
+				return filepath.Join(os.Getenv("XKL_CHECK_SAVE_DIR"), name), nil
+			}
+			d := wails.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(win)
+			if ext := filepath.Ext(name); ext != "" {
+				d.AddFilter(strings.ToUpper(ext[1:])+" file", "*"+ext)
+			}
+			return d.PromptForSingleSelection()
+		})(w, r)
 	})
 	if *check != "" {
 		opts.JS = selfCheckScript
@@ -189,7 +205,7 @@ func run() error {
 			go win.HandleWindowEvent(uint(events.Common.WindowClosing)) // what the X does: the hooks first, then the close
 		})
 	}
-	wails := application.New(application.Options{
+	wails = application.New(application.Options{
 		Name:   brand.AppName,
 		Assets: application.AssetOptions{Handler: mux},
 		Linux:  application.LinuxOptions{ApplicationID: appID},

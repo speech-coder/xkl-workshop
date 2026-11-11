@@ -26,10 +26,11 @@ reasoning is recorded.
   `d`/`s`/`l`/`L`, `n`/`N`, `<`/`>`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists
   them, and a test asserts the list and the dispatcher cannot disagree in
   either direction.
-- **Tracks you can choose** (W96, design 15): a Tracks menu in the header shows or hides the spectrogram, energy, F0,
+- **Tracks you can choose** (W96, design 15): a Show menu in the header shows or hides the spectrogram, energy, F0,
   annotations, formants, spectral slice and detail tracks (the waveform is always there); a hidden track asks the
   service for nothing; `ui.tracks` in the settings file is the default. The page's buttons and menus share
   `ui/src/lib/theme/controls.css`.
+- **Several views on one page** (W104, design 15 WS1): *Add view* opens another card on the recording (up to 8, in a grid of Auto or 1 to 4 columns, in memory only); the keyboard acts on the active card; an annotation is edited in one card at a time; Ctrl+S saves the active card, the close question counts all. `AppContext` holds what the cards share; the top bar (`AppBar`, W105) has Add view, the keys list, Print, Export (a CSV of what the views show, W107), Columns and the theme; up to 12 views.
 - **The Edit/View toolbar** (W97, design 16): a command bar over a status strip, `EditToolbar.svelte`; tools that cannot act
   are dimmed with their reason; the items outside their parent lane are a chip that opens a list.
 - **The spectral slice** draws the smoothed spectrum, the LPC envelope, or both
@@ -179,7 +180,7 @@ second — see W2 and W20 before proposing to merge them.
 **Everything geometric goes through `Timeline` (W6).** `ui/src/lib/timeline/`
 is the single source of truth for time-to-pixel mapping. No lane computes its
 own `(value / duration) * 100`, and wavesurfer.js is a *consumer* of the
-timeline, not the owner. The **route** owns the `TimelineState`; lanes receive
+timeline, not the owner. The **view controller** (`ui/src/lib/view/`) owns the `TimelineState`; lanes receive
 it as a prop and report interactions back through callbacks, never mutating it.
 
 Four lanes each deriving geometry independently do not stay aligned — not under

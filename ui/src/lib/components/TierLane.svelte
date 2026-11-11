@@ -59,6 +59,8 @@
 		label: string;
 	}
 
+	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
+	const uid = $props.id();
 	let {
 		name,
 		intervals = [],
@@ -575,12 +577,12 @@
 					spellcheck="false"
 					aria-label="Label of the interval in {name}"
 					aria-invalid={problem ? 'true' : undefined}
-					aria-describedby={problem ? 'label-problem' : undefined}
+					aria-describedby={problem ? `${uid}-problem` : undefined}
 					oninput={() => (problem = null)}
 					onkeydown={editKey}
 					onblur={editBlur}
 				/>
-				{#if problem}<span id="label-problem" class="problem" role="alert">{problem}</span>{/if}
+				{#if problem}<span id="{uid}-problem" class="problem" role="alert">{problem}</span>{/if}
 			</div>
 		{/if}
 		{#if hover && !editing}

@@ -19,7 +19,7 @@ trap '[[ -n ${decoy:-} ]] && kill "$decoy" 2>/dev/null; chmod -R u+w "${tmp:-/no
 [[ ${NO_UI_BUILD:-} == 1 ]] || (cd ../ui && bun run build >/dev/null 2>&1) || { echo "the SPA did not build" >&2; exit 1; }
 tmp=$(mktemp -d)
 go build -tags desktop,purego -o "$tmp/shell" . || exit 1
-mkdir -p "$tmp/data/corpus"
+mkdir -p "$tmp/data/corpus" "$tmp/saved"
 python3 -I - "$tmp/data/corpus/tone.wav" <<'E2'
 import sys, wave, struct, math
 w = wave.open(sys.argv[1], 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
@@ -53,7 +53,7 @@ cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zzbare.wav"
 mkdir -p "$tmp/data/corpus/zz/ro"; cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zz/ro/ro.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zz/ro/ro.TextGrid"; sed -i 's/name = "loose" /name = "" /' "$tmp/data/corpus/zz/ro/ro.TextGrid"; chmod 555 "$tmp/data/corpus/zz/ro"
 # the editor the schema file is opened in: it returns at once, and three seconds later changes the file as a person's editor would
 printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n( sleep 3; sed -i "s/^revision: .*/revision: 3/" "$1"; echo "# a person added this in an editor" >> "$1" ) >/dev/null 2>&1 &\n' "$tmp" > "$tmp/fake-editor"; chmod +x "$tmp/fake-editor"
-MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME="$tmp/config" timeout 330 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
+XKL_CHECK_SAVE_DIR="$tmp/saved" MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME="$tmp/config" timeout 330 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
@@ -115,6 +115,26 @@ except (OSError, KeyError, IndexError, ValueError):
     timit_ok = False
 extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone", "schema.yaml", ".xkl", "zz")) or ".bak" in n or "_edited" in n]
 import re
+import csv as _csv, io as _io
+EXPORT_COLS = ["recording", "view", "time_ms", "f0_hz", "energy_db", "f1_hz", "f2_hz", "f3_hz", "f4_hz", "boundary_type", "tier", "boundary_label", "annotation"]
+try:
+    sd = os.path.join(os.path.dirname(sys.argv[1]), "saved")
+    files = sorted(os.listdir(sd))
+    raw = open(os.path.join(sd, files[0]), "rb").read()
+    table = list(_csv.reader(_io.StringIO(raw.decode("utf-8")[1:], newline="")))
+    hdr, body = table[0], table[1:]
+    recs = [dict(zip(hdr, r)) for r in body]
+    keyed = [(r["recording"], float(r["time_ms"])) for r in recs]
+    export_ok = (len(files) == 1 and re.fullmatch(r"mxklab-view-\d{8}-\d{6}\.csv", files[0]) is not None and raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw
+        and hdr == EXPORT_COLS and all(len(r) == len(EXPORT_COLS) for r in body) and len(body) > 50)
+    lines = raw.decode("utf-8")[1:].split("\r\n")[1:-1]
+    export_quoted_ok = (len(lines) == len(body) and all(re.match(r'^"[^"]+",\d+,-?[\d.]+,', l) and l.endswith('"') for l in lines)
+        and sum(1 for l in lines if re.search(r',"(interval_start|interval_end|landmark)","[^"]*","', l)) == sum(1 for r in recs if r["boundary_type"]))
+    export_order_ok = keyed == sorted(keyed) and len({r["recording"] for r in recs}) == 2 and {r["view"] for r in recs} == {"1", "2"}
+    export_content_ok = (any(r["f0_hz"] for r in recs) and any(r["energy_db"] for r in recs) and any(r["f1_hz"] for r in recs)
+        and {"interval_start", "interval_end"} <= {r["boundary_type"] for r in recs} and all(r["tier"] for r in recs if r["boundary_type"]) and all(r["recording"] for r in recs))
+except (OSError, IndexError, KeyError, ValueError):
+    export_ok = export_order_ok = export_content_ok = export_quoted_ok = False
 try:
     tip = int(re.match(r"(\d+)", d0.get("drag_tip") or "").group(1))
 except AttributeError:
@@ -154,6 +174,8 @@ checks = [
   ("another recording with every track hidden asks the service only for its manifest (10 ms of energy), nothing else", d.get("tracks_switch_asked") == ["energy@manifest"]),
   ("showing the slice asks for the slice at the cursor and for nothing else; showing the pitch asks for the F0 contour only; the energy, the whole energy contour only", bool(d.get("tracks_slice_on_asked")) and all(x == "slice" for x in d.get("tracks_slice_on_asked")) and d.get("tracks_f0_on_asked") == ["f0"] and d.get("tracks_energy_on_asked") == ["energy"] and d.get("tracks_some_lanes") == ["energy", "f0", "slice"]),
   ("hiding a track and showing it again asks for nothing: what was had is kept", d.get("tracks_f0_toggled_asked") == []),
+  ("in Edit mode a preset that leaves the annotations out keeps them, and says so",  d.get("tracks_edit_keeps_annotations") is True),
+  ("with edits not saved a preset that leaves the annotations out keeps them, with their toolbar and its Save, and says so", d.get("unsaved_keeps_annotations") is True),
   ("the Everything preset brings every track back", d.get("tracks_back_lanes") == ["annotations", "detail", "energy", "f0", "formants", "slice", "spectrogram"]),
   ("a double-click on a label zooms in 4x (its length and half either side)", abs((d.get("dbl_zoom_ratio") or 0) - 4) < 0.2),
   ("...with the label in the middle half of the lane", abs((d.get("dbl_left") or 0) - 0.25) < 0.01 and abs((d.get("dbl_right") or 0) - 0.75) < 0.01),
@@ -205,6 +227,14 @@ checks = [
   ("saved, both sides of the boundary are the same new time, and the twin lane's boundary there moved to it while the one 50 ms off stayed", bound_ok),
   ("closing the window with an edit unsaved asks: save first, close without saving, or Cancel (the only way to keep editing)", d.get("close_dirty") is True and d.get("close_title") == "Close with unsaved edits?" and d.get("close_choices") == ["save", "discard", "cancel"]),
   ("...Cancel leaves the window and the edit as they are (past the shell's time limit)", d.get("close_kept") is True),
+  ("several views: the bar across the top has the mark, Add view and the keys list (which opens the one list), and a view's own header neither; with one view there is no Close or Columns; Add view opens a second on the same recording, active, with a Close on each and a Columns choice; the annotation that the first holds with an edit not saved cannot be edited in the second (it says why)", d.get("mc_bar") is True and d.get("mc_bar_keys") is True and d.get("mc_one_card") is True and d.get("mc_two_cards") is True and d.get("mc_same_recording") is True and d.get("mc_edit_refused") is True),
+  ("...each view has its own cursor, a key, the wheel and a click go to the active view only (the first press on another view only makes it the active one), and the second can show another recording and be edited there (the first still shows its own)", d.get("mc_cursors_differ") is True and d.get("mc_third_edits_other") is True and d.get("mc_switch_refused") is True and d.get("mc_third_kept_annotation") is True and d.get("mc_key_to_active") is True and d.get("mc_wheel_inactive") is True and d.get("mc_wheel_active") is True and d.get("mc_click_activates_only") is True and d.get("mc_click_active_seeks") is True and d.get("mc_label_activates_only") is True and d.get("mc_label_active_acts") is True and d.get("mc_other_recording") is True and d.get("mc_second_dirty") is True),
+  ("print: the bar's Print and Ctrl+P (which the browser's own handling does not get) each ask the platform to print the page, once, with the page in the light theme and a legend under each view while it is got ready, and put back after; the bar's buttons and the views' own controls are marked to stay off paper by a print media rule", d.get("mc_print") is True and d.get("mc_print_css") is True and d.get("mc_print_light") is True and d.get("mc_print_restored") is True),
+  ("export: the bar's Export hands every view's data in view to the shell as one CSV file, named for the moment, sent with the type text/csv;charset=utf-8, and the bar says how many rows from how many views were saved where", d.get("mc_export_sent") is True and str(d.get("mc_export_note") or "").startswith("Saved ") and " rows from 2 views to " in str(d.get("mc_export_note"))),
+  ("...the file saved is UTF-8 with a byte order mark and CRLF lines, with the header recording, view, time_ms, f0_hz, energy_db, f1_hz..f4_hz, boundary_type, tier, boundary_label, annotation; every row has all the columns; every string is in double quotes and no number is", export_ok and export_quoted_ok),
+  ("...its rows are ordered by recording and then time ascending, from both views (two recordings, views 1 and 2)", export_order_ok),
+  ("...it holds F0 and energy frames, the formants at the cursor, and interval boundaries with their tier", export_content_ok),
+  ("...the close question counts both views (a save for each, then close without saving, then Cancel), Ctrl+S saves the active view only, the question is then about the other one alone, and closing the saved view leaves the other with its edit", d.get("mc_close_choices") == ["save:0", "save:1", "discard", "cancel"] and "2 edits in 2 views" in str(d.get("mc_close_body")) and d.get("mc_save_active_only") is True and d.get("mc_put_back") is True and d.get("mc_close_choices_one") == ["save", "discard", "cancel"] and d.get("mc_closed") is True and d.get("mc_exception") is None),
   ("...and \"Close without saving\" closes the window, through the guard", d.get("window_closed_by_guard") is True),
   ("a landmark: clicking its tick in Edit mode makes its lane the one edited, and the selected landmark has a handle where it is", d.get("lm_lane_marked") is True and d.get("lm_handle") is True),
   ("...dragging it past its phone's end stops at the end (the containment rule), and the move and a new label are two unsaved edits", d.get("lm_drag_clamped") is True and d.get("lm_status_edits") is True),

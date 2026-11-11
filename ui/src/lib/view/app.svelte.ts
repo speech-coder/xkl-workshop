@@ -1,0 +1,156 @@
+import { latestOnly } from '$lib/api/latest';
+import { listCorpus, userSettings, type CorpusItem } from '$lib/api/client';
+import { NO_AUTOSAVE } from '$lib/tiers/autosave';
+import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
+import { onFontsLoaded } from '$lib/theme/fonts';
+import { applyFontSize } from '$lib/theme/fontsize';
+import { fromNames, type Shown } from '$lib/tracks/tracks';
+import type { Clip } from '$lib/tiers/clipboard';
+import { editingElsewhere, viewsToReload } from './cards';
+
+/** The part of the page that is the application's and not one view's: what several views share (design 15, WS1). */
+export interface CardLike {
+	/** The recording shown, and the annotation (its file) that is being looked at. */
+	selected: string | null;
+	annotation: string | null;
+	editMode: boolean;
+	dirty: boolean;
+	/** How many edits are not saved. */
+	unsaved: number;
+	/** Read the annotations again (another view saved them). */
+	reload: () => void;
+}
+
+/**
+ * What every view shares: the theme and the fonts, the preferences from the settings file, the list of recordings, the shell's request to
+ * close the window, and the views themselves (so that one can ask what the others are doing). One of these, made by the host; each view
+ * is given it.
+ *
+ * It has effects, so it is made in a component's script (the host's), as a view is.
+ */
+export class AppContext {
+	// ssr = false, so this runs in the browser and can read storage directly: the mode is known before the first render rather than
+	// corrected after it. The inline script in app.html has already stamped the same value on <html>, which stops a flash of the wrong theme.
+	themeMode = $state<ThemeMode>(readStoredMode());
+
+	// What makes a canvas lane redraw that is not data: the theme, and a font face arriving (text drawn before it did is still in the
+	// fallback until something redraws it).
+	fontsLoaded = $state(0);
+
+	/**
+	 * The page is being got ready for the printer (and until it has been printed): drawn in the light theme whatever was chosen, so that
+	 * the figures are black on white, and the canvases redraw for it. The chosen theme is not changed or stored; it comes back after.
+	 */
+	printing = $state(false);
+	/** The theme on the page now: the chosen one, or the light one for the printer. */
+	shownMode = $derived<ThemeMode>(this.printing ? 'light' : this.themeMode);
+	drawKey = $derived(`${this.shownMode}:${this.fontsLoaded}`);
+
+	/** The recordings of the corpus, and why the list could not be read. */
+	items = $state<CorpusItem[]>([]);
+	itemsError = $state<string | null>(null);
+
+	/** The preferences (the settings file), read at the start and whenever focus returns to the window. */
+	autosave = $state(NO_AUTOSAVE);
+	settingsError = $state<string | null>(null);
+	/** The tracks a new view starts with, from the settings file; null until it has been read. */
+	defaultTracks = $state<Shown | null>(null);
+
+	/** The views, in the order they are shown. */
+	cards = $state<CardLike[]>([]);
+
+	/** The keys list is open (one for the page; the `?` key opens it from the active card). */
+	helpOpen = $state(false);
+
+	/** What Copy or Cut took: the application's, so that a label copied in one view is pasted in another. */
+	clip = $state<Clip | null>(null);
+
+	/** The close question is open: nothing is saved on its own meanwhile. */
+	askClose = $state(false);
+
+	private beginSettingsAsk = latestOnly();
+
+	/**
+	 * Another view that holds this view's annotation: it is being edited there, or has edits not saved. An annotation is edited in one view
+	 * at a time (design 15, §5.5): the others show it, and cannot go into Edit mode until that one has saved or left it.
+	 */
+	editingElsewhere = (card: CardLike, annotation: string | null = card.annotation): CardLike | null => editingElsewhere(this.cards, card, annotation);
+
+	/** A view saved its annotation: the other views of that recording read it again, so that they show what is saved. */
+	saved = (card: CardLike) => viewsToReload(this.cards, card).forEach((c) => c.reload());
+
+	setTheme = (mode: ThemeMode) => {
+		this.themeMode = mode;
+		storeMode(mode);
+		// Applied HERE as well as in the effect below, and synchronously. A canvas reads its colours with getComputedStyle at draw time, and
+		// effects across components are not ordered - so the spectrogram could redraw before <html data-theme> had changed and paint itself in
+		// the theme being left. Stamping the attribute in the handler means it is already true by the time any effect runs.
+		apply(mode);
+	};
+
+	loadSettings = () => {
+		const current = this.beginSettingsAsk();
+		void userSettings().then((r) => {
+			// Focus can come twice in a moment: only the answer to the latest ask is the file as it is now.
+			if (!r || !current()) return;
+			this.autosave = r.settings.autosave;
+			applyFontSize(r.settings.ui?.font_size ?? 0);
+			// the first reading is what a new view starts with; later readings do not undo a choice
+			if (this.defaultTracks === null) this.defaultTracks = fromNames(r.settings.ui?.tracks);
+			this.settingsError = r.error ?? null;
+		});
+	};
+
+	/** The desktop window refuses to close until the page says to (desktop/closeguard.go); a route of the shell's, in a browser a 404. */
+	tellShell = (route: string) => void fetch(route, { method: 'POST' }).catch(() => {});
+
+	/** The shell asked the page to close (set by the host, which knows all the views). */
+	onShellClose: () => void = () => {};
+
+	constructor() {
+		$effect(() => onFontsLoaded(() => this.fontsLoaded++));
+
+		// No live system-following any more: with the mode always an explicit ground rather than "whatever the system says", a preference that
+		// changed underneath a chosen theme would be overriding a decision the viewer made. The system still picks the first view, in
+		// readStoredMode().
+		$effect(() => {
+			apply(this.shownMode);
+		});
+
+		$effect(() => {
+			listCorpus()
+				.then((got) => {
+					this.items = got;
+				})
+				.catch((e) => (this.itemsError = String(e)));
+		});
+
+		$effect(() => {
+			this.loadSettings();
+			window.addEventListener('focus', this.loadSettings);
+			return () => window.removeEventListener('focus', this.loadSettings);
+		});
+
+		// The shell tells the page by answering a request the page keeps waiting on. In a browser there is no such route (a 404, or the site's
+		// own page, which is not the word "close"), and the page stops asking.
+		$effect(() => {
+			let alive = true;
+			(async () => {
+				while (alive) {
+					try {
+						const r = await fetch('/__shell/wait');
+						if (!alive) return;
+						if (r.status === 204) continue;
+						if (!r.ok || (await r.text()) !== 'close') return;
+						this.onShellClose();
+					} catch {
+						await new Promise((done) => setTimeout(done, 1000));
+					}
+				}
+			})();
+			return () => {
+				alive = false;
+			};
+		});
+	}
+}

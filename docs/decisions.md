@@ -1751,6 +1751,89 @@ The toolbar button that cut an interval in two (W78) is now called **Split**: it
 
 ---
 
+#### W101 — The header menu is "Show"; the annotation lane, toolbar included, is one component; the annotations are held while edited or unsaved; the keys are short
+
+**Decided 2026-11-29 (requests).**
+
+- **"Show", not "View"**: the header button that shows or hides tracks (design 15) is **Show ▾**, because *View* is the annotation lane's (View | Edit).
+- **The annotation toolbar is part of the annotation lane** (`AnnotationPane.svelte`): one component draws the toolbar, the bars that search and check, the lanes and the notes under them, or **none of it** when the annotations are hidden. **The toolbar is visible only when the lanes are.** It holds no state and imports nothing from SvelteKit (W17); its parts come in as snippets, which is as far as it can go until the page's state is out of the page (the view controller of design 15, WR1 and WR2), after which it is one thing that a notebook (anywidget, Marimo) can take whole.
+- **So the annotations cannot be hidden while there are edits not saved** (the toolbar, with its Save, goes with them), as they cannot be while a lane is being edited; a preset or a toggle that would is kept, and the page says why. This replaces the toolbar's earlier exception, which stayed on the page for unsaved edits.
+- **The `?` list is short**: the essential, with active verbs, one line each (the long entries were two or three clauses).
+
+---
+
+#### W102 — The page's state and logic are a view controller (design 15, step WR1)
+
+**Done 2026-11-29.**
+
+- **The script of the page is `ViewController`** (`ui/src/lib/view/controller.svelte.ts`, outside `components/`, so W17 does not apply to it): one class holding the timeline, the analyses, the annotation sets and their edits, the selection, the searches and popups, and everything done to them. Every function is a field (an arrow function), every reactive value a field with its rune, and the 24 effects are in the constructor, in the order they had. The page (`+page.svelte`) is `const view = new ViewController()` and a template that reads it: 3,953 lines became 834 and 3,204.
+- **No visible change, which is the rule of the step**: the window check is the same 115 checks, unchanged, all passing; the 1,187 unit tests are the same, and the tests that read the page's source read it and the controller as one (the name `view.x` or `this.x` is not what they are about).
+- **How it was done**: by a script, not by hand (a TypeScript-aware rewrite: every reference to a top-level name resolved by the compiler's own symbol table, so a local that shadows a member is left alone; the template rewritten from Svelte's own AST, with its scopes for `{#each}`, snippets and `{@const}`, and shorthand attributes made explicit). The compiler's checks, not the script, are the proof that nothing was missed.
+- **Next, WR2**: the template becomes a `ViewCard` component that is given a controller, and the page a host with one card.
+
+---
+
+#### W103 — A view is a card: `ViewCard` draws a controller, and the page is a host (design 15, step WR2)
+
+**Done 2026-11-29.**
+
+- **`ViewCard.svelte`** (`ui/src/lib/components/`) is the template of the page, with its styles and its window handlers: the header with the recording, the lanes and the readings, the annotation pane, the popups and the questions it asks. It is **given a controller** (`let { view } = $props()`, a `ViewController`, W102) and draws it. It imports nothing from SvelteKit (W17, held by the lint rule) and reaches the library by relative paths, as the other components do.
+- **The page is a host**: `let view = $state(new ViewController())` and `<ViewCard bind:view />`, nothing else. The controller is a bindable prop because the card binds parts of it to the components it draws (`bind:query={view.query}` on the search bar), and Svelte asks, in development, that the owner of what is bound declares it so (found by running the app in development, which the window check, a production build, cannot show). **A host with several cards (WS1) does the same for each**: `<ViewCard bind:view={cards[i]} />`, not a plain `{view}`. The `$state(...)` wrapper is what lets the host bind a variable; it does not wrap the instance, which a class is not. A second recording's view is a second controller and a second card (design 15, WS1); which recordings, and the workspace that holds them, is WS2.
+- **No visible change**: the window check is the same 115 checks, unchanged, all passing, and the 1,187 unit tests too.
+- **What is not yet the card's alone**: the global handlers (`<svelte:window>` keys, resize, context menu) are drawn by the card, which is right for one card and is what WS1 changes (the host routes them to the active card); the header's brand mark, the keys button and the theme toggle are the card's for now, and become the host's with the workspace.
+
+#### W104 — Several cards on one page: `AppContext` holds what they share, the host holds the cards (design 15, step WS1)
+
+**Done 2026-11-29.**
+
+- **What a card owns and what the application owns.** A `ViewController` keeps everything about one view (its recording, timeline, cursor, tracks, annotation sets, edits, popups). What several views share is in `AppContext` (`ui/src/lib/view/app.svelte.ts`): the theme and the fonts, the settings file (autosave, the tracks a new view starts with), the list of recordings, the shell's request to close, and the list of the cards themselves. It is made once, by the host, and each controller is given it.
+- **The host** (`+page.svelte`) makes the cards, decides which is *active* and lays them out: **Add view** (header of a card; at most 8, `MAX_CARDS`) opens another view of the recording on show, with the same tracks, a fresh timeline and no cursor; **×** closes one (asking first if it has edits not saved; the last cannot be closed); **Columns** (Auto, 1 to 4) appears with more than one card. Auto gives 1, 2 (to four cards), 3 (to six) and 4 columns, never more than a card of 560 px fits in the window. The rules that can be stated without a page are in `ui/src/lib/view/cards.ts` and unit-tested (`columnsFor`, `nextActive`, `editingElsewhere`, `viewsToReload`).
+- **The keyboard acts on the active card**, the one last pointed at or focused (an outline shows it when there are several). The window's key and context-menu handlers go to it; resize and scroll go to all.
+- **One editing card per annotation (design 15 §5.5).** A card cannot go into Edit mode on an annotation that another card is editing or holds unsaved edits in; it says so (`This annotation is being edited in another view…`). Another *annotation*, of the same recording or another, is edited in its own card. When a card saves, the other cards of that recording that have no edits of their own read the annotations again, so that they show what is saved.
+- **Saving and closing.** Ctrl+S saves the active card only. The close question (the desktop window, and the browser's own warning) counts every card: one with edits has the single "Save first"; several have one "Save <recording>" each. Autosave is the application's setting and acts on every card that has edits.
+- **Found on the way:** a card's first spectrogram request was made with the timeline's placeholder (16 kHz) before the manifest had set it, and the service refused it (400) about half the time for a card added to a page. The lane is now given its recording only once the manifest has arrived (`pcmRate`). Switching a card to another recording while another rate is on show can still ask once with the old rate; not changed here.
+- **Proof.** Window checks: 118, the 115 as before and three new (two cards on one recording, the second active; the annotation held by the first cannot be edited in the second; each has its own cursor and a key goes to the active one only; the second shows another recording and is edited there; the close question counts both; Ctrl+S saves the active one only and the other keeps its edit; closing the saved card leaves the other). Each was run against the defect it exists to catch (keys to every card, the close question counting only the active card, the edit rule removed) and the run failed. Unit tests: `cards.test.ts`, 17.
+- **Not done (WS2 and later):** the workspace snapshot file, the workspace menu, "Open recording…". The cards are in memory only and the page opens with one. Each card still polls the annotation schemas on its own (every 2 s); the keys and Go-to-time dialogs are per card.
+
+#### W105 — The top bar is a component and holds what is the window's: Add view and the keys list (design 15, after WS1)
+
+**Done 2026-11-30.**
+
+- **`AppBar.svelte`** (`ui/src/lib/components/`, props only, W17): the mxklab mark, **Add view**, **? keys**, then (with more than one view) **Columns**, then the theme. The page is left with the cards and the questions.
+- **Why these two:** both are for the window and every view. Add view adds next to the active card; the keys list is the same for all, so there is **one** `KeyHelp` (the page's), opened from the bar or by `?` on the active card, and its open state is `AppContext.helpOpen` (a card's `helpOpen` is a view of it).
+- **Show stays on its card** (decided with the reader): tracks are per card (design 15), so hiding one in a card changes that card only.
+- **Proof:** window checks 118 as before, with the first of the three extended (the bar's order, no such buttons in a card's header, the keys button opens the one list); run with the keys button removed, the checks fail.
+
+#### W106 — With several views, the wheel and the pointer act in the active view only (design 15, after WS1)
+
+**Done 2026-11-30.**
+
+- There is one active view at all times; the keyboard already acted on it (W104). Now the **wheel** over a lane and a **press** in the lanes of another view do nothing to that view: the press makes it the active one and is not also a click in its lanes, so a cursor cannot be moved in the wrong time slice. The next press seeks, the wheel then answers. With one view nothing changes.
+- Done in `ViewCard` at the lanes' grid (`.workspace`): the wheel handler is skipped when the card is not active; a capture handler records, **before the press activates the card**, that it began on an inactive one, and swallows that press and its click. (Read after activation, the card already counts as active: found by the window check.)
+- Not covered: the card's header and toolbar, the annotation pane and the popups work at the first click in any view, since they do not move its cursor or zoom.
+- **Review fixes (2026-11-30):** the click of that press is swallowed in the capture phase, so it reaches no label, lane name or lane menu either; the flag is cleared by the next press and by a timer (a right-button press or a drag let go elsewhere has no click); the × of a card does not make it the active one before closing it; a view's recording rate (`pcmRate`) is reset when it switches recording, so that its spectrogram does not ask with the old rate; the clipboard is the application's (`AppContext.clip`), so a label copied in one view pastes in another. Left as they were: each view polls the schemas itself; creating an annotation or changing lanes in one view does not yet reload the others of that recording.
+- **Proof:** window checks 118; the first multi-view check extended (wheel on an inactive view moves nothing, on the active one moves its cursor only; the first click on the other view activates it and leaves its cursor, the second seeks); run with the guard removed, it fails.
+
+#### W107 — Print, Export to CSV, and twelve views (design 15, after WS1)
+
+**Done 2026-11-30.**
+
+- **Print.** The bar's **Print** button and **Ctrl+P** call `window.print()`: the whole page, every view as it is on screen. That is all Wails' `WebviewWindow.Print()` does on Linux (v3.1.0 runs `window.print();` in the page), so the page does it itself and the same code serves a browser. Ctrl+P is taken by the page (the web view has no print key of its own) and listed in `?` (group Page). On paper the window's controls stay off by `@media print` rules: the bar's buttons and Columns and the theme (`.no-print`), a view's buttons, Show menu, editing toolbar and New annotation, and the active view's outline; a view does not break across a sheet. **Not checked:** the platform's print dialog itself (a window check cannot answer it); the check holds that the call is made, once, and that the print rules exist, and the layout was looked at under emulated print media in a browser. The theme's colours print as they are on screen.
+- **Export.** The bar's **Export** writes one CSV table for every view, of what is in view (`ui/src/lib/export/csv.ts`, pure and tested). A row is something at an instant of a recording, a column it lacks is empty: `recording, view, time_ms, f0_hz, energy_db, f1_hz, f2_hz, f3_hz, f4_hz, boundary_type, tier, boundary_label, annotation`. Rows: the F0 and energy frames whose instant is in view (frames at one sample share a row; zero F0 is a reading, a missing one is empty), one row at the cursor with its formants (F1..F4; the service gives them at the cursor only), and a row for each end of each interval (`interval_start`, `interval_end`, with the interval's label) and each landmark (`landmark`), in the annotation on show with its unsaved edits. Ordered by `recording`, then `time_ms` ascending, then `view`, so two views of one recording interleave in time. A track that is hidden contributes nothing. Times are milliseconds to the microsecond. UTF-8 with a byte order mark (so a spreadsheet reads IPA), CRLF, every string value in double quotes (a quote inside doubled, RFC 4180), numbers bare, a missing value nothing between the commas (so an empty label, `""`, is not a missing one); a label that begins with `=`, `+` or `@` gets a leading apostrophe so that a spreadsheet does not run it (every other label is exactly as it is). The name is `mxklab-view-YYYYMMDD-HHMMSS.csv`, the type `text/csv;charset=utf-8`.
+- **Delivery, in both worlds** (`ui/src/lib/export/save.ts`): the page first posts the bytes to `/__shell/save`; the desktop shell (`desktop/save.go`) opens the system's own Save dialog (`Dialog.SaveFile`, the page's name only a suggestion: its last path element) and writes the file, answering where, or 204 for a cancel. A browser has no such route, so the page falls back to a Blob download under the file's name and type. The web view starts no download from a link, which is why the route exists. **Not checked:** the native Save dialog itself (a check writes to the folder in `XKL_CHECK_SAVE_DIR` instead).
+- **Twelve views** (`MAX_CARDS`, was eight): Auto lays 7 to 12 out in four columns.
+- **Proof:** unit tests for the table (17: what is in view, order, quoting, the formula guard, each run against the defect it exists to catch) and the delivery (6); Go tests for the route (6, the path guard run against its defect); window checks 123: the 118 and five new (Print and Ctrl+P and the print rules; the export's request and note; the file's format, its order from two recordings, and its content), run with the sort reversed and Ctrl+P not prevented, and failing. Also run in Chromium: the download, its name and bytes.
+
+#### W108 — Printing is a figure: light theme, the screen's layout scaled to the sheet, a legend under each view (design 15, after W107)
+
+**Done 2026-11-30.** Replaces the print rules of W107, which printed the live page: the first PDF made from it (Chromium's own) had **blank figures**. Cause: a print lays the page out at the sheet's width, a lane's canvas that is resized is cleared, and nothing redraws it.
+
+- **Print is a mode** (`AppContext.printing`): the page is drawn in the **light theme** whatever was chosen (the canvases redraw for it; the chosen theme is not changed or stored), the layout is **held as it is on screen** (the page's width and its number of columns are frozen, so that no lane changes its width), and the whole page is **zoomed to fit a landscape sheet** (960 px of content at 96 dpi). The canvases are redrawn in that layout, three frames, before `window.print()` is called. `afterprint` puts everything back; a web view that returns from `print()` at once, with its dialog still open, is put back when its window is focused again.
+- **On the sheet:** the figures (waveform, time axis, energy, F0, spectrogram, formants, spectrum, the annotation lanes, every tier and not the six that fit the window), and **under each view its legend** (`PrintLegend`, `lib/export/legend.ts`, tested): the recording, rate and length, the span shown, the cursor and what the annotation says there, the annotation, the spectrum at the cursor (window, DFT or LPC and its order, F0, the peaks), and a key to the colours drawn. **Not on it:** the bar's buttons, a view's buttons, Show menu and toolbar, the lanes' gutter buttons and option boxes, the hint lines; the recording's name is text.
+- **Checked** in Chromium: a PDF made through this path has one landscape page and its figure images are filled (they were blank), and the page under print media shows the screen's arrangement, light, with the legends. The window check holds the mode: Print calls `print()` once, the page is light with a legend per view meanwhile, and `afterprint` restores the theme and the zoom; Ctrl+P likewise. **Not checked:** the desktop web view's own print output (WebKit): `zoom`, `afterprint` and the focus fallback are what is relied on there.
+
+---
+
 ---
 
 ## 3. Still open

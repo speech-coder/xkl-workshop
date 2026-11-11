@@ -390,7 +390,7 @@ export const BINDINGS: Binding[] = [
 	{ group: 'Audio', keys: ['p'], display: 'p', action: 'Play the selected region w\u2192e' },
 	{ group: 'Audio', keys: ['P'], display: 'P', action: 'Play the whole file' },
 	{ group: 'Audio', keys: ['0'], display: '0', action: 'Stop playback' },
-	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause (new)' },
+	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause' },
 	{
 		group: 'Spectrum slice',
 		keys: ['d', 's', 'l'],
@@ -401,92 +401,92 @@ export const BINDINGS: Binding[] = [
 		group: 'Spectrum slice',
 		keys: ['L'],
 		display: 'L',
-		action: 'Both envelopes at once (new)'
+		action: 'Both envelopes at once'
 	},
 	{
 		group: 'Spectrum slice',
 		keys: ['n', 'N'],
 		display: 'n / N',
-		action: 'LPC coefficients down / up (2-20, default 14)'
+		action: 'LPC order down / up (2\u201320)'
 	},
 	{
 		group: 'Annotation',
 		keys: ['<', '>'],
 		display: '< / >',
-		action: 'Cursor to the previous / next annotation in the active tier (new)'
+		action: 'Cursor to the previous / next annotation'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'F2 / Enter',
-		action: 'Change the label of the selected interval or landmark in a popup over its lane, pointing at it (so the cursor need not be moved to it); Enter on a focused label does the same; Enter keeps it, Esc leaves it as it was'
+		action: 'Change the label of the selected item in a popup'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'View | Edit switch',
-		action: 'Switch Edit mode on or off; in it one lane (marked) is edited, and clicking another lane\'s name or label chooses it'
+		action: 'Turn Edit mode on or off; edit one lane at a time'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Tab to a boundary',
-		action: 'In Edit mode, Tab reaches the two boundaries of the selected label (then \u2190 / \u2192)'
+		action: 'Reach the boundaries of the selected label (then \u2190 / \u2192)'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: '\u2190 / \u2192 on a boundary',
-		action: 'Move a boundary you have clicked by 1 ms (Shift: 10 ms), with those at the same instant in other lanes (Ctrl: this one alone)'
+		action: 'Nudge a boundary 1 ms (Shift 10 ms); Ctrl: this lane only'
 	},
 	{ group: 'Annotation', keys: [], display: 'Ctrl+Z / Ctrl+Shift+Z', action: 'Undo / redo an edit or a move' },
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'F8 / Shift+F8',
-		action: 'Go to the next / previous place where nested lanes disagree (a word boundary with no phone boundary of its lane near it); the Nesting button above the lanes lists them'
+		action: 'Go to the next / previous nesting disagreement'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Insert',
-		action: 'In Edit mode, at the cursor, in the lane being edited: add a landmark, or split the interval under the cursor in two (the first part keeps its label); type the name, Esc drops it'
+		action: 'Add a landmark, or split the interval, at the cursor'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+C / Ctrl+V',
-		action: 'Copy the selected label or landmark; paste in Edit mode into the lane being edited: a landmark at the cursor, an interval into the selected one (a labelled one takes the label; one with no label takes the label and the copied length)'
+		action: 'Copy / paste the selected label or landmark'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+X',
-		action: 'Cut the selected label or landmark in Edit mode, in the lane being edited: a label is copied and cleared (the interval stays, with no label); a landmark is copied and deleted; Ctrl+V pastes it'
+		action: 'Cut the selected label or landmark'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+J',
-		action: 'Merge the selected interval with the one after it, in Edit mode (the boundary between them goes; if both are labelled and differ you choose which label is kept)'
+		action: 'Merge the selected interval with the next one'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Delete',
-		action: 'Delete the selected label or landmark, in Edit mode (asks first; the interval before it takes its place)'
+		action: 'Delete the selected label or landmark (asks first)'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+F',
-		action: 'Find in the labels (Enter / Shift+Enter: next / previous match; Esc closes), in all text tiers or one'
+		action: 'Find in the labels (Enter: next, Esc: close)'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+S',
-		action: 'Save the edits: replace the file (the original kept as .bak) or save a copy, _edited'
+		action: 'Save the edits'
 	},
 	{
 		group: 'Spectrogram',
@@ -510,7 +510,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Spectrogram',
 		keys: ['g'],
 		display: 'g',
-		action: 'Grey levels: smooth / 9 (as xkl) / 5 / 3'
+		action: 'Grey levels: smooth / 9 / 5 / 3'
 	},
 	{
 		group: 'Spectrogram',
@@ -524,20 +524,20 @@ export const BINDINGS: Binding[] = [
 		display: 'G',
 		action: 'Reset contrast, gamma and levels'
 	},
-	{ group: 'Mouse', keys: [], display: 'Wheel', action: 'Cursor back / forward' },
+	{ group: 'Mouse', keys: [], display: 'Wheel', action: 'Cursor back / forward (the active view)' },
 	{
 		group: 'Mouse',
 		keys: [],
 		display: 'Shift + wheel',
-		action: 'Pan the view, leaving the cursor where it is'
+		action: 'Pan the view'
 	},
-	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor to that instant' },
-	{ group: 'Mouse', keys: [], display: 'Hover a label', action: 'Show it whole, in a layer of its own' },
+	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor there (first click on another view: make it active)' },
+	{ group: 'Mouse', keys: [], display: 'Hover a label', action: 'Show it whole' },
 	{
 		group: 'Mouse',
 		keys: [],
 		display: 'Double-click a label',
-		action: 'Zoom to it: an interval with half its length either side, a landmark with half a second'
+		action: 'Zoom to it'
 	},
 	{
 		group: 'Mouse',
@@ -549,7 +549,8 @@ export const BINDINGS: Binding[] = [
 		group: 'Mouse',
 		keys: [],
 		display: 'Drag a boundary',
-		action: 'Move it (it snaps to the cursor line); boundaries of other lanes at the same instant go with it, unless Ctrl (Cmd) is held; Esc drops the drag'
+		action: 'Move a boundary; Ctrl: this lane only; Esc: cancel'
 	},
+	{ group: 'Page', keys: [], display: 'Ctrl+P', action: 'Print the page (every view)' },
 	{ group: 'Help', keys: ['?'], display: '?', action: 'Show this list' }
 ];

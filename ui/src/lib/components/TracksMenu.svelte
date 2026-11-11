@@ -71,11 +71,11 @@
 		aria-haspopup="menu"
 		aria-expanded={open}
 		bind:this={trigger}
-		title="Choose which tracks are shown"
+		title="Show or hide the tracks of the page"
 		onclick={() => (open = !open)}
-	>Tracks ▾</button>
+	>Show ▾</button>
 	{#if open}
-		<div class="xk-menu" role="menu" aria-label="Tracks" bind:this={panel} onkeydown={keydown} tabindex="-1">
+		<div class="xk-menu" role="menu" aria-label="Show" bind:this={panel} onkeydown={keydown} tabindex="-1">
 			<div class="xk-menu-heading" role="presentation">Presets</div>
 			{#each PRESETS as p (p.name)}
 				<button type="button" class="xk-menu-item" role="menuitemradio" aria-checked={current === p.name} data-preset={p.name} onclick={() => (onPreset(p.tracks), close(true))}>{p.name}</button>

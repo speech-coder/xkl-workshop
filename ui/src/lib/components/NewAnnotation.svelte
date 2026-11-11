@@ -9,6 +9,8 @@
 	 * saved under. It says the file it will write, and why the button is off when it is. It makes nothing itself: the page
 	 * asks the server, and shows what the server said in `error`.
 	 */
+	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
+	const uid = $props.id();
 	let {
 		schemas,
 		recording,
@@ -69,8 +71,8 @@
 	}
 </script>
 
-<form class="new-annotation" onsubmit={submit} aria-labelledby="new-annotation-title">
-	<h2 id="new-annotation-title">{hasAnnotation ? 'Another annotation of this recording' : 'This recording has no annotation yet'}</h2>
+<form class="new-annotation" onsubmit={submit} aria-labelledby="{uid}-title">
+	<h2 id="{uid}-title">{hasAnnotation ? 'Another annotation of this recording' : 'This recording has no annotation yet'}</h2>
 	<p class="what">Make one from a schema: the lanes you tick, one empty interval over the whole recording in each interval lane, to be cut and labelled.</p>
 
 	{#if schemas.length === 0}

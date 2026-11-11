@@ -1,0 +1,3216 @@
+import { untrack } from 'svelte';
+import type { AppContext, CardLike } from './app.svelte';
+import type WaveformLane from '$lib/components/WaveformLane.svelte';
+import type { Boundary } from '$lib/components/TierLane.svelte';
+import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
+import { checkContain, unreadableRules, type CLane, type Violation } from '$lib/tiers/contain';
+import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
+import { autosaveTarget } from '$lib/tiers/autosave';
+import { tiersToSave } from '$lib/tiers/document';
+import { mergeSets } from '$lib/tiers/sets';
+import { copyTool, cutTool, deleteTool, insertTool, labelTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
+import type { Relations } from '$lib/tiers/lanes';
+import { laneTools, moveTarget, noRelations, relationEdits, relationsOf } from '$lib/tiers/lanes';
+import { schemaChangeNote } from '$lib/tiers/schemawatch';
+import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
+import { resolveTierName } from '$lib/tiers/names';
+import { sliceCaption } from '$lib/tiers/caption';
+import { defaultSetIndex } from '$lib/tiers/default';
+import { at as pointAt } from '$lib/tiers/points';
+import { ownsWheel } from '$lib/tiers/scroll';
+import { allTracks, cannotHide, keptNote, whileEditing, keyNote, needsSlice, toggle as toggleTrack, type Shown, type Track } from '$lib/tracks/tracks';
+import { findMatches, compile, matchKey, noQuery, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
+import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
+import { planWide, wideSummary, type ReplaceScope, type WidePlan } from '$lib/tiers/replacewide';
+import { strandRoom } from '$lib/tiers/strand';
+import { disagreements, issueKey, pairsOf, type CheckLane, type Disagreement } from '$lib/tiers/nesting';
+import { applyDelete, planDelete, type DeleteContext, type DeletePick, type DeletePlan } from '$lib/tiers/remove';
+import { noEdits, setLabel, setLabels, undo as undoEdit, redo as redoEdit, labelOf, isEdited, isMoved, moveBoundaries, movePoint, pointOf, isPointMoved, editCount, sourcesEdited, dropSource, labelProblem, liveIntervals, insertPoint, insertedPoints, inTimeOrder, nextInsertIndex, nameInserted, cancelInserted, splitInterval, splitProblem, minPieceSeconds, isDeleted, joinSteps, intervalLabelProblem, type Ref } from '$lib/tiers/edits';
+import { mergedLabel, mergeIntervals, needsChoice, pairAfter, type MergeHow } from '$lib/tiers/merge';
+import { copyInterval, copyPoint, cutInterval, cutPoint, pasteInterval, type Clip } from '$lib/tiers/clipboard';
+import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
+import { endMarkAfterMove, followInterval, type EndMark } from '$lib/tiers/endmark';
+import { envelopeFlags, type EnvelopeMode } from '$lib/spectrum/plot';
+import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
+import { wheelPixels } from '$lib/waveform/render';
+import { decodeAtRate, type DecodedAudio } from '$lib/waveform/decode';
+import { gotoMs, handleKey, moveCursorSamples, wheelStepSamples, type NavState } from '$lib/timeline/keys';
+import { emptyName, emptyWord } from '$lib/tiers/empty';
+import { clampScroll, clampZoom, createTimeline, visibleRange, scrollBySamples, sampleToMs, sampleToX, xToSample, type TimelineState } from '$lib/timeline/timeline';
+import type { ExportView } from '$lib/export/csv';
+import type { LegendData } from '$lib/export/legend';
+import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictError, tiersFor, saveTiers, annotationSchemas, openSchemaFile, changeLanes, editSchema, type SchemaEdit, createAnnotation, type LaneOp, type AnnotationSchema, type NewAnnotation as NewAnnotationRequest, type Layer, type TierSet } from '$lib/api/client';
+
+	/**
+	 * What the popup is the label of, as it was when it opened, with the room the item has. A blur can end the popup after the page has
+	 * moved on (a click on another lane clears the item that was being named), and what was typed must still go where it was typed, and
+	 * be judged by the room it had then.
+	 */
+	export type PopupTarget = {
+		kind: 'interval' | 'point';
+		item: number;
+		id: string;
+		index: number;
+		bound: number | null;
+		fresh: boolean;
+		linked: number;
+		room: { lo: number; hi: number };
+		roomLinked: { lo: number; hi: number };
+	};
+
+	export type LaneSubmit = { name: string; kind: 'interval' | 'point'; before: string; role?: string; modifies?: string; relations?: Relations; inSchema?: boolean };
+
+/**
+ * The state of one recording's view: the timeline, the analyses, the annotation sets and their edits, the selection, the searches, the
+ * popups, and everything done to them (design 15, WR1). It was the script of the page, and is moved here whole, as one class, so that the
+ * page can be a host for a view and a second view can be another instance (WR2, WS1).
+ *
+ * Every function is a field (an arrow function) so that it can be handed to a component as it stands, and every reactive value is a
+ * field with its rune. The effects are in the constructor, in the order they had, and need the component context it is made in.
+ */
+export class ViewController implements CardLike {
+	/** What the views share: the theme, the preferences, the recordings, the shell (view/app.svelte.ts). */
+	app: AppContext;
+	get themeMode() {
+		return this.app.themeMode;
+	}
+	get drawKey() {
+		return this.app.drawKey;
+	}
+	get items() {
+		return this.app.items;
+	}
+	get autosave() {
+		return this.app.autosave;
+	}
+	get settingsError() {
+		return this.app.settingsError;
+	}
+	get printing() {
+		return this.app.printing;
+	}
+	get askClose() {
+		return this.app.askClose;
+	}
+
+	/**
+	 * What this view shows, as the export needs it (lib/export/csv.ts): the span in view, and the tracks that are shown (one that is hidden
+	 * contributes nothing, as it is not on the page). The annotation is as it is on screen, with the edits not yet saved.
+	 */
+	exportSource = (n: number): ExportView | null => {
+		const t = this.timeline;
+		if (!this.selected || !this.pcmRate || !t.sampleRate) return null;
+		const { from, to } = visibleRange(t, this.laneWidth);
+		const set = this.tierSets[this.tierSetIndex];
+		const annotated = this.shown.has('annotations') && !!set;
+		const cursor = this.cursorSample;
+		return {
+			recording: this.selected,
+			view: n,
+			sampleRate: t.sampleRate,
+			from,
+			to,
+			energy: this.shown.has('energy') ? this.energyLayer : null,
+			f0: this.shown.has('f0') ? this.f0Layer : null,
+			formants: this.shown.has('formants') && this.slice && cursor !== null ? { sample: cursor, hz: this.slice.peaks.map((p) => p.freq_hz) } : null,
+			annotation: annotated ? set.source : '',
+			intervalLanes: annotated ? this.labelTiers.map((l) => ({ name: l.name, intervals: l.intervals.map((iv) => ({ start_sample: iv.start_sample, end_sample: iv.end_sample, label: iv.label })) })) : [],
+			pointLanes: annotated ? this.pointTiers.map((l) => ({ name: l.name, points: l.points.map((p) => ({ t_s: p.t_s, text: p.text })) })) : []
+		};
+	};
+
+	/** What the legend printed under this view says (lib/export/legend.ts): what is on show, in words. */
+	legendSource = (): LegendData | null => {
+		const t = this.timeline;
+		if (!this.selected || !this.pcmRate || !t.sampleRate) return null;
+		const { from, to } = visibleRange(t, this.laneWidth);
+		const set = this.tierSets[this.tierSetIndex];
+		const spectrum = this.shown.has('slice') && this.slice && this.cursorSample !== null;
+		return {
+			recording: this.selected,
+			sampleRate: t.sampleRate,
+			totalSamples: t.totalSamples,
+			from,
+			to,
+			samplesPerPixel: t.samplesPerPixel,
+			cursor: this.cursorSample,
+			captions: this.shown.has('annotations') ? this.sliceCaptions.map((c) => ({ tier: c.tier, text: c.text })) : [],
+			annotation: this.shown.has('annotations') && set ? { name: set.variant || set.source, tiers: this.labelTiers.length + this.pointTiers.length } : null,
+			spectrum:
+				spectrum && this.slice
+					? { windowMs: this.SLICE_WINDOW_MS, mode: this.mode, lpcOrder: this.lpcCoefficients, f0Hz: this.slice.f0_hz, peaksHz: this.slice.peaks.map((p) => p.freq_hz) }
+					: null
+		};
+	};
+
+	/** The card's own element, for what looks at the page: with several cards, a lookup stays inside its own. */
+	root = $state<HTMLElement | null>(null);
+	/** Read the annotations of the recording again, as another view saved them (a view with edits of its own is left as it is). */
+	reload = () => {
+		if (this.selected && !this.saving && !this.dirty) void this.loadTiers(this.selected, this.annotation);
+	};
+	/** The annotation (its file) that is on show, and how many edits are not saved: what the other views and the close question ask. */
+	get annotation() {
+		return this.tierSets[this.tierSetIndex]?.source ?? null;
+	}
+	get unsaved() {
+		return editCount(this.edits);
+	}
+
+
+	sayKey = (text: string | null) => {
+		if (this.keyMessageTimer !== null) clearTimeout(this.keyMessageTimer);
+		this.keyMessage = text;
+		this.keyMessageTimer = text ? setTimeout(() => (this.keyMessage = null), 6000) : null;
+	};
+
+	/** Change what is shown, keeping what a lane being edited needs (tracks/tracks.ts), and say so when something asked for was kept. */
+	setShown = (next: Shown) => {
+		const kept = whileEditing(next, this.editMode || this.dirty);
+		this.shown = kept;
+		if (kept !== next) this.sayKey(keptNote(this.editMode, this.dirty));
+	};
+
+	/** Reads the schemas a new annotation can be made from, and whether this server makes annotations at all. */
+	loadSchemas = async () => {
+		this.schemasError = null;
+		try {
+			const got = await annotationSchemas();
+			this.schemasGen++;
+			this.schemasList = got.schemas;
+			this.canCreate = got.canCreate;
+			this.schemasProblems = got.problems;
+		} catch (e) {
+			this.schemasList = [];
+			this.schemasError = `The annotation schemas could not be read: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	};
+
+	applyManifest = (m: { pcm_sample_rate: number; pcm_duration_samples: number }) => {
+		this.pcmRate = m.pcm_sample_rate;
+		this.timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, this.laneWidth);
+	};
+
+	loadEnergy = (item: string, withManifest: boolean) => {
+		this.energyAsked = item;
+		analyze(item, [{ type: 'energy' }])
+			.then((res) => {
+				if (item !== this.selected) return;
+				// By type, not by position: the service is free to return
+				// layers in any order, and reading index 0 is a bug that only
+				// appears once a second analysis is added to the request.
+				this.energyLayer = res.layers.find((l) => l.type === 'energy') ?? null;
+				if (withManifest) this.applyManifest(res._manifest);
+			})
+			.catch((e) => {
+				this.energyAsked = null;
+				this.error = String(e);
+			});
+	};
+
+	editInterval = (id: string, fresh = false) => {
+		if (this.saving) return; // what is being saved is the edits as they were when it began
+		this.saveNote = null;
+		if (!fresh) this.justAdded = null;
+		this.editingId = id;
+	};
+
+	/**
+	 * Change the label of the selected interval or landmark. It is the selection that is changed, wherever the cursor is: the
+	 * cursor does not have to be on the item (the end mark that selecting an interval draws goes as soon as the cursor moves, the
+	 * selection does not).
+	 */
+	editSelected = () => {
+		if (this.selectedPoint) {
+			this.requestEditLandmark();
+			return;
+		}
+		const picked = this.selectedRef ? this.labelTiers.find((t) => t.item === this.selectedRef!.item) : undefined;
+		const byRef = picked ? [...picked.intervals, ...picked.empties].find((x) => x.id === this.selectedRef!.id) : undefined;
+		// no selection kept (a stepping tier's, as before): the interval whose end mark is drawn
+		const lane = picked ?? this.labelTiers.find((t) => t.name === this.steppingTier);
+		const sel = this.intervalEnd;
+		const iv = byRef ?? (lane && sel ? [...lane.intervals, ...lane.empties].find((x) => x.start_sample === sel.start && x.end_sample === sel.end) : undefined);
+		if (!iv || !lane) {
+			this.saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
+			return;
+		}
+		this.requestEdit(lane.item, iv.id);
+	};
+
+	/**
+	 * Edit mode, for what needs it. A right click on a label says what is wanted, so it is entered if it is not on, unless the annotation
+	 * cannot be edited (then the reason is said).
+	 */
+	openForEditing = (): boolean => {
+		if (this.editMode) return true;
+		if (this.setReadOnly) {
+			this.saveNote = { text: `This annotation cannot be edited: ${this.setReadOnly}.`, failed: false };
+			return false;
+		}
+		this.setEditMode(true);
+		return this.editMode;
+	};
+
+	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2 and the toolbar's Label. */
+	labelIntervalByMouse = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
+		if (this.saving || !this.openForEditing()) return;
+		this.activeTier = tier.name;
+		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+		this.selectedRef = { item: tier.item, id: iv.id };
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.requestEdit(tier.item, iv.id);
+	};
+
+	/** A right click on a landmark: its label in the popup, the cursor where it was. */
+	labelLandmarkByMouse = (tier: (ViewController['pointTiers'])[number], sample: number) => {
+		if (this.saving || !this.openForEditing()) return;
+		this.activeTier = tier.name;
+		this.selectLandmark(tier, sample);
+		this.intervalEnd = null;
+		this.requestEditLandmark();
+	};
+
+	/**
+	 * The browser's own context menu ("Inspect element", "Reload"...) is not this page's: it is left out everywhere but in a field where text
+	 * can be typed (copy and paste), and Shift + right-click still brings it up for whoever is developing the page. A right click on a label
+	 * or a landmark is the lanes' own, and has already been taken by then.
+	 */
+	onContextMenu = (event: MouseEvent) => {
+		if (event.shiftKey || event.defaultPrevented) return;
+		const el = event.target as HTMLElement | null;
+		if (el?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+		event.preventDefault();
+	};
+
+	/** The label of the selected landmark: in Edit mode, in its lane. */
+	requestEditLandmark = () => {
+		if (!this.selectedPoint) return;
+		if (!this.editMode) {
+			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
+			return;
+		}
+		if (this.saving) return;
+		this.editLaneRaw = this.selectedPoint.item;
+		this.saveNote = null;
+		this.justAdded = null; // a name asked for is a rename, not the naming of what was just added
+		this.editingPoint = true;
+	};
+
+	/** Edit a label: in Edit mode, and then that lane is the one being edited. */
+	requestEdit = (item: number, id: string) => {
+		if (!this.editMode) {
+			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
+			return;
+		}
+		if (this.saving) return;
+		this.editLaneRaw = item;
+		this.editInterval(id);
+	};
+
+	/** The reader chose another annotation of the recording. While editing, not one that another view is editing (design 15, §5.5). */
+	chooseSet = (i: number) => {
+		if (i === this.tierSetIndex || !this.tierSets[i]) return;
+		if (this.editMode && this.app.editingElsewhere(this, this.tierSets[i].source)) {
+			this.saveNote = { text: 'That annotation is being edited in another view: save there, or go back to viewing, first.', failed: true };
+			return;
+		}
+		this.tierSetIndex = i;
+	};
+
+	setEditMode = (on: boolean) => {
+		if (on === this.editMode || this.saving) return;
+		if (on && this.setReadOnly) {
+			this.saveNote = { text: `This annotation cannot be edited: ${this.setReadOnly}.`, failed: false };
+			return;
+		}
+		// An annotation is edited in one view at a time: the others show it.
+		if (on && this.app.editingElsewhere(this)) {
+			this.saveNote = { text: 'This annotation is being edited in another view: save there, or go back to viewing, first.', failed: true };
+			return;
+		}
+		this.editMode = on;
+		this.editingId = null;
+		this.editingPoint = false;
+		this.dragging = null;
+		this.saveNote = null;
+		// Editing is of the lanes: they are shown for it (and cannot be hidden while it lasts).
+		if (on) this.showTrack('annotations');
+		if (on) {
+			// The lane the reader is at: the selected label's, else the stepping tier's, else the first.
+			const here =
+				this.selectedRef?.item ??
+				this.selectedPoint?.item ??
+				this.labelTiers.find((t) => t.name === this.steppingTier)?.item ??
+				this.pointTiers.find((t) => t.name === this.steppingTier)?.item;
+			this.editLaneRaw = here ?? null;
+		}
+	};
+
+	chooseEditLane = (item: number) => {
+		if (this.saving || this.editingId !== null || this.editingPoint) return;
+		this.editLaneRaw = item;
+	};
+
+	commitLabel = (id: string, text: string) => {
+		const meta = this.labelMeta[id];
+		this.editingId = null;
+		this.justAdded = null;
+		if (!meta || this.saving) return;
+		// the name of an interval just cut is part of cutting it
+		this.edits = meta.ref.index < 0 ? nameInserted(this.edits, meta.ref, text) : setLabel(this.edits, meta.ref, meta.original, text);
+	};
+
+	/** Escape on a name: an interval just cut is not cut after all, as for a landmark just added; any other, only closes. */
+	cancelIntervalName = () => {
+		const id = this.editingId;
+		this.editingId = null;
+		const meta = id ? this.labelMeta[id] : undefined;
+		const fresh = meta !== undefined && this.isJustAdded('interval', meta.ref);
+		this.justAdded = null;
+		if (meta && fresh && !this.saving) {
+			this.edits = cancelInserted(this.edits, meta.ref);
+			this.selectedRef = null;
+			this.intervalEnd = null;
+		}
+	};
+
+	/** The name was left as it was (nothing typed, or clicked away from): the interval stays, unlabeled if it was. */
+	keepIntervalName = () => {
+		this.editingId = null;
+		this.justAdded = null;
+	};
+
+	/** The name could not be typed because the interval is out of view: one just cut stays, unlabeled, and the reader is told. */
+	intervalNameUnshown = () => {
+		const id = this.editingId;
+		this.editingId = null;
+		const meta = id ? this.labelMeta[id] : undefined;
+		if (meta && this.isJustAdded('interval', meta.ref)) {
+			this.saveNote = { text: 'The interval was cut and has no label: it is out of view; scroll to it, click it and press F2 to name it.', failed: false };
+		}
+		this.justAdded = null;
+	};
+
+	dragBoundary = (item: number, bd: Boundary | null, sample: number, alone = false) => {
+		const links = alone || !bd ? [] : this.linksFor(item, bd.bound);
+		if (!bd) {
+			this.dragging = null;
+			this.restoreCursor();
+		} else {
+			this.dragging = { item, bound: bd.bound, sample, links };
+			this.holdCursor();
+			this.followBoundary(item, bd.bound, sample, true);
+		}
+	};
+
+	holdCursor = () => {
+		this.beforeHold ??= { cursor: this.cursorSample, mark: this.intervalEnd };
+	};
+
+	restoreCursor = () => {
+		const b = this.beforeHold;
+		this.beforeHold = null;
+		if (!b) return;
+		this.intervalEnd = b.mark;
+		if (b.cursor !== null) this.seek(b.cursor);
+	};
+
+	/** The cursor to `sample`, where boundary `bound` of lane `item` is; the mark too if it is an edge of the selected interval. */
+	followBoundary = (item: number, bound: number, sample: number, live: boolean) => {
+		const ref = this.selectedRef;
+		let mark: EndMark | null = null;
+		if (ref && ref.item === item) {
+			const iv = this.shownIntervals(this.labelTiers.find((t) => t.item === item)).find((x) => x.id === ref.id);
+			if (iv && bound === iv.startBound) mark = { start: sample, end: iv.end_sample };
+			else if (iv && bound === iv.endBound) mark = { start: iv.start_sample, end: sample, edge: 'end' };
+		}
+		this.intervalEnd = mark;
+		this.seek(sample, live);
+	};
+
+	/** The lane's boundaries, with those that go with a drag in another lane at the dragged place. */
+	shownBoundaries = (tier: { item: number; boundaries: Boundary[]; intervals?: { id: string; startBound: number | null; endBound: number | null }[]; empties?: { id: string; startBound: number | null; endBound: number | null }[] }): Boundary[] => {
+		if (this.editLane === tier.item) {
+			// Only the two boundaries of the selected interval are tab stops: hundreds of them would make the
+			// Tab key useless, and the interval the reader is at is where they want to be (select one by keys).
+			const sel = this.selectedRef?.item === tier.item ? [...(tier.intervals ?? []), ...(tier.empties ?? [])].find((x) => x.id === this.selectedRef!.id) : undefined;
+			return tier.boundaries.map((b) => (sel && (b.bound === sel.startBound || b.bound === sel.endBound) ? { ...b, reachable: true } : b));
+		}
+		// A lane that is not being edited has no handles, but shows what changed in it, and what goes with a drag.
+		const d = this.dragging;
+		const l = d && d.item !== tier.item ? d.links.find((x) => x.item === tier.item) : undefined;
+		return tier.boundaries.flatMap((b) => {
+			if (d && l && b.bound === l.bound) return [{ ...b, sample: d.sample, linked: true, passive: true }];
+			return b.moved ? [{ ...b, passive: true }] : [];
+		});
+	};
+
+	/**
+	 * A boundary put at `sample` in a tier of the level on screen, and with it the boundaries of other lanes
+	 * that are at the same instant (tiers/links.ts): all to the one time, as one step to undo.
+	 */
+	moveTierBoundary = (item: number, bound: number, sample: number, alone = false, follow = true) => {
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set || this.saving || !this.timeline.sampleRate) return;
+		const rate = this.timeline.sampleRate;
+		const group = [{ item, bound }, ...(alone ? [] : this.linksFor(item, bound))];
+		const moves = group.flatMap((g) => {
+			// a boundary made by cutting an interval has no place in the file: where it is now is all it has
+			const original = g.bound < 0 ? 0 : set.tiers.find((t) => t.item === g.item)?.intervals[g.bound - 1]?.t1_s;
+			if (original === undefined) return [];
+			// Back on the file's own sample is no move, and takes the file's own time (not a rounding of it).
+			const t = g.bound > 0 && sample === Math.round(original * rate) ? original : sample / rate;
+			return [{ ref: { source: set.source, item: g.item, index: g.bound }, original, t }];
+		});
+		if (moves.length === 0) return;
+		this.edits = moveBoundaries(this.edits, moves);
+		this.beforeHold = null; // the move is made: the cursor stays where it went
+		if (follow) this.followBoundary(item, bound, sample, false);
+	};
+
+	// Landmarks. One is selected by clicking its tick; in the lane being edited it then has a handle, and F2 types over
+	// its label. How far it may go is its neighbours' and the containment rules' (tiers/landmarks.ts).
+	selectLandmark = (tier: { item: number; points: { index: number; t_s: number }[] }, sample: number) => {
+		const rate = this.timeline.sampleRate;
+		const p = tier.points.find((x) => Math.round(x.t_s * rate) === sample);
+		this.selectedPoint = p ? { item: tier.item, index: p.index } : null;
+		this.selectedRef = null;
+		this.editingPoint = false;
+		if (this.editMode) this.chooseEditLane(tier.item);
+	};
+
+	landmarkSelection = (tier: { item: number; name: string; points: { index: number; t_s: number; text: string }[] }) => {
+		const sel = this.selectedPoint;
+		const at = sel && sel.item === tier.item ? tier.points.findIndex((x) => x.index === sel.index) : -1;
+		const p = at >= 0 ? tier.points[at] : undefined;
+		const set = this.tierSets[this.tierSetIndex];
+		if (!sel || !p || !set || !this.timeline.sampleRate) return null;
+		const rate = this.timeline.sampleRate;
+		const room = landmarkRoom({
+			rules: this.linkRules,
+			lanes: this.containLanes,
+			lane: tier.name,
+			index: at,
+			sampleRate: rate,
+			endSample: Math.round(set.xmax_s * rate)
+		});
+		return { sample: Math.round(p.t_s * rate), text: p.text, ...room };
+	};
+
+	moveLandmark = (item: number, index: number, sample: number, follow = true) => {
+		const set = this.tierSets[this.tierSetIndex];
+		// a landmark that was added has no place in the file: its own is where it is now
+		const original = index < 0 ? 0 : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.t_s;
+		if (!set || original === undefined || this.saving || !this.timeline.sampleRate) return;
+		const rate = this.timeline.sampleRate;
+		const t = index > 0 && sample === Math.round(original * rate) ? original : sample / rate;
+		this.edits = movePoint(this.edits, { source: set.source, item, index }, original, t);
+		this.beforeHold = null;
+		if (follow) this.seek(sample);
+	};
+
+	commitLandmarkLabel = (item: number, index: number, text: string) => {
+		const set = this.tierSets[this.tierSetIndex];
+		const original = index < 0 ? '' : set?.point_tiers.find((t) => t.item === item)?.points[index - 1]?.text;
+		this.editingPoint = false;
+		this.justAdded = null;
+		if (!set || original === undefined || this.saving) return;
+		const ref = { source: set.source, item, index };
+		this.edits = index < 0 ? nameInserted(this.edits, ref, text) : setLabel(this.edits, ref, original, text);
+	};
+
+	/** The name could not be typed because the landmark is out of view: one just added stays, as "?", and the reader is told. */
+	landmarkLabelUnshown = () => {
+		this.editingPoint = false;
+		if (this.selectedPoint && this.isJustAdded('point', this.selectedPoint)) {
+			this.saveNote = { text: 'The landmark was added as "?", out of view: scroll to it, click it and press F2 to name it.', failed: false };
+		}
+		this.justAdded = null;
+	};
+
+	/** The name was left as it was: the landmark stays. */
+	keepLandmarkLabel = () => {
+		this.editingPoint = false;
+		this.justAdded = null;
+	};
+
+	/** Escape on a name: a landmark just added is not added after all; any other only closes the field. */
+	cancelLandmarkLabel = () => {
+		this.editingPoint = false;
+		const sel = this.selectedPoint;
+		const set = this.tierSets[this.tierSetIndex];
+		const fresh = sel !== null && this.isJustAdded('point', sel);
+		this.justAdded = null;
+		if (sel && set && fresh && !this.saving) {
+			this.edits = cancelInserted(this.edits, { source: set.source, item: sel.item, index: sel.index });
+			this.selectedPoint = null;
+		}
+	};
+
+	/** Why a place typed in the popup (ms) is not one the item may have, or null: it stops at its neighbours, as dragging does. */
+	timeProblemFor = (ms: number, alone: boolean, t: PopupTarget): string | null => {
+		const rate = this.timeline.sampleRate;
+		if (!rate) return null;
+		const sample = Math.round((ms * rate) / 1000);
+		const room = alone ? t.room : t.roomLinked;
+		if (sample >= room.lo && sample <= room.hi) return null;
+		const ms2 = (n: number) => ((n / rate) * 1000).toFixed(2);
+		return `It can go from ${ms2(room.lo)} to ${ms2(room.hi)} ms: it stops at its neighbours${!alone && t.linked > 0 ? ' and those of the boundaries that go with it' : ''}`;
+	};
+
+	/**
+	 * The popup's Enter: the label, and where the start goes if it was changed, as ONE step to undo. The cursor stays where it is (a
+	 * drag moves it to the boundary; typing a place in a popup does not). It works from what the popup was opened for, not from the
+	 * page's state now.
+	 */
+	commitPopup = (text: string, move: { ms: number; alone: boolean } | null, t: PopupTarget) => {
+		const rate = this.timeline.sampleRate;
+		if (!rate) return;
+		const before = this.edits;
+		if (t.kind === 'interval') this.commitLabel(t.id, text);
+		else this.commitLandmarkLabel(t.item, t.index, text);
+		if (move) {
+			const afterLabel = this.edits;
+			const sample = Math.round((move.ms * rate) / 1000);
+			if (t.kind === 'interval' && t.bound !== null) this.moveTierBoundary(t.item, t.bound, sample, move.alone, false);
+			else if (t.kind === 'point') this.moveLandmark(t.item, t.index, sample, false);
+			// asked for and not done (saving, or nothing found to move): say so, rather than close with the old place and no word
+			if (this.edits === afterLabel) this.saveNote = { text: 'The place typed was not changed: nothing could be moved there now.', failed: true };
+		}
+		this.edits = joinSteps(before, this.edits, t.fresh);
+	};
+
+	/** Put the cursor in view, so that what is inserted at it can be seen and named. */
+	keepCursorInView = () => {
+		if (this.cursorSample === null) return;
+		const before: NavState = { timeline: this.timeline, cursorSample: this.cursorSample, selectionStart: this.selectionStart, selectionEnd: this.selectionEnd };
+		this.applyNav(moveCursorSamples(before, 0, this.laneWidth), this.cursorSample);
+	};
+
+	undoLabel = (redo: boolean) => {
+		if (this.saving) return;
+		this.edits = redo ? redoEdit(this.edits) : undoEdit(this.edits);
+	};
+
+	/** The annotation files with unsaved edits, saved one after another; the first that cannot be asked about waits. */
+	saveEdits = async (nestingAccepted: string | null = null) => {
+		if (this.saving || !this.selected || !this.dirty) return;
+		const source = sourcesEdited(this.edits)[0];
+		// The schema asks before a file with a place where nested lanes disagree is saved: the file being saved, which
+		// is not always the one on show, and each file in its turn (the reader's "save anyway" is for one file).
+		if (this.nestingEnforced && source !== nestingAccepted) {
+			const n = this.nestingIssuesFor(source).length;
+			if (n > 0) {
+				this.askNesting = { source, count: n };
+				return;
+			}
+		}
+		return this.saveTo(source);
+	};
+
+	/** Saves the annotation `source` (its edited tiers, whole) as its next revision. */
+	saveTo = async (source: string, andTheRest = true) => {
+		const item = this.selected;
+		if (!item || this.saving) return;
+		const set = this.tierSets.find((x) => x.source === source);
+		if (!set || set.read_only) {
+			this.saveNote = { text: `Not saved: ${set?.read_only || `${source} is not one of this recording's annotations`}.`, failed: true };
+			return;
+		}
+		this.saving = true;
+		this.saveNote = null;
+		let saved = false;
+		try {
+			const res = await saveTiers(item, source, set.revision, tiersToSave(this.edits, source, set.tiers, set.point_tiers, set.sample_rate));
+			if (item !== this.selected) return;
+			const { sets } = await tiersFor(item);
+			if (item !== this.selected) return;
+			this.edits = dropSource(this.edits, source);
+			this.tierSets = mergeSets(this.tierSets, sets, sourcesEdited(this.edits));
+			const at = sets.findIndex((x) => x.source === res.saved);
+			this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			this.saveNote = { text: `Saved ${res.saved} (revision ${res.revision}).`, failed: false };
+			saved = true;
+			this.app.saved(this);
+		} catch (e) {
+			if (e instanceof ConflictError) this.askConflict = { source, current: e.current };
+			this.saveNote = { text: `Not saved: ${e instanceof Error ? e.message : String(e)}`, failed: true };
+		} finally {
+			this.saving = false;
+		}
+		// Edits in another file wait their turn: after `saving` is cleared, which the next save needs.
+		// (An autosave leaves it: the next file is the effect's to take, so a failure stops it.)
+		if (saved && this.dirty && andTheRest) await this.saveEdits();
+	};
+
+	/**
+	 * Reads the annotations of a recording. A slower answer for a recording the reader has already left is ignored, whether
+	 * it succeeded or failed. A failure is said, with a way to try again: it is not "no annotations", which would offer to
+	 * make one for a recording that has them.
+	 */
+	loadTiers = async (wanted: string, select: string | null = null) => {
+		this.tiersError = null;
+		try {
+			const { sets, skipped } = await tiersFor(wanted);
+			if (wanted !== this.selected) return;
+			this.tierSets = sets;
+			const at = select ? sets.findIndex((x) => x.source === select) : -1;
+			this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			this.tiersLoaded = true;
+			const why = sets.find((x) => x.rules_error)?.rules_error;
+			const notes: string[] = [];
+			if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
+			if (skipped.length > 0) {
+				// never just missing: which TextGrid, and why it could not be made an annotation
+				const list = skipped.slice(0, 3).map((x) => `${x.source} (${x.reason})`).join('; ');
+				notes.push(`Not shown: ${list}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}.`);
+			}
+			if (notes.length > 0) this.saveNote = { text: notes.join(' '), failed: true };
+		} catch (e) {
+			if (wanted !== this.selected) return;
+			this.tierSets = [];
+			this.tiersLoaded = false;
+			this.tiersError = e instanceof Error ? e.message : String(e);
+		}
+	};
+
+	/** What the Properties dialog of a lane shows of its nesting, and where a change is written. */
+	nestingFor = (lane: string | null) => {
+		const sch = this.currentSchema;
+		if (!sch || lane === null) return null;
+		return {
+			relations: relationsOf(sch, lane),
+			schemaName: sch.name,
+			where:
+				sch.source === 'user'
+					? `A change is written to ${sch.path}, with its comments kept.`
+					: 'A change is written to your copy of this schema, made in your schemas folder with the first change; the shipped schema is not touched.',
+			intervalLanes: this.allLanes.filter((l) => l.kind === 'interval' && l.name !== lane).map((l) => l.name),
+			otherLanes: this.allLanes.filter((l) => l.name !== lane).map((l) => l.name)
+		};
+	};
+
+	/** What the dialog needs to offer the same change to the schema: the lanes it has, and every lane its file names. */
+	schemaLaneFor = (sch: AnnotationSchema | undefined) => {
+		if (!sch || sch.source === undefined) return null;
+		return { schemaName: sch.name, lanes: sch.lanes.map((l) => l.name), mentioned: sch.mentioned ?? sch.lanes.map((l) => l.name) };
+	};
+
+	/** Opens the annotation's schema file in the person's editor; a shipped schema is copied first. */
+	openSchemaInEditor = async () => {
+		const sch = this.currentSchema;
+		if (!sch) return;
+		this.laneError = null;
+		try {
+			const got = await openSchemaFile(sch.id);
+			await this.loadSchemas();
+			this.saveNote = {
+				text: got.copied
+					? `Made your copy of ${sch.name} (${got.path}) and opened it. Changes you save in the editor are read here within a few seconds.`
+					: `Opened ${got.path}. Changes you save in the editor are read here within a few seconds.`,
+				failed: false
+			};
+		} catch (e) {
+			// a shipped schema was copied before the editor was tried: the list is read again, so it shows the copy
+			await this.loadSchemas().catch(() => {});
+			this.laneError = e instanceof Error ? e.message : String(e);
+		}
+	};
+
+	/** Rules are read again for the annotations on screen (the schema or a rule file changed), without touching what is in them. */
+	refreshRules = async () => {
+		const item = this.selected;
+		if (!item) return;
+		const { sets } = await tiersFor(item);
+		if (item !== this.selected) return;
+		this.tierSets = this.tierSets.map((s) => {
+			const f = sets.find((x) => x.source === s.source);
+			return f ? { ...s, rules: f.rules, rules_error: f.rules_error } : s;
+		});
+	};
+
+	/** Writes changes to a lane's relations into the annotation's schema file, one after another, on the hash each leaves. */
+	runSchemaEdits = async (lane: string, edits: SchemaEdit[], saying?: { done: string; copied: string; unwritten: string }): Promise<boolean> => {
+		const sch = this.currentSchema;
+		if (!sch || edits.length === 0) return true;
+		this.laneError = null;
+		this.laneBusy = true; // the dialog and the schema poll wait for it
+		let hash = sch.hash;
+		let copied = false;
+		let where = sch.path ?? '';
+		const written: string[] = [];
+		const what = (e: SchemaEdit) =>
+			e.op === 'set_parent' ? 'what it nests in' : e.op === 'set_siblings' ? 'its siblings' : e.op === 'set_inside' ? 'what it lies inside' : e.op === 'add_lane' ? 'the new lane' : 'the new name';
+		try {
+			for (const e of edits) {
+				const got = await editSchema(sch.id, e, hash);
+				hash = got.schema.hash;
+				copied = copied || got.copied;
+				where = got.path;
+				written.push(what(e));
+			}
+			await this.loadSchemas();
+			await this.refreshRules();
+			this.saveNote = {
+				text: copied
+					? `Made your copy of ${sch.name} (${where}) and wrote ${saying?.copied ?? `the nesting of ${lane}`} to it. The shipped schema is not touched.`
+					: `Wrote ${saying?.done ?? `the nesting of ${lane}`} to ${where}.`,
+				failed: false
+			};
+			return true;
+		} catch (e) {
+			await this.loadSchemas().catch(() => {});
+			this.laneError = e instanceof Error ? e.message : String(e);
+			// what was written before the failure is in the file, and is said
+			const before = written.length > 0 ? `Wrote ${written.join(' and ')} to ${where}, but not the rest: ` : (saying?.unwritten ?? 'Not changed: ');
+			this.saveNote = { text: `${before}${this.laneError}`, failed: true };
+			return false;
+		} finally {
+			this.laneBusy = false;
+		}
+	};
+
+	/** What the lane dialog asked for, once it is asked and confirmed where that is needed. */
+	submitLane = async (r: LaneSubmit) => {
+		const d = this.laneDialog;
+		if (!d) return;
+		let done: boolean;
+		if (d.mode === 'add') {
+			done = await this.runLaneOp({ op: 'add', name: r.name, kind: r.kind, ...(r.before ? { before: r.before } : {}), ...(r.role ? { role: r.role } : {}), ...(r.modifies ? { modifies: r.modifies } : {}) });
+			// asked first: only with the box ticked does the schema get the lane too, before the schema's own lane that this one goes before
+			if (done && r.inSchema) {
+				const at = this.currentSchema?.lanes.some((l) => l.name === r.before) ? r.before : '';
+				// the lane is in the annotation whatever the schema says, so the dialog closes either way (a retry would add it twice);
+				// the status line says whether the schema took it
+				await this.runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `The lane ${r.name} is in the annotation; the schema was not changed: ` });
+			}
+		} else {
+			const own = d.name ?? '';
+			const renamed = r.name !== own;
+			done = renamed ? await this.runLaneOp({ op: 'rename', name: own, new_name: r.name }) : true;
+			// the lane has its new name now, whatever happens next: a retry is of the relations, not of the rename
+			if (done && renamed) this.laneDialog = { mode: 'properties', name: r.name };
+			// asked first: the schema's file follows the rename only with the box ticked, and then carries the lane's relations along
+			let followed = false;
+			if (done && renamed && r.inSchema) {
+				done = await this.runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `${own} is renamed ${r.name} in the annotation; the schema was not changed: ` });
+				followed = done;
+				// the annotation has its new name, so the dialog does not stay on a rename it cannot repeat: the status line says what is where
+				if (!done) this.laneDialog = null;
+			}
+			if (done && r.relations) {
+				// a lane with a new name has no entries under it in the schema unless the rename was followed into it: everything it
+				// is given is written for the new name
+				const before = renamed && !followed ? noRelations() : relationsOf(this.currentSchema, r.name);
+				done = await this.runSchemaEdits(r.name, relationEdits(r.name, before, r.relations));
+			}
+		}
+		if (done) this.laneDialog = null;
+	};
+
+	openLaneMenu = (name: string, x: number, y: number) => {
+		this.laneMenu = { name, x, y };
+	};
+
+	chooseLaneCommand = (command: 'add' | 'properties' | 'up' | 'down' | 'delete') => {
+		const m = this.laneMenu;
+		this.laneMenu = null;
+		if (!m) return;
+		this.laneError = null;
+		const lane = this.allLanes.find((l) => l.name === m.name);
+		const set = this.tierSets[this.tierSetIndex];
+		if (!lane || !set) return;
+		if (command === 'add') this.laneDialog = { mode: 'add', name: null };
+		else if (command === 'properties') this.laneDialog = { mode: 'properties', name: m.name };
+		else if (command === 'up' || command === 'down') {
+			const to = moveTarget(this.allLanes.map((l) => l.name), m.name, command === 'up' ? -1 : 1);
+			if (to !== null) void this.runLaneOp({ op: 'move', name: m.name, to });
+		} else {
+			const tier = lane.kind === 'interval' ? set.tiers.find((t) => t.name === m.name) : undefined;
+			const point = lane.kind === 'point' ? set.point_tiers.find((t) => t.name === m.name) : undefined;
+			this.askLaneDelete = {
+				name: m.name,
+				kind: lane.kind,
+				items: tier ? tier.intervals.length : (point?.points.length ?? 0),
+				labelled: tier ? tier.intervals.filter((iv) => iv.text.trim() !== '').length : 0
+			};
+		}
+	};
+
+	/** Changes the lanes of the annotation on screen (saved at once as its next revision), and shows it as it now is. */
+	runLaneOp = async (change: LaneOp): Promise<boolean> => {
+		const item = this.selected;
+		const set = this.tierSets[this.tierSetIndex];
+		if (!item || !set || this.laneBusy || this.saving || this.laneBlocked) return false;
+		// busy for the page as a whole until the new lanes are read back: an edit made against the old numbering would be
+		// kept by mergeSets against the old lanes, and its save would name the wrong ones
+		this.laneBusy = true;
+		this.saving = true;
+		this.laneError = null;
+		try {
+			await changeLanes(item, set.source, set.revision, change);
+			if (item !== this.selected) return true;
+			const { sets } = await tiersFor(item);
+			if (item !== this.selected) return true;
+			this.tierSets = mergeSets(this.tierSets, sets, sourcesEdited(this.edits));
+			const at = sets.findIndex((x) => x.source === set.source);
+			if (at >= 0) this.tierSetIndex = at;
+			this.selectedRef = null;
+			this.selectedPoint = null;
+			this.intervalEnd = null;
+			this.editingId = null;
+			this.editingPoint = false;
+			this.justAdded = null;
+			// the lane just made, renamed or moved is the one being edited, by its place now; after a delete, none is chosen
+			const name = change.op === 'rename' ? change.new_name : change.op === 'delete' ? null : change.name;
+			const now = this.tierSets[this.tierSetIndex];
+			this.editLaneRaw = name && now ? ([...now.tiers, ...(now.point_tiers ?? [])].find((t) => t.name === name)?.item ?? null) : null;
+			this.saveNote = {
+				text:
+					change.op === 'add' ? `Added the lane ${change.name}.` : change.op === 'move' ? `Moved the lane ${change.name}.` : change.op === 'rename' ? `Renamed ${change.name} to ${change.new_name}.` : `Deleted the lane ${change.name}. The annotation as it was is in its history.`,
+				failed: false
+			};
+			return true;
+		} catch (e) {
+			if (e instanceof ConflictError) this.askConflict = { source: set.source, current: e.current };
+			this.laneError = e instanceof Error ? e.message : String(e);
+			this.saveNote = { text: `Not changed: ${this.laneError}`, failed: true };
+			return false;
+		} finally {
+			this.laneBusy = false;
+			this.saving = false;
+		}
+	};
+
+	/** Makes the annotation of the recording from the schema the reader chose, and opens it for editing. */
+	makeAnnotation = async (req: NewAnnotationRequest) => {
+		const item = this.selected;
+		if (!item || this.creating) return;
+		this.creating = true;
+		this.createError = null;
+		try {
+			const made = await createAnnotation(item, req);
+			if (item !== this.selected) return;
+			this.newOpen = false; // it exists now, whatever happens next: the form is not for it again
+			try {
+				const { sets } = await tiersFor(item);
+				if (item !== this.selected) return;
+				this.tierSets = mergeSets(this.tierSets, sets, sourcesEdited(this.edits));
+				const at = sets.findIndex((x) => x.source === made.source);
+				this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+				this.tiersLoaded = true;
+				this.saveNote = { text: `Made ${made.source}: one empty interval in each interval lane, to be cut and labelled.`, failed: false };
+				this.setEditMode(true);
+			} catch (e) {
+				// made, but not read back: say so, and offer to read again (the form would only meet "that name exists")
+				this.tiersLoaded = false;
+				this.tiersError = `${made.source} was made, but its lanes could not be read: ${e instanceof Error ? e.message : String(e)}`;
+			}
+		} catch (e) {
+			this.createError = e instanceof Error ? e.message : String(e);
+		} finally {
+			this.creating = false;
+		}
+	};
+
+	/** The reader chose to reload an annotation that changed under them: its edits are dropped, its new content read. */
+	reloadAnnotation = async (source: string) => {
+		const item = this.selected;
+		if (!item || this.saving) return;
+		try {
+			const { sets } = await tiersFor(item);
+			if (item !== this.selected) return;
+			this.edits = dropSource(this.edits, source);
+			this.tierSets = mergeSets(this.tierSets, sets, sourcesEdited(this.edits));
+			const at = sets.findIndex((x) => x.source === source);
+			this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
+			this.saveNote = { text: `Reloaded ${source}; your edits to it were dropped.`, failed: false };
+		} catch (e) {
+			this.saveNote = { text: `Not reloaded: ${e instanceof Error ? e.message : String(e)}`, failed: true };
+		}
+	};
+
+	/** Choosing another recording with edits unsaved asks first; the list is put back where it was. */
+	chooseRecording = (next: string, select: HTMLSelectElement) => {
+		if (next === this.selected) return;
+		if (this.dirty) {
+			select.value = this.selected ?? '';
+			this.askDiscard = next;
+			return;
+		}
+		this.selected = next;
+	};
+
+	/**
+	 * Keyboard navigation, the Motif xkl bindings. The decisions all live in
+	 * keys.ts; this only supplies the current state, applies what comes back,
+	 * and performs the few actions a pure function cannot - a dialog, and the
+	 * audio element.
+	 */
+	onKeydown = (event: KeyboardEvent) => {
+		// A question is open (a native modal dialog): the page's own shortcuts wait for the answer. Otherwise Ctrl+Z, Ctrl+S,
+		// Ctrl+J, Insert or Delete would change the annotations behind a question that is about how they were.
+		if (document.querySelector('dialog[open]')) return;
+		// A lane's menu is open: the keys are the menu's (Escape, the arrows, Enter), not the annotation's behind it.
+		if (this.laneMenu || this.tracksMenuOpen || this.toolbarPopupOpen) return;
+		// Never steal a keystroke aimed at a control. Without this, choosing a
+		// file with the keyboard would zoom the waveform instead.
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && (this.labelTiers.length || this.pointTiers.length)) {
+			event.preventDefault();
+			this.openSearch();
+			return;
+		}
+		const el = event.target as HTMLElement | null;
+		if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+			return;
+		}
+		if (event.ctrlKey || event.metaKey) {
+			const k = event.key.toLowerCase();
+			if (k === 's' && !event.altKey) {
+				event.preventDefault();
+				void this.saveEdits();
+			} else if (k === 'z' && !event.altKey) {
+				event.preventDefault();
+				this.undoLabel(event.shiftKey);
+			} else if (k === 'y' && !event.altKey && !event.shiftKey) {
+				event.preventDefault();
+				this.undoLabel(true);
+			} else if (k === 'j' && !event.altKey && !event.shiftKey && this.editMode) {
+				event.preventDefault();
+				this.mergeSelected();
+			} else if (k === 'c' && !event.altKey && !event.shiftKey && (this.selectedRef || this.selectedPoint) && !window.getSelection()?.toString()) {
+				// text selected on the page is the browser's to copy; otherwise a selected label or landmark is ours
+				event.preventDefault();
+				this.copySelected();
+			} else if (k === 'x' && !event.altKey && !event.shiftKey && this.canChangeNow() && (this.selectedRef || this.selectedPoint) && !window.getSelection()?.toString()) {
+				event.preventDefault();
+				this.cutSelected();
+			} else if (k === 'v' && !event.altKey && !event.shiftKey && this.editMode && this.clip) {
+				event.preventDefault();
+				this.pasteHere();
+			}
+			return;
+		}
+		if (event.altKey) return;
+		if (event.key === 'F8' && this.selected && this.nestingPairs > 0) {
+			event.preventDefault();
+			if (!this.nestingOpen) this.nestingOpen = true;
+			this.stepNesting(event.shiftKey ? -1 : 1);
+			return;
+		}
+		if (event.key === 'Insert' && this.selected && this.editMode) {
+			event.preventDefault();
+			this.insertHere();
+			return;
+		}
+		if (event.key === 'Delete' && this.selected && this.editMode) {
+			event.preventDefault();
+			this.deleteSelected();
+			return;
+		}
+		if (event.key === 'F2' && this.selected) {
+			event.preventDefault();
+			this.editSelected();
+			return;
+		}
+
+		if (event.key === 'Escape' && this.helpOpen) {
+			this.helpOpen = false;
+			event.preventDefault();
+			return;
+		}
+		if (!this.selected) return;
+
+		const before: NavState = {
+			timeline: this.timeline,
+			cursorSample: this.cursorSample ?? 0,
+			selectionStart: this.selectionStart,
+			selectionEnd: this.selectionEnd
+		};
+		const result = handleKey(before, event.key, this.laneWidth);
+		if (!result) return; // not ours; leave the browser its shortcuts
+		event.preventDefault();
+		this.applyNav(result.state, before.cursorSample);
+
+		// A key for a track that is hidden says so rather than doing nothing (design 15, §4.3).
+		const hidden = keyNote(result.request?.kind, this.shown);
+		if (hidden) {
+			this.sayKey(hidden);
+			return;
+		}
+		this.sayKey(null);
+		switch (result.request?.kind) {
+			case 'goto-time':
+				this.promptForTime();
+				break;
+			case 'play-region':
+				if (this.selectionStart !== null && this.selectionEnd !== null) {
+					this.waveform?.playRegion(
+						Math.min(this.selectionStart, this.selectionEnd),
+						Math.max(this.selectionStart, this.selectionEnd)
+					);
+				} else {
+					this.error = 'No region selected - set w and e first.';
+				}
+				break;
+			case 'play-all':
+				this.waveform?.playAll();
+				break;
+			case 'play-pause':
+				this.waveform?.playPause();
+				break;
+			case 'stop-audio':
+				this.waveform?.stop();
+				break;
+			case 'help':
+				this.helpOpen = !this.helpOpen;
+				break;
+			// The original moves minmag and maxmag TOGETHER by 2 dB
+			// (xkl.c:2647): lighten raises the window so less of the signal
+			// clears it, darken lowers it so more does. Sliding, not widening.
+			case 'lighten':
+				this.gramShiftDb = Math.min(40, this.gramShiftDb + 2);
+				break;
+			case 'darken':
+				this.gramShiftDb = Math.max(-40, this.gramShiftDb - 2);
+				break;
+			case 'contrast-more':
+				this.gramRangeDb = Math.max(10, this.gramRangeDb - 5);
+				break;
+			case 'contrast-less':
+				this.gramRangeDb = Math.min(90, this.gramRangeDb + 5);
+				break;
+			case 'cycle-levels':
+				this.gramLevels =
+					this.LEVEL_CYCLE[(this.LEVEL_CYCLE.indexOf(this.gramLevels) + 1) % this.LEVEL_CYCLE.length];
+				break;
+			// Multiplicative, so each press is the same proportional change
+			// whichever end of the range it starts from - a fixed step would
+			// be coarse near 0.3 and imperceptible near 3.
+			case 'gamma-down':
+				this.gramGamma = Math.max(0.3, Math.round((this.gramGamma / 1.25) * 100) / 100);
+				break;
+			case 'gamma-up':
+				this.gramGamma = Math.min(3, Math.round(this.gramGamma * 1.25 * 100) / 100);
+				break;
+			case 'spectrum-dft':
+				this.mode = 'none';
+				this.refreshSlice();
+				break;
+			case 'spectrum-smoothed':
+				this.mode = 'smoothed';
+				this.refreshSlice();
+				break;
+			case 'spectrum-lpc':
+				this.mode = 'lpc';
+				this.refreshSlice();
+				break;
+			case 'tier-back':
+				this.stepTier(this.steppingTier, -1);
+				break;
+			case 'tier-forward':
+				this.stepTier(this.steppingTier, 1);
+				break;
+			case 'spectrum-both':
+				this.mode = 'both';
+				this.refreshSlice();
+				break;
+			// Only worth a round trip if an LPC curve is actually on screen.
+			case 'lpc-fewer':
+				this.lpcCoefficients = Math.max(this.LPC_MIN, this.lpcCoefficients - 1);
+				if (this.envelopeShown.lpc) this.refreshSlice();
+				break;
+			case 'lpc-more':
+				this.lpcCoefficients = Math.min(this.LPC_MAX, this.lpcCoefficients + 1);
+				if (this.envelopeShown.lpc) this.refreshSlice();
+				break;
+			case 'reset-gram':
+				({
+					rangeDb: this.gramRangeDb,
+					shiftDb: this.gramShiftDb,
+					levels: this.gramLevels,
+					gamma: this.gramGamma
+				} = this.GRAM_DEFAULTS);
+				break;
+			case 'cycle-window':
+				this.gramWindowMs = nextWindowMs(this.gramWindowMs);
+				break;
+		}
+	};
+
+	applyNav = (next: NavState, previousCursor: number) => {
+		this.timeline = next.timeline;
+		this.selectionStart = next.selectionStart;
+		this.selectionEnd = next.selectionEnd;
+		if (next.cursorSample !== previousCursor || this.cursorSample === null) {
+			// Moving the cursor re-analyses the slice at that instant, which is
+			// what makes b/f/arrow navigation useful rather than merely visual.
+			this.seek(next.cursorSample);
+		}
+	};
+
+	/**
+	 * The wheel, moving the cursor the way every other control does - but
+	 * bounded to 5..200 ms, so a notch is neither most of a second when zoomed
+	 * out nor a tenth of a millisecond when zoomed in. Panning (shift) stays
+	 * unbounded: crossing a long file a fifth of a second at a time would be
+	 * useless, and the cursor is not moving anyway.
+	 */
+	nudgeCursor = (deltaSamples: number) => {
+		const step = wheelStepSamples(deltaSamples, this.timeline);
+		const before: NavState = {
+			timeline: this.timeline,
+			cursorSample: this.cursorSample ?? 0,
+			selectionStart: this.selectionStart,
+			selectionEnd: this.selectionEnd
+		};
+		this.applyNav(moveCursorSamples(before, step, this.laneWidth), before.cursorSample);
+	};
+
+	/**
+	 * The wheel, over ANY lane.
+	 *
+	 * Bound to the stack rather than to the waveform, because the lanes are
+	 * one picture of one signal: a pointer resting over the spectrogram or the
+	 * energy row is looking at the same instant, and having only one of them
+	 * respond is an accident of which lane was built first. Bound in ONE
+	 * place, so a notch cannot be counted twice by a lane and its container.
+	 */
+	onWheel = (event: WheelEvent) => {
+		if (event.ctrlKey || event.metaKey) return; // the browser's page zoom
+
+		// The one exception to "every lane answers the wheel" (W23): a tier
+		// stack with a scrollbar that ignored the wheel would be broken by
+		// every expectation a reader brings to a page.
+		//
+		// It owns the wheel COMPLETELY while it has a scrollbar. Absorbing it
+		// only while there was room left to scroll meant that reaching the
+		// bottom of the list and carrying on handed the same gesture to the
+		// cursor - so the time line jumped mid-scroll, which is a worse
+		// surprise than a wheel that does nothing at the end of a list.
+		const box = (event.target as HTMLElement | null)?.closest?.('[data-tier-scroll]');
+		if (box instanceof HTMLElement && ownsWheel(box)) return;
+		// deltaY is not pixels until wheelPixels says what it is.
+		const px = wheelPixels(event, this.laneWidth || 1);
+		if (px === 0) return;
+		event.preventDefault();
+		const samples = Math.round(px * this.timeline.samplesPerPixel);
+		if (event.shiftKey) {
+			// Panning is unbounded; only the cursor step is.
+			this.timeline = scrollBySamples(this.timeline, samples, this.laneWidth);
+		} else {
+			this.nudgeCursor(samples);
+		}
+	};
+
+	/**
+	 * A click anywhere on a lane moves the cursor to that instant.
+	 *
+	 * Like the wheel, bound once on the stack rather than per lane. Two things
+	 * it has to get right:
+	 *
+	 *   The x is measured against the TRACK the pointer is over, found through
+	 *   the DOM rather than by subtracting a gutter and a border from the
+	 *   stack's own edge. That arithmetic is what got the lane width wrong
+	 *   once already, and it is not stable under a style change.
+	 *
+	 *   Only tracks marked data-timeline answer. The formant lane's track is a
+	 *   readout, not a time axis, and a click there would otherwise seek to
+	 *   wherever a dB label happened to sit.
+	 */
+	onLaneClick = (event: MouseEvent) => {
+		const el = event.target as HTMLElement | null;
+		if (!el) return;
+		// A control is its own affordance: an interval button seeks to the
+		// boundary it names, and neither it nor the theme toggle should also
+		// be read as a point on the time axis.
+		if (el.closest('button, a, input, select, textarea')) return;
+
+		const track = el.closest('[data-timeline]');
+		if (!track) return;
+		const rect = track.getBoundingClientRect();
+		this.seek(xToSample(this.timeline, event.clientX - rect.left));
+	};
+
+	/** Re-ask for the slice at the current cursor, after changing what is shown. */
+	refreshSlice = () => {
+		if (this.cursorSample !== null) this.seek(this.cursorSample);
+	};
+
+	promptForTime = () => {
+		this.gotoOpen = true;
+	};
+
+	goToTime = (ms: number) => {
+		this.gotoOpen = false;
+		const before: NavState = { timeline: this.timeline, cursorSample: this.cursorSample ?? 0, selectionStart: this.selectionStart, selectionEnd: this.selectionEnd };
+		this.applyNav(gotoMs(before, ms, this.laneWidth), before.cursorSample);
+	};
+
+	/**
+	 * The chosen annotation set, as lanes.
+	 *
+	 * Seconds become samples HERE, where the manifest rate is known - the
+	 * reader returns the TextGrid's own unit and does not guess at a rate.
+	 * Empty intervals are kept as gaps rather than drawn: Praat writes silence
+	 * as an unlabelled interval, and drawing those would fill the lane with
+	 * empty boxes that look like annotations.
+	 */
+	labelTiersFor = (set: (ViewController['tierSets'])[number] | undefined) => {
+		if (!set || !this.timeline.sampleRate) return [];
+		const rate = this.timeline.sampleRate;
+		// Every lane's intervals that are left (some may be deleted), where each is now, with the label as edited.
+		// a local lookup, built and dropped within this call and never read reactively
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const lives = new Map(set.tiers.map((t) => [t.item, liveIntervals(this.edits, set.source, t)]));
+		// What else may hold a landmark, for a boundary that would leave one (tiers/strand.ts): the labelled intervals of
+		// every lane, at the samples the containment rules see them at.
+		const snap = (t: number) => Math.round(t * rate) / rate;
+		const intervalLanes: CLane[] = set.tiers.map((t) => ({
+			name: t.name,
+			items: lives.get(t.item)!.filter((iv) => iv.text.trim() !== '').map((iv) => ({ start: snap(iv.t0), end: snap(iv.t1), label: iv.text }))
+		}));
+		return set.tiers.map((tier) => {
+			const ref = (index: number) => ({ source: set.source, item: tier.item, index });
+			const live = lives.get(tier.item)!;
+			const shown = (iv: { text: string }) => (iv.text.trim() === '' ? emptyName(emptyWord(this.linkRules, tier.name)) : iv.text.trim());
+			const interval = (iv: (typeof live)[number], j: number) => {
+				const lref = ref(iv.index);
+				const was = iv.index > 0 ? tier.intervals[iv.index - 1] : undefined; // one cut from another is not in the file
+				return {
+					// The file's own numbers: which tier, which interval. A save names them, and unlike a
+					// position in this filtered list they do not move when the empty ones are left out.
+					id: `${set.source}:${tier.item}:${iv.index}`,
+					start_sample: Math.round(iv.t0 * rate),
+					end_sample: Math.round(iv.t1 * rate),
+					label: iv.text,
+					// Its label changed, or it was made longer by a deletion next to it.
+					edited: isEdited(this.edits, lref) || !was || iv.t0 !== was.t0_s || iv.t1 !== was.t1_s,
+					// The boundaries at its two ends, by their numbers; none at the tier's own ends.
+					startBound: iv.startBound,
+					endBound: j < live.length - 1 ? live[j + 1].startBound : null
+				};
+			};
+			return {
+				name: tier.name,
+				item: tier.item,
+				intervals: live.flatMap((iv, j) => (iv.text.trim() === '' ? [] : [interval(iv, j)])),
+				// The ones with no label: not drawn, except in the lane being edited, where they can be named,
+				// deleted, or have their boundaries moved. They are not annotations, and no rule counts them.
+				empties: live.flatMap((iv, j) => (iv.text.trim() === '' ? [{ ...interval(iv, j), empty: emptyWord(this.linkRules, tier.name) }] : [])),
+				// Where the tier starts and ends, and how many intervals it has: what the nesting check needs of it.
+				// (A tier with no intervals is valid, and has no extent: the check leaves it out.)
+				edges: (live.length > 0 ? [Math.round(live[0].t0 * rate), Math.round(live[live.length - 1].t1 * rate)] : [0, 0]) as [number, number],
+				count: live.length,
+				// Every boundary that is left, the empty intervals' included: how far each may go is up to the
+				// intervals either side of it, drawn or not.
+				boundaries: live.slice(1).map((next, j) => {
+					const prev = live[j];
+					const k = next.startBound as number;
+					const sample = Math.round(prev.t1 * rate);
+					// the neighbours either side, and the landmarks the schema says an interval must hold: the boundary
+					// stops at one rather than leave it outside (tiers/strand.ts)
+					const keep = strandRoom({
+						rules: this.linkRules,
+						landmarks: this.landmarkLanes,
+						lanes: intervalLanes,
+						lane: tier.name,
+						prev: { start: snap(prev.t0), end: snap(prev.t1), label: prev.text },
+						next: { start: snap(next.t0), end: snap(next.t1), label: next.text }
+					});
+					const lo = Math.round(prev.t0 * rate) + 1;
+					const hi = Math.round(next.t1 * rate) - 1;
+					return {
+						id: `${set.source}:${tier.item}:b${k}`,
+						bound: k,
+						sample,
+						// never a room that leaves out the place it is at
+						lo: Math.min(keep ? Math.max(lo, Math.ceil(keep.lo * rate - 1e-6)) : lo, sample),
+						hi: Math.max(keep ? Math.min(hi, Math.floor(keep.hi * rate + 1e-6)) : hi, sample),
+						moved: isMoved(this.edits, ref(k)),
+						label: `${shown(prev)} and ${shown(next)}`
+					};
+				})
+			};
+		});
+	};
+
+	/**
+	 * The intervals a lane draws: its labelled ones, and, in Edit mode in the lane being edited, those with no label too, so
+	 * they can be named, deleted, or have their boundaries taken hold of. Nothing else (stepping, search, the rules) sees them.
+	 */
+	shownIntervals = (tier: (ViewController['labelTiers'])[number] | undefined): (ViewController['labelTiers'])[number]['intervals'][number][] => {
+		if (!tier) return [];
+		// editLane is null outside Edit mode
+		return this.editLane === tier.item ? [...tier.intervals, ...tier.empties] : tier.intervals;
+	};
+
+	openSearch = () => {
+		this.showTrack('annotations'); // Find goes to what it finds, and a hidden lane cannot show it
+		this.searchOpen = true;
+		queueMicrotask(() => this.searchBar?.focus());
+	};
+
+	closeSearch = () => {
+		this.searchOpen = false;
+		this.searchNote = null;
+	};
+
+	/** Select a match as a click on it would, and show it: the cursor goes to its start, so the slice is read there. */
+	goToMatch = (m: Match) => {
+		this.activeTier = m.lane;
+		if (m.kind === 'interval' && m.end !== null) {
+			this.intervalEnd = { start: m.start, end: m.end };
+			this.selectedRef = { item: m.item, id: m.id };
+			this.selectedPoint = null;
+		} else {
+			this.selectedPoint = { item: m.item, index: m.index };
+			this.selectedRef = null;
+			this.intervalEnd = null;
+		}
+		this.editingPoint = false;
+		if (this.editMode) this.chooseEditLane(m.item);
+		let tl = this.timeline;
+		if (this.searchZoom) tl = m.end !== null ? zoomToInterval(tl, m.start, m.end, this.laneWidth) : zoomAroundPoint(tl, m.start, this.laneWidth);
+		const before: NavState = { timeline: this.timeline, cursorSample: this.cursorSample ?? 0, selectionStart: this.selectionStart, selectionEnd: this.selectionEnd };
+		// Not zoomed to it, the view only moves as far as it takes to show the match.
+		this.applyNav(moveCursorSamples({ ...before, timeline: tl, cursorSample: m.start }, 0, this.laneWidth), before.cursorSample);
+	};
+
+	/** An item the containment check lists (the toolbar's popup): the page goes to it as it goes to a find result. */
+	goToOutside = (v: Violation | undefined) => {
+		if (!v) return;
+		const rate = this.timeline.sampleRate;
+		const start = Math.round(v.item.start * rate);
+		const interval = this.labelTiers.find((t) => t.name === v.lane);
+		const iv = interval?.intervals.find((x) => x.start_sample === start && x.label === v.item.label);
+		if (interval && iv) {
+			this.goToMatch({ lane: v.lane, item: interval.item, kind: 'interval', id: iv.id, index: 0, start: iv.start_sample, end: iv.end_sample, label: iv.label });
+			return;
+		}
+		const points = this.pointTiers.find((t) => t.name === v.lane);
+		const p = points?.points.find((x) => Math.round(x.t_s * rate) === start && x.text === v.item.label);
+		if (points && p) {
+			this.goToMatch({ lane: v.lane, item: points.item, kind: 'point', id: '', index: p.index, start, end: null, label: p.text });
+			return;
+		}
+		// it was changed since the list was drawn: say so rather than do nothing
+		this.saveNote = { text: `"${v.item.label}" in ${v.lane} is not where it was: the list has changed, open it again.`, failed: false };
+	};
+
+	/** The file's reference to a matched label, and what the file has there. */
+	labelTarget = (m: Match): { ref: Ref; original: string } | null => {
+		if (m.kind === 'interval') return this.labelMeta[m.id] ?? null;
+		const set = this.tierSets[this.tierSetIndex];
+		const original = m.index < 0 ? m.label : set?.point_tiers.find((t) => t.item === m.item)?.points[m.index - 1]?.text;
+		return set && original !== undefined ? { ref: { source: set.source, item: m.item, index: m.index }, original } : null;
+	};
+
+	canReplaceNow = (): boolean => {
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null;
+	};
+
+	/** Replace in the current match and go on to the next. With no match selected it only goes to the next one. */
+	replaceOne = () => {
+		if (!this.canReplaceNow()) return;
+		const here = this.matches.find((m) => matchKey(m) === this.currentKey);
+		if (here) {
+			const text = replaceIn(here.label, this.query, this.replacement);
+			const target = this.labelTarget(here);
+			if (here.item !== this.editLane) {
+				this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+				return;
+			}
+			if (text !== null && text !== here.label && target) {
+				const problem = labelProblem(text);
+				if (problem) {
+					this.saveNote = { text: `Not replaced: ${problem}`, failed: true };
+					return;
+				}
+				this.edits = setLabels(this.edits, [{ ...target, text }]);
+				this.saveNote = null;
+			}
+		}
+		this.stepSearch(1);
+	};
+
+	replaceAll = () => {
+		if (!this.canReplaceNow()) return;
+		if (this.replaceScope !== 'lane') return this.replaceWide(this.replaceScope);
+		const plan = planReplace(this.matches, this.query, this.replacement, this.editLane);
+		if (plan.changes.length === 0) {
+			const why = plan.invalid > 0 ? `${plan.invalid} would be left invalid: ${plan.invalidWhy}` : plan.otherLanes > 0 ? `the ${plan.otherLanes} ${plan.otherLanes === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it` : 'nothing matches';
+			this.saveNote = { text: `Nothing to replace in ${this.laneName(this.editLane) ?? 'this lane'}: ${why}.`, failed: false };
+			return;
+		}
+		this.saveNote = null;
+		this.askReplace = plan;
+	};
+
+	replaceWide = (scope: Exclude<ReplaceScope, 'lane'>) => {
+		const plan = planWide(this.tierSets, this.tierSetIndex, this.edits, this.query, this.replacement, scope);
+		if (plan.changes.length === 0) {
+			const why =
+				plan.invalid > 0
+					? `${plan.invalid} would be left invalid: ${plan.invalidWhy}`
+					: plan.readOnly.length > 0
+						? `the matches are in ${plan.readOnly.map((r) => `${r.name} (${r.why})`).join(', ')}, which cannot be changed`
+						: 'nothing matches';
+			this.saveNote = { text: `Nothing to replace ${scope === 'annotation' ? 'in this annotation' : 'in this recording'}: ${why}.`, failed: false };
+			return;
+		}
+		this.saveNote = null;
+		this.askWide = plan;
+	};
+
+	doReplaceWide = () => {
+		const plan = this.askWide;
+		this.askWide = null;
+		if (!plan || this.saving) return;
+		this.edits = setLabels(this.edits, plan.changes.map((c) => ({ ref: c.ref, original: c.original, text: c.text })));
+	};
+
+	/** What the question says: how many labels, in which annotations and lanes, and what is left alone. */
+	widePrompt = (plan: WidePlan): string => {
+		const sum = wideSummary(plan);
+		const lines = [`"${this.query.text}" becomes "${this.replacement}" in ${plan.changes.length === 1 ? '1 label' : `${plan.changes.length} labels`}: ${sum.map((v) => `${v.name} (${v.lanes.map((l) => `${l.lane} ${l.n}`).join(', ')})`).join('; ')}.`];
+		for (const r of plan.readOnly) lines.push(`${r.matches} ${r.matches === 1 ? 'match' : 'matches'} in ${r.name} ${r.matches === 1 ? 'is' : 'are'} not changed: ${r.why}.`);
+		if (plan.invalid > 0) lines.push(`${plan.invalid} would be left invalid (${plan.invalidWhy}) and ${plan.invalid === 1 ? 'is' : 'are'} not changed.`);
+		if (sum.length > 1) lines.push('Each annotation is saved by itself when you save.');
+		return lines.join(' ');
+	};
+
+	doReplaceAll = () => {
+		const plan = this.askReplace;
+		this.askReplace = null;
+		if (!plan || this.saving) return;
+		const items = plan.changes.flatMap((c) => {
+			const t = this.labelTarget(c.match);
+			return t ? [{ ...t, text: c.text }] : [];
+		});
+		this.edits = setLabels(this.edits, items);
+	};
+
+	replacePrompt = (plan: ReplacePlan) => {
+		const n = plan.changes.length;
+		const lane = this.laneName(this.editLane) ?? 'this lane';
+		const lines = [`In ${lane}, "${this.query.text}" becomes "${this.replacement}" in ${n} ${n === 1 ? 'label' : 'labels'}.`];
+		if (plan.otherLanes > 0) lines.push(`${plan.otherLanes} more ${plan.otherLanes === 1 ? 'match is' : 'matches are'} in other lanes and ${plan.otherLanes === 1 ? 'is' : 'are'} not changed: only the lane being edited can be.`);
+		if (plan.invalid > 0) lines.push(`${plan.invalid} would be left invalid (${plan.invalidWhy}) and ${plan.invalid === 1 ? 'is' : 'are'} not changed.`);
+		return lines.join(' ');
+	};
+
+	deleteContext = (): DeleteContext | null => {
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return null;
+		return {
+			source: set.source,
+			edits: this.edits,
+			tiers: set.tiers,
+			emptyWord: (lane) => emptyWord(this.linkRules, lane),
+			landmarks: this.pointTiers.map((t) => ({ item: t.item, name: t.name, points: t.points })),
+			linked: (item, bound) => this.linksFor(item, bound).map((l) => ({ item: l.item, bound: l.bound }))
+		};
+	};
+
+	// Insert: in the lane being edited, at the cursor. A landmark lane gets a landmark; an interval lane has the interval
+	// under the cursor cut in two there. The first part keeps its label, the second is new and unlabeled, and its name is
+	// typed straight away (Escape cuts nothing). A place that cannot be cut is refused with the reason. A cut makes a
+	// boundary in this lane only: another lane's boundary at the same instant is not made.
+	insertHere = () => {
+		if (this.pointTiers.some((t) => t.item === this.editLane)) this.insertLandmark();
+		else this.splitIntervalHere();
+	};
+
+	splitIntervalHere = () => {
+		if (!this.editMode || this.saving || this.editingId !== null || this.editingPoint || this.askReplace !== null || this.askWide !== null || this.askDelete !== null || this.askMerge !== null) return;
+		const set = this.tierSets[this.tierSetIndex];
+		const lane = this.labelTiers.find((t) => t.item === this.editLane);
+		const file = set?.tiers.find((t) => t.item === this.editLane);
+		if (!set || !lane || !file) {
+			this.saveNote = { text: 'Choose the lane to cut in first (click its name), then put the cursor where the new boundary goes.', failed: false };
+			return;
+		}
+		if (this.cursorSample === null) {
+			this.saveNote = { text: 'Click in the waveform to put the cursor where the new boundary goes.', failed: false };
+			return;
+		}
+		this.keepCursorInView();
+		const rate = this.timeline.sampleRate;
+		const t = this.cursorSample / rate;
+		const minGap = minPieceSeconds(rate); // a part is at least a sample long
+		const cut = splitInterval(this.edits, set.source, file, t, minGap);
+		if (!cut) {
+			this.saveNote = { text: `Not cut: ${splitProblem(this.edits, set.source, file, t, minGap) ?? 'there is nothing to cut here.'}`, failed: true };
+			return;
+		}
+		this.saveNote = null;
+		this.edits = cut.edits;
+		const piece = liveIntervals(cut.edits, set.source, file).find((x) => x.index === cut.ref.index);
+		const id = `${set.source}:${file.item}:${cut.ref.index}`;
+		this.activeTier = lane.name;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.selectedRef = { item: file.item, id };
+		this.intervalEnd = piece ? { start: this.cursorSample, end: Math.round(piece.t1 * rate) } : null;
+		this.justAdded = { kind: 'interval', item: file.item, index: cut.ref.index };
+		this.editInterval(id, true);
+	};
+
+	canChangeNow = (): boolean => {
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askConflict === null;
+	};
+
+	mergeSelected = () => {
+		if (!this.canChangeNow()) return;
+		const set = this.tierSets[this.tierSetIndex];
+		const file = set?.tiers.find((t) => t.item === this.editLane);
+		if (!set || !file) {
+			this.saveNote = { text: 'Choose the lane to merge in first (click its name), then click the interval.', failed: false };
+			return;
+		}
+		if (!this.selectedRef || this.selectedRef.item !== file.item) {
+			this.saveNote = { text: 'Click the interval in the lane being edited first: it is merged with the one after it.', failed: false };
+			return;
+		}
+		const index = Number(this.selectedRef.id.split(':').pop());
+		const pair = pairAfter(this.edits, set.source, file, index);
+		if (!pair) {
+			this.saveNote = { text: 'Not merged: there is no interval after this one.', failed: true };
+			return;
+		}
+		this.saveNote = null;
+		if (needsChoice(pair)) {
+			this.askMerge = { item: file.item, index, first: pair.first.text.trim(), second: pair.second.text.trim(), join: intervalLabelProblem(mergedLabel(pair, 'join')) === null };
+			return;
+		}
+		this.doMerge(index, file.item, 'first');
+	};
+
+	doMerge = (index: number, item: number, how: MergeHow, asked?: { first: string; second: string }) => {
+		const set = this.tierSets[this.tierSetIndex];
+		const file = set?.tiers.find((t) => t.item === item);
+		if (!set || !file || this.saving) return;
+		// What the reader answered is about the two labels they were shown: if the pair has changed since, say so.
+		const now = pairAfter(this.edits, set.source, file, index);
+		if (asked && (!now || now.first.text.trim() !== asked.first || now.second.text.trim() !== asked.second)) {
+			this.saveNote = { text: 'Not merged: the two intervals have changed since you were asked.', failed: true };
+			return;
+		}
+		const merged = mergeIntervals(this.edits, set.source, file, index, how);
+		if (!merged) return;
+		this.edits = merged;
+		// the interval stays selected, now as long as both were
+		const iv = liveIntervals(merged, set.source, file).find((x) => x.index === index);
+		const rate = this.timeline.sampleRate;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.intervalEnd = iv ? { start: Math.round(iv.t0 * rate), end: Math.round(iv.t1 * rate) } : null;
+	};
+
+	/** The selected interval or landmark, as something to copy (View mode too, in any lane). */
+	copySelected = () => {
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return;
+		const rate = this.timeline.sampleRate;
+		let made: Clip | { problem: string } | null = null;
+		if (this.selectedRef) {
+			const tier = this.labelTiers.find((t) => t.item === this.selectedRef!.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === this.selectedRef!.id);
+			if (iv) made = copyInterval({ t0: iv.start_sample / rate, t1: iv.end_sample / rate, text: iv.label });
+		} else if (this.selectedPoint) {
+			const p = this.pointTiers.find((t) => t.item === this.selectedPoint!.item)?.points.find((x) => x.index === this.selectedPoint!.index);
+			if (p) made = copyPoint(p.text);
+		}
+		if (!made) {
+			this.saveNote = { text: 'Click a label or a landmark first, then copy it.', failed: false };
+			return;
+		}
+		if ('problem' in made) {
+			this.saveNote = { text: `Not copied: ${made.problem}`, failed: true };
+			return;
+		}
+		this.clip = made;
+		this.saveNote = { text: made.kind === 'interval' ? `Copied "${made.label}" (${(made.duration * 1000).toFixed(0)} ms).` : `Copied the landmark "${made.label}".`, failed: false };
+	};
+
+	/** Ctrl+X: the selected label or landmark, in the lane being edited, is copied and taken out of it (one Undo). */
+	cutSelected = () => {
+		if (!this.canChangeNow()) return;
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return;
+		const pick = this.selectedRef ? { item: this.selectedRef.item } : this.selectedPoint ? { item: this.selectedPoint.item } : null;
+		if (!pick) {
+			this.saveNote = { text: 'Click a label or a landmark first, then cut it.', failed: false };
+			return;
+		}
+		if (pick.item !== this.editLane) {
+			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		if (this.selectedRef) {
+			const file = set.tiers.find((t) => t.item === this.selectedRef!.item);
+			if (!file) return;
+			const done = cutInterval(this.edits, set.source, file, Number(this.selectedRef.id.split(':').pop()));
+			if ('problem' in done) {
+				this.saveNote = { text: `Not cut: ${done.problem}`, failed: true };
+				return;
+			}
+			this.clip = done.clip;
+			this.edits = done.edits;
+			this.justAdded = null;
+			this.saveNote = { text: `Cut "${done.clip.label}" (${(done.clip.duration * 1000).toFixed(0)} ms): the interval stays, with no label.`, failed: false };
+			return;
+		}
+		const lane = this.pointTiers.find((t) => t.item === this.selectedPoint!.item);
+		const p = lane?.points.find((x) => x.index === this.selectedPoint!.index);
+		if (!lane || !p) return;
+		const done = cutPoint(this.edits, { source: set.source, item: lane.item, index: p.index }, p.text);
+		if ('problem' in done) {
+			this.saveNote = { text: `Not cut: ${done.problem}`, failed: true };
+			return;
+		}
+		this.clip = done.clip;
+		this.edits = done.edits;
+		this.justAdded = null;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.saveNote = { text: `Cut the landmark "${done.clip.label}".`, failed: false };
+	};
+
+	pasteHere = () => {
+		if (!this.canChangeNow()) return;
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return;
+		if (!this.clip) {
+			this.saveNote = { text: 'Nothing copied yet: click a label or a landmark and copy it (Ctrl+C).', failed: false };
+			return;
+		}
+		const rate = this.timeline.sampleRate;
+		if (this.clip.kind === 'point') {
+			const lane = this.pointTiers.find((t) => t.item === this.editLane);
+			if (!lane) {
+				this.saveNote = { text: 'A copied landmark goes into a landmark lane: click the name of one, then put the cursor where it goes.', failed: false };
+				return;
+			}
+			if (this.cursorSample === null) {
+				this.saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+				return;
+			}
+			const why =
+				labelProblem(this.clip.label) ??
+				insertProblem({ rules: this.linkRules, lanes: this.containLanes, lane: lane.name, sample: this.cursorSample, sampleRate: rate, endSample: lastSampleInside(set.xmax_s, rate) });
+			if (why) {
+				this.saveNote = { text: `Not pasted: ${why}`, failed: true };
+				return;
+			}
+			const ref = { source: set.source, item: lane.item, index: nextInsertIndex(this.edits, set.source, lane.item) };
+			this.edits = insertPoint(this.edits, ref, this.cursorSample / rate, this.clip.label);
+			this.justAdded = null;
+			this.selectedRef = null;
+			this.intervalEnd = null;
+			this.selectedPoint = { item: lane.item, index: ref.index };
+			this.saveNote = { text: `Pasted the landmark "${this.clip.label}".`, failed: false };
+			return;
+		}
+		const lane = this.labelTiers.find((t) => t.item === this.editLane);
+		const file = set.tiers.find((t) => t.item === this.editLane);
+		if (!lane || !file) {
+			this.saveNote = { text: 'A copied interval goes into an interval lane: click the name of one, then the interval to paste into.', failed: false };
+			return;
+		}
+		// the selected interval if it is in this lane, else the one under the cursor
+		const all = [...lane.intervals, ...lane.empties];
+		if (this.selectedRef && this.selectedRef.item !== lane.item) {
+			this.saveNote = { text: 'The selected interval is in another lane: click the interval to paste into in the lane being edited.', failed: false };
+			return;
+		}
+		const here =
+			(this.selectedRef ? all.find((x) => x.id === this.selectedRef!.id) : undefined) ??
+			(this.cursorSample === null ? undefined : all.find((x) => x.start_sample <= this.cursorSample! && this.cursorSample! < x.end_sample));
+		if (!here) {
+			this.saveNote = { text: 'Click the interval to paste into, or put the cursor in it.', failed: false };
+			return;
+		}
+		const index = Number(here.id.split(':').pop());
+		const done = pasteInterval(this.edits, set.source, file, index, this.clip, rate);
+		if ('problem' in done) {
+			this.saveNote = { text: `Not pasted: ${done.problem}`, failed: true };
+			return;
+		}
+		if (done.edits === this.edits) {
+			this.saveNote = { text: `Nothing pasted: that interval is already labelled "${this.clip.label}".`, failed: false };
+			return;
+		}
+		this.edits = done.edits;
+		this.justAdded = null;
+		const iv = liveIntervals(done.edits, set.source, file).find((x) => x.index === index);
+		this.activeTier = lane.name;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.selectedRef = { item: lane.item, id: here.id };
+		this.intervalEnd = iv ? { start: Math.round(iv.t0 * rate), end: Math.round(iv.t1 * rate) } : null;
+		const what = done.how === 'label' ? 'the label' : done.how === 'label and length' ? `the label and its length (${(this.clip.duration * 1000).toFixed(0)} ms), the rest left unlabeled` : 'the label (the interval is no longer than the copy)';
+		this.saveNote = { text: `Pasted "${this.clip.label}": ${what}.`, failed: false };
+	};
+
+	// Insert a landmark. In Edit mode, in the landmark lane being edited, at the cursor; its name is typed straight
+	// away (Escape drops the landmark again), and a place the rules forbid is refused with the reason.
+	insertLandmark = () => {
+		if (!this.editMode || this.saving || this.editingId !== null || this.editingPoint || this.askReplace !== null || this.askWide !== null || this.askDelete !== null || this.askMerge !== null) return;
+		const set = this.tierSets[this.tierSetIndex];
+		const lane = this.pointTiers.find((t) => t.item === this.editLane);
+		if (!set || !lane) {
+			this.saveNote = { text: 'Choose a landmark lane to edit first (click its name), then put the cursor where the landmark goes.', failed: false };
+			return;
+		}
+		if (this.cursorSample === null) {
+			this.saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+			return;
+		}
+		const rate = this.timeline.sampleRate;
+		const why = insertProblem({ rules: this.linkRules, lanes: this.containLanes, lane: lane.name, sample: this.cursorSample, sampleRate: rate, endSample: lastSampleInside(set.xmax_s, rate) });
+		if (why) {
+			this.saveNote = { text: `Not added: ${why}`, failed: true };
+			return;
+		}
+		this.saveNote = null;
+		this.keepCursorInView();
+		const ref = { source: set.source, item: lane.item, index: nextInsertIndex(this.edits, set.source, lane.item) };
+		this.edits = insertPoint(this.edits, ref, this.cursorSample / rate, '?');
+		this.selectedRef = null;
+		this.intervalEnd = null;
+		this.selectedPoint = { item: lane.item, index: ref.index };
+		this.justAdded = { kind: 'point', item: lane.item, index: ref.index };
+		this.editingPoint = true;
+	};
+
+	canDeleteNow = (): boolean => {
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askConflict === null;
+	};
+
+	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
+	requestDelete = (picks: DeletePick[], otherLanes = 0, step: { after: string | null } | null = null) => {
+		if (!this.canDeleteNow()) return;
+		const ctx = this.deleteContext();
+		if (!ctx) return;
+		const plan = planDelete(ctx, picks);
+		if (plan.targets.length === 0) {
+			this.saveNote = { text: plan.refused > 0 ? 'Nothing deleted: the last interval of a lane cannot be, nor one that is gone.' : 'Nothing to delete.', failed: false };
+			return;
+		}
+		this.saveNote = null;
+		this.askDelete = { plan, otherLanes, step };
+	};
+
+	doDelete = (withLinked: boolean) => {
+		const ask = this.askDelete;
+		this.askDelete = null;
+		const ctx = this.deleteContext();
+		if (!ask || !ctx || this.saving) return;
+		this.edits = applyDelete(ctx, ask.plan, withLinked);
+		// what was selected may be gone: nothing is selected, and the cursor stays where it was
+		this.selectedRef = null;
+		this.selectedPoint = null;
+		this.intervalEnd = null;
+		this.editingPoint = false;
+		if (ask.step) this.stepFrom(ask.step.after);
+	};
+
+	/** The selected interval or landmark (Delete key). */
+	deleteSelected = () => {
+		if (!this.canDeleteNow()) return;
+		const pick: DeletePick | null = this.selectedRef
+			? { item: this.selectedRef.item, kind: 'interval', index: Number(this.selectedRef.id.split(':').pop()) }
+			: this.selectedPoint
+				? { item: this.selectedPoint.item, kind: 'point', index: this.selectedPoint.index }
+				: null;
+		if (!pick) {
+			this.saveNote = { text: 'Click a label or a landmark first, then press Delete.', failed: false };
+			return;
+		}
+		if (pick.item !== this.editLane) {
+			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		this.requestDelete([pick]);
+	};
+
+	/** The find bar's Delete: the current match, then on to the next. */
+	deleteMatch = () => {
+		if (!this.canDeleteNow()) return;
+		const here = this.matches.find((m) => matchKey(m) === this.currentKey);
+		if (!here) {
+			this.saveNote = { text: 'Step to a match first.', failed: false };
+			return;
+		}
+		if (here.item !== this.editLane) {
+			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			return;
+		}
+		// on to the match after it, which is the one after the match before it once this one is gone (the cursor
+		// cannot say: the next match may begin at the same instant, in another lane)
+		const at = this.matches.findIndex((m) => matchKey(m) === this.currentKey);
+		this.requestDelete([this.pickOf(here)], 0, { after: at > 0 ? matchKey(this.matches[at - 1]) : null });
+	};
+
+	/** The find bar's Delete all: every match in the lane being edited. */
+	deleteMatches = () => {
+		if (!this.canDeleteNow()) return;
+		const mine = this.matches.filter((m) => m.item === this.editLane);
+		if (mine.length === 0) {
+			this.saveNote = { text: this.matches.length > 0 ? `Nothing to delete in ${this.laneName(this.editLane) ?? 'this lane'}: the ${this.matches.length} ${this.matches.length === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it.` : 'Nothing matches.', failed: false };
+			return;
+		}
+		this.requestDelete(mine.map(this.pickOf), this.matches.length - mine.length);
+	};
+
+	/** Go to the match after the one with this key (null: the first match), as a step forward from it would. */
+	stepFrom = (after: string | null) => {
+		const r = after === null ? (this.matches.length > 0 ? { match: this.matches[0], wrapped: false } : null) : stepMatch(this.matches, { key: after, sample: this.cursorSample ?? 0 }, 1);
+		if (!r) return;
+		this.searchNote = r.wrapped ? 'started again from the beginning' : null;
+		this.goToMatch(r.match);
+	};
+
+	issuesOf = (lanes: CheckLane[]): Disagreement[] => {
+		const rules = this.linkRules;
+		const rate = this.timeline.sampleRate;
+		if (!rules || !rate || lanes.length < 2) return [];
+		const tol = Math.round((rules.same_instant_ms / 1000) * rate);
+		return disagreements(pairsOf({ bases: rules.bases, nests: rules.nests, siblings: rules.siblings, infer: rules.infer }, lanes, tol), lanes, tol);
+	};
+
+	/** The disagreements of one annotation file, as its edits leave it: the file a save is for, which may not be on show. */
+	nestingIssuesFor = (source: string): Disagreement[] => {
+		const set = this.tierSets.find((x) => x.source === source);
+		if (!set) return [];
+		return set === this.tierSets[this.tierSetIndex] ? this.nestingIssues : this.issuesOf(this.checkLanesOf(this.labelTiersFor(set)));
+	};
+
+	openNesting = () => {
+		this.nestingOpen = true;
+		if (this.nestingAt === null && this.nestingIssues.length > 0) this.stepNesting(1);
+	};
+
+	closeNesting = () => {
+		this.nestingOpen = false;
+	};
+
+	/** Go to a disagreement as to a search result: the interval after its boundary is selected, the cursor is on the boundary. */
+	goToIssue = (d: Disagreement) => {
+		const tier = this.labelTiers.find((t) => t.name === d.parent);
+		const iv = tier ? [...tier.intervals, ...tier.empties].find((x) => x.startBound === d.bound) : undefined;
+		this.nestingAt = issueKey(d);
+		this.activeTier = d.parent;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		if (tier && iv) {
+			this.selectedRef = { item: tier.item, id: iv.id };
+			this.intervalEnd = { start: d.sample, end: iv.end_sample };
+			if (this.editMode) this.chooseEditLane(tier.item);
+		}
+		let tl = this.timeline;
+		if (this.nestingZoom) tl = zoomAroundPoint(tl, d.sample, this.laneWidth, 0.1);
+		const before: NavState = { timeline: this.timeline, cursorSample: this.cursorSample ?? 0, selectionStart: this.selectionStart, selectionEnd: this.selectionEnd };
+		this.applyNav(moveCursorSamples({ ...before, timeline: tl, cursorSample: d.sample }, 0, this.laneWidth), before.cursorSample);
+	};
+
+	stepNesting = (direction: 1 | -1) => {
+		if (this.editingId !== null || this.editingPoint) {
+			this.saveNote = { text: 'Finish the label being edited first.', failed: false };
+			return;
+		}
+		const r = stepMatch(this.nestingMatches, { key: this.nestingAt === null ? null : matchKey({ kind: 'interval', item: this.nestingMatches.find((m) => m.id === this.nestingAt)?.item ?? 0, id: this.nestingAt }), sample: this.cursorSample ?? 0 }, direction);
+		if (!r) return;
+		const d = this.nestingIssues.find((x) => issueKey(x) === r.match.id);
+		if (d) this.goToIssue(d);
+	};
+
+	nestingSummary = (): string => {
+		const n = this.nestingIssues.length;
+		if (n === 0) return 'Nested lanes agree.';
+		const i = this.nestingCurrent ? this.nestingIssues.indexOf(this.nestingCurrent) + 1 : 0;
+		return i > 0 ? `${i} of ${n} disagreements` : `${n} ${n === 1 ? 'disagreement' : 'disagreements'}`;
+	};
+
+	stepSearch = (direction: 1 | -1) => {
+		if (this.editingId !== null || this.editingPoint) {
+			this.saveNote = { text: 'Finish the label being edited first.', failed: false };
+			return;
+		}
+		const r = stepMatch(this.matches, { key: this.currentKey, sample: this.cursorSample ?? 0 }, direction);
+		if (!r) return;
+		this.searchNote = r.wrapped ? (direction === 1 ? 'started again from the beginning' : 'started again from the end') : null;
+		this.goToMatch(r.match);
+	};
+
+	stepTier = (name: string | null, direction: number) => {
+		if (!name) return;
+		this.activeTier = name;
+		const target = stepStops(this.tierStopsByName[name] ?? [], this.cursorSample ?? -1, direction);
+		if (target !== null) this.seek(target);
+	};
+
+	/** Whether a tier can move from where the cursor is, for the button state. */
+	canStep = (name: string, direction: number): boolean => {
+		return stepStops(this.tierStopsByName[name] ?? [], this.cursorSample ?? -1, direction) !== null;
+	};
+
+	/**
+	 * Adopt a measured width, and keep the view valid against it.
+	 *
+	 * Re-clamping matters on a resize: a window made narrower leaves
+	 * viewStartSample past the new maximum, and without this the view would
+	 * sit beyond the end of the signal until the next scroll nudged it back.
+	 */
+	setLaneWidth = (px: number) => {
+		if (px <= 0 || px === this.laneWidth) return;
+
+		// A view that was showing the whole signal should still be showing the
+		// whole signal afterwards. Re-clamping alone would not do that: it
+		// only lowers the zoom cap, so a wider lane would leave the old,
+		// tighter samples-per-pixel in place and quietly stop showing the end.
+		// This also covers the first measurement, when the analysis may have
+		// landed while the lane was still the placeholder width.
+		const spanned = this.timeline.samplesPerPixel * this.laneWidth;
+		const wasWhole =
+			this.timeline.viewStartSample === 0 && spanned >= this.timeline.totalSamples;
+
+		this.laneWidth = px;
+		this.timeline = wasWhole
+			? createTimeline(this.timeline.sampleRate, this.timeline.totalSamples, px)
+			: clampScroll(clampZoom(this.timeline, px), px);
+	};
+
+	seek = (sample: number, live = false) => {
+		this.cursorSample = sample;
+		if (!this.selected) return;
+		// No track reads the slice: nothing is asked for (and a track shown later asks, see below).
+		if (!needsSlice(this.shown)) return;
+
+		// The window must lie entirely inside the signal. Within half a window
+		// of either end there is simply no spectrum - the Motif xkl declined
+		// the same way - so say so quietly instead of spending a round trip to
+		// be told, and instead of dressing an ordinary edge as a red error.
+		// This is how the arrow keys surfaced it: they step by a whole window
+		// and land exactly on the ends.
+		if (!sliceWindowFits(sample, this.SLICE_WINDOW_MS, this.timeline.sampleRate, this.timeline.totalSamples)) {
+			if (this.sliceTimer !== null) clearTimeout(this.sliceTimer);
+			this.sliceToken++;
+			this.slice = null;
+			this.sliceNote = `No spectrum within ${(this.SLICE_WINDOW_MS / 2).toFixed(1)} ms of either end — the ${this.SLICE_WINDOW_MS} ms window would run off the signal.`;
+			return;
+		}
+
+		if (this.sliceTimer !== null) clearTimeout(this.sliceTimer);
+		const wait = live ? Math.max(0, this.LIVE_SLICE_MS - (performance.now() - this.lastSliceAt)) : 120;
+		this.sliceTimer = setTimeout(() => this.requestSlice(sample), wait);
+	};
+
+	requestSlice = async (sample: number) => {
+		if (!this.selected) return;
+		// Responses can arrive out of order; only the newest may be shown, or
+		// a slow early request would overwrite a fast later one and the
+		// readout would disagree with the cursor.
+		const token = ++this.sliceToken;
+		this.lastSliceAt = performance.now();
+		const ms = sampleToMs(this.timeline, sample);
+		const want = (representation: string, extra: Record<string, unknown> = {}) =>
+			spectralSlice(this.selected!, ms, {
+				window_ms: this.SLICE_WINDOW_MS,
+				representation,
+				...extra
+			});
+		try {
+			// Every curve for one cursor position, in parallel. The service
+			// returns one representation per call, and at 17 KB and 20 ms,
+			// debounced, three requests are cheaper than widening its contract
+			// - and it decodes the PCM once, cached by digest, so only the
+			// analysis is repeated.
+			const showSmoothed = this.envelopeShown.smoothed;
+			const showLpc = this.envelopeShown.lpc;
+			const [smoothed, lpc, dft] = await Promise.all([
+				showSmoothed ? want('smoothed') : Promise.resolve(null),
+				showLpc ? want('lpc', { lpc_coefficients: this.lpcCoefficients }) : Promise.resolve(null),
+				want('dft')
+			]);
+			if (token === this.sliceToken) {
+				// One curve is the authority on peaks, f0 and rms; the DFT
+				// call returns no peaks at all. With both envelopes up it is
+				// the LPC one, because the pole model's maxima ARE its formant
+				// estimates - that is what you turned it on to read - and the
+				// formant lane says which representation it listed.
+				this.slice = lpc ?? smoothed ?? dft;
+				this.smoothedSlice = smoothed;
+				this.lpcSlice = lpc;
+				this.dftSlice = dft;
+				this.sliceNote = null;
+				this.error = null;
+			}
+		} catch (e) {
+			if (token !== this.sliceToken) return;
+			this.slice = null;
+			// The service remains the authority on what it will analyse. If
+			// its rule and ours ever drift, a 400 degrades to the quiet note
+			// rather than to a red error.
+			if (e instanceof ApiError && e.status === 400) {
+				this.sliceNote = e.message.replace(/^400:\s*/, '');
+				this.error = null;
+			} else {
+				this.sliceNote = null;
+				this.error = String(e);
+			}
+		}
+	};
+
+	/**
+	 * Every lane reserves the same name column, so sampleToX(t, n) lands on the
+	 * same screen pixel in all of them. Wide enough for the time lane's
+	 * "TIME: 5400000 ms" at its longest, since that column is a readout and
+	 * not only a label. Held here rather than in the lanes
+	 * because it is a property of the page, not of any one lane, and getting it
+	 * wrong misaligns the time axis from the waveform it is labelling.
+	 */
+	GUTTER_PX = 148;
+
+
+	selected = $state<string | null>(null);
+
+	error = $state<string | null>(null);
+
+	// Measured by the lane itself, not derived from the page.
+	//
+	// This used to be main.clientWidth - GUTTER_PX - 2, which was 40px too
+	// large: clientWidth includes main's 1.25rem padding, while the lanes fill
+	// its content box. A width that is too large corrupts clampScroll's limit
+	// and nothing else, so the lanes agreed with the waveform everywhere
+	// except at the end of the signal - which is exactly how it showed up.
+	//
+	// 900 is only a placeholder for the first frame, before the lane has been
+	// laid out and can report.
+	laneWidth = $state(900);
+
+	/**
+	 * The view controller owns the TimelineState. Lanes receive it and report interactions back through callbacks; none of them mutates it.
+	 *
+	 * That one-way flow is what stops wavesurfer's internal zoom and ours from chasing each other, and it is why every lane on the page is
+	 * looking at the same numbers rather than each deriving its own.
+	 *
+	 * This is not a component, so W17 does not bind it; the components that draw it import nothing from SvelteKit.
+	 */
+	timeline = $state<TimelineState>(createTimeline(16000, 16000, 1000));
+
+	/** The manifest's rate, kept apart from the timeline so the decode effect
+	 *  does not re-run when the view moves. */
+	pcmRate = $state(0);
+
+	cursorSample = $state<number | null>(null);
+
+	// w and e in the original: the ends of the selected region.
+	selectionStart = $state<number | null>(null);
+
+	selectionEnd = $state<number | null>(null);
+
+	get helpOpen() {
+		return this.app.helpOpen;
+	}
+	set helpOpen(v: boolean) {
+		this.app.helpOpen = v;
+	}
+
+	/**
+	 * The tracks shown (design 15, §4): the waveform always, and any of the rest. A hidden track is not drawn and does
+	 * not ask for anything (the energy and F0 contours below, the slice in seek, the spectrogram by not being there).
+	 * It starts as the settings file says and is the person's after that; for now it is the page's, and later the view's.
+	 */
+	shown = $state<Shown>(allTracks());
+
+	tracksMenuOpen = $state(false);
+
+	/** A popup of the toolbar is open: its keys (Escape, the arrows) are the popup's, not the page's. */
+	toolbarPopupOpen = $state(false);
+
+	/** The settings default is applied once, so a later read of the file (when focus returns) does not undo a choice. */
+	tracksDefaulted = false;
+
+	/** What a key that needed a hidden track said, until the next key or a few seconds. */
+	keyMessage = $state<string | null>(null);
+
+	keyMessageTimer: ReturnType<typeof setTimeout> | null = null;
+
+	/** What the menu dims: the annotations while they are being edited (tracks/tracks.ts says why). */
+	trackReasons = $derived.by<Partial<Record<Track, string>>>(() => ({ annotations: (this.shown.has('annotations') && cannotHide('annotations', this.editMode, this.dirty)) || undefined }));
+
+	showTrack = (track: Track) => {
+		if (!this.shown.has(track)) this.shown = toggleTrack(this.shown, track);
+	};
+
+	/**
+	 * Spectrogram contrast, the same three knobs the original exposes through
+	 * its '8' dialog, plus one it does not.
+	 *
+	 *   rangeDb   how many dB are shaded: the window's WIDTH (maxmag - minmag)
+	 *   shiftDb   where that window sits: ',' and '.' slide it, as xkl does
+	 *   levels    grey steps. 9 is xkl's numcol and gives its stylised look;
+	 *             0 is a smooth ramp, which no version of xkl could draw.
+	 */
+	gramRangeDb = $state(50);
+
+	gramShiftDb = $state(0);
+
+	gramLevels = $state(0);
+
+	gramGamma = $state(1);
+
+	LEVEL_CYCLE = [0, 9, 5, 3];
+
+	GRAM_DEFAULTS = { rangeDb: 50, shiftDb: 0, levels: 0, gamma: 1 };
+
+	/** 'u' cycles wideband and narrowband; see WINDOWS_MS. */
+	gramWindowMs = $state(DEFAULT_WINDOW_MS);
+
+	waveform = $state<ReturnType<typeof WaveformLane> | null>(null);
+
+	/**
+	 * The energy contour, drawn as a line by TraceLane.
+	 *
+	 * It used to be decimated into text boxes - every twenty-fifth frame,
+	 * labelled in dB - which showed no contour at all and put a number on the
+	 * screen that was right for one instant in every twenty-five. The layer
+	 * was always fetched whole; only the drawing threw it away.
+	 */
+	energyLayer = $state<Layer | null>(null);
+
+	/**
+	 * The F0 contour.
+	 *
+	 * Fetched SEPARATELY from energy, and that is deliberate. F0 is a newer
+	 * analyzer than this page: a service that does not offer it must cost us
+	 * the pitch lane and nothing else, where one combined request would take
+	 * the energy lane down with it. The extra round trip is nearly free -
+	 * xkl-ws caches decoded PCM by digest, so the second request does no
+	 * decoding at all.
+	 *
+	 * Zero is a reading (unvoiced), never a gap in the data, which is why the
+	 * lane is given gapBelow={0} rather than the layer being filtered here.
+	 */
+	f0Layer = $state<Layer | null>(null);
+
+	/**
+	 * Annotation tiers, read from the Praat sidecars for display.
+	 *
+	 * A PLACEHOLDER: no identifiers are minted anywhere on this path, because
+	 * deciding them is O1 and W8 records that they cannot be retrofitted. The
+	 * keys below are array positions, good enough for a keyed each and
+	 * deliberately not an identity.
+	 */
+	tierSets = $state<TierSet[]>([]);
+
+	tierSetIndex = $state(0);
+
+	/** The annotations of the recording have been read (so "none" means none, not "not yet"). */
+	tiersLoaded = $state(false);
+
+	/** Why the annotations could not be read, while that is so. */
+	tiersError = $state<string | null>(null);
+
+	/** The schemas a new annotation can be made from. */
+	schemasList = $state<AnnotationSchema[]>([]);
+
+	schemasError = $state<string | null>(null);
+
+	/** Schema files in the person's folder that cannot be used, as the server last said. */
+	schemasProblems = $state<string[]>([]);
+
+	/** Raised each time the list is set by anything but the watcher, so a reading that was already under way is not taken over it. */
+	schemasGen = 0;
+
+	/** This server makes annotations (the hosted corpus is read-only and does not). */
+	canCreate = $state(true);
+
+	/** The "new annotation" form is open on a recording that has annotations already. */
+	newOpen = $state(false);
+
+	creating = $state(false);
+
+	createError = $state<string | null>(null);
+
+	// The lane commands (design 13 §7): the menu of a lane, the dialog to add one or see its properties, the question before deleting.
+	laneMenu = $state<{ name: string; x: number; y: number } | null>(null);
+
+	laneDialog = $state<{ mode: 'add' | 'properties'; name: string | null } | null>(null);
+
+	laneError = $state<string | null>(null);
+
+	laneBusy = $state(false);
+
+	/** A rename the person has asked for and has not yet confirmed. */
+	askRename = $state<{ r: LaneSubmit; from: string } | null>(null);
+
+	askLaneDelete = $state<{ name: string; kind: 'interval' | 'point'; items: number; labelled: number } | null>(null);
+
+	/** Why the annotation on screen cannot be edited (a folder that cannot be written to, the hosted corpus), or ''. */
+	setReadOnly = $derived(this.tierSets[this.tierSetIndex]?.read_only ?? '');
+
+	/**
+	 * Label edits not yet saved (tiers/edits.ts), with their undo and redo. They are kept per annotation file, so
+	 * switching the level on screen does not lose them, and they are gone when the recording changes (asked first).
+	 */
+	edits = $state(noEdits());
+
+	/** The interval whose label is being typed over, by the lane's id. */
+	editingId = $state<string | null>(null);
+
+	saving = $state(false);
+
+	/** What the last save did, or why not. */
+	saveNote = $state<{ text: string; failed: boolean } | null>(null);
+
+	/** The annotation that was changed since the page read it (409), while the reader is asked what to do. */
+	askConflict = $state<{ source: string; current: number } | null>(null);
+
+	/** The recording the reader asked for while edits were unsaved, until they decide. */
+	askDiscard = $state<string | null>(null);
+
+	dirty = $derived(editCount(this.edits) > 0);
+
+	/**
+	 * Edit mode. In View mode (the default) nothing can be changed by a stray click or key. In Edit mode ONE lane
+	 * is the one being edited, drawn so (TierLane.svelte): its labels and boundaries are the ones that can be
+	 * changed; clicking another lane's name, or a label in it, makes that the one. `editLaneRaw` is the tier's
+	 * number in its file; `editLane` is it only while it is a lane of the level on screen (another level may
+	 * have other lanes), else the first.
+	 */
+	editMode = $state(false);
+
+	editLaneRaw = $state<number | null>(null);
+
+	/** The landmark selected in a point lane (the file's tier and point numbers), and whether its label is being typed over. */
+	selectedPoint = $state<{ item: number; index: number } | null>(null);
+
+	editingPoint = $state(false);
+
+	/**
+	 * The decoded PCM, owned here rather than by a lane.
+	 *
+	 * It used to live in WaveformLane, whose decode effect depended on
+	 * timeline.sampleRate - and the timeline object is replaced on every zoom,
+	 * scroll and cursor move, so the file was refetched and re-decoded far
+	 * more often than it changed: four times in ten seconds of ordinary use.
+	 * Owning it here also means the detail panel shares one decode rather than
+	 * fetching the same file a second time.
+	 */
+	decoded = $state<DecodedAudio | null>(null);
+
+	decodeError = $state<string | null>(null);
+
+	slice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+
+	/**
+	 * The raw DFT, fetched alongside the envelope so the two can be drawn
+	 * together as the Motif "Smoothed spectrum + DFT" view does. A second
+	 * request rather than a second field, because the service returns one
+	 * representation per call - and at 17 KB and 20 ms, debounced, that is
+	 * cheaper than widening its contract.
+	 */
+	dftSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+
+	/**
+	 * Which envelope(s) are drawn over the DFT.
+	 *
+	 * 'none' is the original's 'd' - the DFT alone. 'smoothed' and 'lpc' are
+	 * its 's' and 'l'. 'both' is NOT in the original, whose spectrum window
+	 * holds one representation at a time; it is the view where the smoothed
+	 * spectrum and the pole model can be compared, which is where the model's
+	 * decisions actually show.
+	 */
+	mode = $state<EnvelopeMode>('smoothed');
+
+	envelopeShown = $derived(envelopeFlags(this.mode));
+
+	/**
+	 * The LPC order: params[NC], "# of coefficients in analysis for LPC".
+	 *
+	 * Bounds and default are the original's own parameter table (xkl.c:224),
+	 * not a guess - 2 to 20, default 14. It is the predictor order, so it sets
+	 * how many resonances the envelope can have, roughly one per pair. Lowering
+	 * it is how an analyst asks the model to commit to fewer formants.
+	 */
+	LPC_MIN = 2;
+
+	LPC_MAX = 20;
+
+	lpcCoefficients = $state(14);
+
+	/**
+	 * The two envelopes, held separately so both can be drawn at once.
+	 *
+	 * `slice` still points at whichever of them owns the peaks, because the
+	 * formant lane and the peak markers must describe one reading rather than
+	 * a mixture of two.
+	 */
+	smoothedSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+
+	lpcSlice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+
+	/** Why there is no slice, when that is an ordinary fact rather than a fault. */
+	sliceNote = $state<string | null>(null);
+
+	/** The slice window, in one place: the readout and the fit test must agree. */
+	SLICE_WINDOW_MS = 25.6;
+
+	// A list that could not be read is asked for once more when the form is wanted, not only at the start
+	schemasRetried = false;
+
+	/** The items whose whole energy and F0 contours have been asked for, so that showing a track asks once. */
+	energyAsked: string | null = null;
+
+	f0Asked: string | null = null;
+
+	/**
+	 * Editing a label.
+	 *
+	 * Enter or F2 on a focused label edits that one; F2 anywhere edits the interval last selected in the
+	 * stepping tier. The field is the lane's (TierLane.svelte); what comes back is applied to `edits`, which
+	 * is all that changes until a save.
+	 */
+	/**
+	 * The interval or landmark that was just added, while its name is being typed. Escape drops what was just added; on
+	 * anything else (a rename of one added earlier, named or not) it only closes the field. Set where Insert makes one
+	 * and cleared wherever a name field closes or another one is opened by any other way.
+	 */
+	justAdded = $state<{ kind: 'interval' | 'point'; item: number; index: number } | null>(null);
+
+	isJustAdded = (kind: 'interval' | 'point', ref: { item: number; index: number }) =>
+		this.justAdded !== null && this.justAdded.kind === kind && this.justAdded.item === ref.item && this.justAdded.index === ref.index;
+
+	/** The rules of the level on screen, for what moves with a boundary (null: none loaded, one lane at a time). */
+	linkRules = $derived(this.tierSets[this.tierSetIndex]?.rules ?? null);
+
+	linksFor = (item: number, bound: number) => linksOf(this.laneBounds, this.linkRules, item, bound, this.timeline.sampleRate);
+
+	/** A boundary being dragged, and the boundaries of other lanes that go with it, shown where they will be. */
+	dragging = $state<{ item: number; bound: number; sample: number; links: Link[] } | null>(null);
+
+	// The purple cursor goes with what is being moved, so the spectral slice and the formants are those at the
+	// boundary (or landmark) as it moves; the white mark shows the interval's other edge. Letting go keeps them
+	// there; a drag that is dropped puts the cursor and the mark back.
+	beforeHold: { cursor: number | null; mark: EndMark | null } | null = null;
+
+	roomOfBoundary = (item: number) => (bd: Boundary) => roomOf(bd, this.linksFor(item, bd.bound));
+
+	/**
+	 * The label being typed, in a popup above its lane (components/LabelPopup.svelte): of what Insert has just made (a landmark at
+	 * the cursor, the interval that starts at a new boundary), or of an interval or landmark that was already there (F2, Enter on a
+	 * label, the toolbar's Label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
+	 * stays in view. Null when no label is being typed.
+	 */
+	labelPopup = $derived.by(() => {
+		const rate = this.timeline.sampleRate;
+		if (!rate) return null;
+		if (this.editingId !== null) {
+			const meta = this.labelMeta[this.editingId];
+			if (!meta) return null;
+			const tier = this.labelTiers.find((t) => t.item === meta.ref.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === this.editingId);
+			if (!tier || !iv) return null;
+			const fresh = this.isJustAdded('interval', meta.ref);
+			// the place of its start: the boundary between it and the one before, with the room dragging gives it, and the boundaries of other
+			// lanes at the same instant that go with it. The first interval starts where the recording does.
+			const bd = iv.startBound === null ? undefined : tier.boundaries.find((b) => b.bound === iv.startBound);
+			const links = bd ? this.linksFor(tier.item, bd.bound) : [];
+			return {
+				kind: 'interval' as const, fresh, lane: tier.name, sample: iv.start_sample, end: iv.end_sample, text: iv.label,
+				title: fresh ? `New boundary in ${tier.name}` : `Label of the interval in ${tier.name}`,
+				what: fresh ? 'the interval that starts here' : 'the interval',
+				item: tier.item, bound: iv.startBound, index: 0,
+				time: { text: ((iv.start_sample / rate) * 1000).toFixed(2), locked: bd ? null : iv.startBound === null ? 'This is the start of the recording: it cannot move' : 'This boundary cannot be moved here' },
+				linked: links.length,
+				room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample },
+				roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample },
+				target: { kind: 'interval' as const, item: tier.item, id: this.editingId, index: 0, bound: iv.startBound, fresh, linked: links.length, room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample }, roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample } }
+			};
+		}
+		if (!this.editingPoint || !this.selectedPoint) return null;
+		const tier = this.pointTiers.find((t) => t.item === this.selectedPoint!.item);
+		const p = tier?.points.find((x) => x.index === this.selectedPoint!.index);
+		if (!tier || !p) return null;
+		const fresh = this.isJustAdded('point', this.selectedPoint);
+		const sel = this.landmarkSelection(tier);
+		const room = sel ? { lo: sel.lo, hi: sel.hi } : { lo: Math.round(p.t_s * rate), hi: Math.round(p.t_s * rate) };
+		return {
+			kind: 'point' as const, fresh, lane: tier.name, sample: Math.round(p.t_s * rate), end: Math.round(p.t_s * rate), text: p.text,
+			title: fresh ? `New landmark in ${tier.name}` : `Label of the landmark in ${tier.name}`,
+			what: 'the landmark',
+			item: tier.item, bound: null as number | null, index: p.index,
+			time: { text: ((p.t_s) * 1000).toFixed(2), locked: sel ? null : 'This landmark cannot move' },
+			linked: 0, room, roomLinked: room,
+			target: { kind: 'point' as const, item: tier.item, id: '', index: p.index, bound: null as number | null, fresh, linked: 0, room, roomLinked: room }
+		};
+	});
+
+	// Where the popup goes, measured from the page: the cursor's x in the lane being edited (the timeline's, W6, on the lane's
+	// own track) and the lane's top and bottom. It follows the lane when the view is zoomed or scrolled or the window resized. The
+	// lane is brought into view first, since the popup is of no use if the lane it names is not on the screen.
+	popupAnchor = $state<{ x: number; laneTop: number; laneBottom: number } | null>(null);
+
+	popupTick = $state(0);
+
+	popupScrolledTo: string | null = null;
+
+	popupRevealedFor: string | null = null;
+
+	/** The schema the annotation on screen was made under, when it is one the server has. */
+	currentSchema = $derived(this.schemasList.find((x) => x.id === this.tierSets[this.tierSetIndex]?.schema_id));
+
+	/**
+	 * The schema files are read again every few seconds while the page is shown, since a person may change one in an editor. A
+	 * reading that differs from the last is said, and the rules of the annotations on screen are read again. Nothing is read
+	 * while something is being saved or a dialog is changing the schema itself: its own writes report themselves.
+	 */
+	SCHEMA_WATCH_MS = 2000;
+
+	autosaveFailedFor: unknown = null;
+
+	/**
+	 * The end of the interval last selected on a tier, drawn in the waveform and the spectrogram beside
+	 * the cursor at its start. It lives only while the cursor stays where the selection put it: any
+	 * other move of the cursor drops it (tiers/endmark.ts).
+	 */
+	intervalEnd = $state<EndMark | null>(null);
+
+	/**
+	 * Which interval that mark is of. A boundary moved, or a move undone, changes where the interval is; the
+	 * mark and the cursor at its start follow it, or the selection would name an interval that is no longer
+	 * there (and F2 would not find it).
+	 */
+	selectedRef = $state<{ item: number; id: string } | null>(null);
+
+	/** The "Go to time" dialog of the page's own (GoToTime.svelte); the engine's prompt cannot be titled. */
+	gotoOpen = $state(false);
+
+	labelTiers = $derived(this.labelTiersFor(this.tierSets[this.tierSetIndex]));
+
+	/** Every lane as the containment rules see it (contain.ts), with the edits made. */
+	containLanes = $derived.by((): CLane[] => {
+		const rate = this.timeline.sampleRate;
+		if (!rate) return [];
+		return [
+			...this.labelTiers.map((t) => ({
+				name: t.name,
+				items: t.intervals.map((iv) => ({ start: iv.start_sample / rate, end: iv.end_sample / rate, label: iv.label }))
+			})),
+			...this.pointTiers.map((t) => ({
+				name: t.name,
+				items: t.points.map((p) => {
+					const at = Math.round(p.t_s * rate) / rate;
+					return { start: at, end: at, label: p.text, point: true };
+				})
+			}))
+		];
+	});
+
+	/**
+	 * Annotations that break the schema's containment rules (contain.ts) as they stand now, edits included: a
+	 * landmark outside its phone, a phone sticking out of its word. Said in the toolbar, not forbidden: a person
+	 * mid-edit passes through states that are wrong.
+	 */
+	outside = $derived.by(() => {
+		const rules = this.linkRules;
+		if (!rules?.contain?.length || !this.timeline.sampleRate) return [];
+		return checkContain(rules, this.containLanes);
+	});
+
+	/** Rules this page cannot run (contain.ts): said, never skipped in silence. */
+	unreadable = $derived(this.linkRules ? unreadableRules(this.linkRules) : []);
+
+	editLane = $derived.by(() => {
+		if (!this.editMode) return null;
+		const known = this.labelTiers.some((t) => t.item === this.editLaneRaw) || this.pointTiers.some((t) => t.item === this.editLaneRaw);
+		return known ? this.editLaneRaw : (this.labelTiers[0]?.item ?? this.pointTiers[0]?.item ?? null);
+	});
+
+	laneName = (item: number | null) => this.labelTiers.find((t) => t.item === item)?.name ?? this.pointTiers.find((t) => t.item === item)?.name;
+
+	/** Where every lane's boundaries are now, for finding which ones go together (tiers/links.ts). */
+	laneBounds = $derived<LaneBounds[]>(this.labelTiers.map((t) => ({ name: t.name, item: t.item, bounds: t.boundaries })));
+
+	/**
+	 * What the lane's interval ids stand for: the file's reference to it, and its label in the file. Held apart
+	 * from the lane's own interval, which is what is drawn.
+	 */
+	labelMeta = $derived.by(() => {
+		const out: Record<string, { ref: Ref; original: string }> = {};
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return out;
+		for (const tier of set.tiers) {
+			tier.intervals.forEach((iv, k) => {
+				out[`${set.source}:${tier.item}:${k + 1}`] = {
+					ref: { source: set.source, item: tier.item, index: k + 1 },
+					original: iv.text
+				};
+			});
+			// intervals cut from these and not yet saved: they have no label in the file, and a number below zero
+			for (const c of insertedPoints(this.edits, set.source, tier.item)) {
+				out[`${set.source}:${tier.item}:${c.index}`] = { ref: { source: set.source, item: tier.item, index: c.index }, original: '' };
+			}
+		}
+		return out;
+	});
+
+	/**
+	 * The point tiers of the selected level.
+	 *
+	 * Times arrive in SECONDS (the TextGrid's own unit) and are converted here,
+	 * because this is where the manifest's sample rate is known. No identifier
+	 * is minted, for the same reason the interval tiers mint none: that is the
+	 * importer's decision (O1) and W8 records it cannot be retrofitted.
+	 */
+	pointTiers = $derived.by(() => {
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set || !this.timeline.sampleRate) return [];
+		// A landmark lane with nothing in it is not drawn while viewing (a level nobody used on this recording is noise), but
+		// while editing it is: there is nowhere else to add its first landmark, and a new annotation starts with every
+		// landmark lane empty. One that has a landmark added and not yet saved is drawn in either mode.
+		return (set.point_tiers ?? [])
+			.filter((t) => t.points.length > 0 || this.editMode || insertedPoints(this.edits, set.source, t.item).length > 0)
+			.map((t) => ({
+				...t,
+				// With the edits: where a landmark is now and what it is called, and which are not yet saved.
+				// The landmarks that are left, each with its number in the file (a deleted one is not here, so the
+				// position in this list is not that number).
+				points: inTimeOrder([
+					...t.points.flatMap((p, k) => {
+						const ref = { source: set.source, item: t.item, index: k + 1 };
+						if (isDeleted(this.edits, ref)) return [];
+						return [
+							{
+								index: k + 1,
+								t_s: pointOf(this.edits, ref, p.t_s),
+								text: labelOf(this.edits, ref, p.text),
+								edited: isEdited(this.edits, ref) || isPointMoved(this.edits, ref)
+							}
+						];
+					}),
+					// landmarks added and not yet saved: they have a number of their own, below zero
+					...insertedPoints(this.edits, set.source, t.item).map((a) => ({ index: a.index, t_s: a.t, text: a.text, edited: true }))
+				])
+			}));
+	});
+
+	/** The landmark lanes as the containment rules see them: every item a point, where it is now. */
+	landmarkLanes = $derived.by((): CLane[] => {
+		const rate = this.timeline.sampleRate;
+		if (!rate) return [];
+		return this.pointTiers.map((t) => ({
+			name: t.name,
+			items: t.points.map((p) => {
+				const at = Math.round(p.t_s * rate) / rate;
+				return { start: at, end: at, label: p.text, point: true };
+			})
+		}));
+	});
+
+	// Find in the labels. The query, matches and current place are the page's; SearchBar only shows them.
+	searchOpen = $state(false);
+
+	searchBar = $state<{ focus: () => void } | null>(null);
+
+	query = $state(noQuery());
+
+	searchZoom = $state(false);
+
+	searchNote = $state<string | null>(null);
+
+	/** The text lanes of the level on screen, with the labels as they now read (unsaved edits included). */
+	searchLanes = $derived.by((): SearchLane[] => [
+		...this.labelTiers.map((t) => ({
+			name: t.name,
+			item: t.item,
+			kind: 'interval' as const,
+			entries: t.intervals.map((iv) => ({ id: iv.id, label: iv.label, start: iv.start_sample, end: iv.end_sample, index: 0 }))
+		})),
+		...this.pointTiers.map((t) => ({
+			name: t.name,
+			item: t.item,
+			kind: 'point' as const,
+			entries: t.points.map((p) => ({
+				id: String(p.index),
+				label: p.text,
+				start: Math.round(p.t_s * this.timeline.sampleRate),
+				end: null,
+				index: p.index
+			}))
+		}))
+	]);
+
+	matches = $derived(findMatches(this.searchLanes, this.query));
+
+	searchProblem = $derived.by(() => {
+		const c = compile(this.query);
+		return c && !c.ok ? c.error : null;
+	});
+
+	/** The match the selection is on, if the selected label is one. */
+	currentKey = $derived(
+		this.selectedRef
+			? matchKey({ kind: 'interval', item: this.selectedRef.item, id: this.selectedRef.id })
+			: this.selectedPoint
+				? matchKey({ kind: 'point', item: this.selectedPoint.item, id: String(this.selectedPoint.index) })
+				: null
+	);
+
+	// Replace. Only in Edit mode, and only in the lane being edited (the one-lane rule of Edit mode).
+	replacement = $state('');
+
+	askReplace = $state<ReplacePlan | null>(null);
+
+	/** Where Replace all works, and (for more than the lane being edited) what it would do, asked about first. */
+	replaceScope = $state<ReplaceScope>('lane');
+
+	askWide = $state<WidePlan | null>(null);
+
+	// Delete. Always asked first; only in Edit mode and only in the lane being edited. An interval goes and the one
+	// before it takes its place (the first: the next); other lanes' boundaries at the same instant are the reader's
+	// to decide on; landmarks inside what goes are named (tiers/remove.ts).
+	askDelete = $state<{ plan: DeletePlan; otherLanes: number; step: { after: string | null } | null } | null>(null);
+
+	// Merge: the selected interval, in the lane being edited, with the one after it. The boundary between them goes and
+	// they are one step to undo. With one label, or two that read the same, that is the label; with two that differ the
+	// reader chooses (tiers/merge.ts). Only this lane changes.
+	askMerge = $state<{ item: number; index: number; first: string; second: string; join: boolean } | null>(null);
+
+	// Copy and paste (tiers/clipboard.ts). The page's own clipboard: a label, and for an interval how long it was. Copy
+	// works in View mode too; paste is Edit mode, in the lane being edited, and only of the same kind (an interval into an
+	// interval lane, a landmark into a landmark lane). A landmark goes in at the cursor, as Insert adds one. An interval
+	// goes into the selected one (else the one under the cursor): a labelled one takes the label only; one with no label
+	// takes the label and the copied length, the rest left unlabeled. One step to undo; this lane only.
+	get clip(): Clip | null {
+		return this.app.clip;
+	}
+	set clip(v: Clip | null) {
+		this.app.clip = v;
+	}
+
+	/** What kind of lane is being edited: the toolbar offers what that kind can do. */
+	editKind = $derived(this.editLane === null ? null : this.pointTiers.some((t) => t.item === this.editLane) ? ('point' as const) : this.labelTiers.some((t) => t.item === this.editLane) ? ('interval' as const) : null);
+
+	/** The selected label or landmark, for the tools that act on it. */
+	selection = $derived.by((): Selection | null => {
+		if (this.selectedRef) {
+			const tier = this.labelTiers.find((t) => t.item === this.selectedRef!.item);
+			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === this.selectedRef!.id);
+			if (tier && iv) return { item: tier.item, lane: tier.name, kind: 'interval', label: iv.label, empty: 'empty' in iv ? (iv.empty as string) : undefined };
+		}
+		if (this.selectedPoint) {
+			const tier = this.pointTiers.find((t) => t.item === this.selectedPoint!.item);
+			const p = tier?.points.find((x) => x.index === this.selectedPoint!.index);
+			if (tier && p) return { item: tier.item, lane: tier.name, kind: 'point', label: p.text };
+		}
+		return null;
+	});
+
+	/** The lanes of the annotation on screen, interval and landmark together, in the order of the file. */
+	allLanes = $derived.by(() => {
+		const set = this.tierSets[this.tierSetIndex];
+		if (!set) return [] as { item: number; name: string; kind: 'interval' | 'point'; modifies?: string }[];
+		return [
+			...set.tiers.map((t) => ({ item: t.item, name: t.name, kind: 'interval' as const, modifies: t.modifies })),
+			...(set.point_tiers ?? []).map((t) => ({ item: t.item, name: t.name, kind: 'point' as const, modifies: t.modifies }))
+		].sort((a, b) => a.item - b.item);
+	});
+
+	/** Why no lane of this annotation can be changed now, or null: lane changes are saved at once, and name lanes by their place. */
+	laneBlocked = $derived(
+		this.setReadOnly
+			? `This annotation cannot be changed: ${this.setReadOnly}`
+			: this.tierSets[this.tierSetIndex] && sourcesEdited(this.edits).includes(this.tierSets[this.tierSetIndex].source)
+				? 'Save or undo your edits to this annotation first: lane changes are saved at once'
+				: null
+	);
+
+	laneCommands = $derived.by(() => {
+		if (!this.laneMenu) return null;
+		const modifiedBy: Record<string, string[]> = {};
+		for (const l of this.allLanes) if (l.modifies) (modifiedBy[l.modifies] ??= []).push(l.name);
+		return laneTools({ names: this.allLanes.map((l) => l.name), lane: this.laneMenu.name, modifiedBy, blocked: this.laneBlocked });
+	});
+
+	// The tools say what they will do, and when they cannot, why: dimmed, not hidden (lib/tiers/toolbar.ts).
+	tool = $derived.by(() => {
+		const st: ToolbarState = { editMode: this.editMode, editKind: this.editKind, editLane: this.editLane, editLaneName: this.editLane === null ? null : (this.laneName(this.editLane) ?? null), selection: this.selection, clipLabel: this.clip?.label ?? null };
+		return { label: labelTool(st), insert: insertTool(st), merge: mergeTool(st), cut: cutTool(st), copy: copyTool(st), paste: pasteTool(st), del: deleteTool(st) };
+	});
+
+	pickOf = (m: Match): DeletePick => ({ item: m.item, kind: m.kind, index: m.kind === 'interval' ? Number(m.id.split(':').pop()) : m.index });
+
+	// Where nested lanes disagree (tiers/nesting.ts): a word boundary with no phone boundary of its lane near it. Said, not
+	// forbidden; gone through with a step to the next and the previous as search results are. The schema's `nesting_check`
+	// decides whether a save then asks first.
+	nestingOpen = $state(false);
+
+	nestingZoom = $state(false);
+
+	/** The file a save is waiting on, and how many disagreements it has. */
+	askNesting = $state<{ source: string; count: number } | null>(null);
+
+	/** The finding the reader is at, by lane and boundary: stepping goes on from it while it is still a finding. */
+	nestingAt = $state<string | null>(null);
+
+	checkLanesOf = (tiers: ViewController['labelTiers']): CheckLane[] =>
+		tiers.map((t) => ({
+			name: t.name,
+			edges: t.edges,
+			count: t.count,
+			labelled: t.intervals.map((iv) => ({ start: iv.start_sample, end: iv.end_sample })),
+			boundaries: t.boundaries.map((b) => ({ bound: b.bound, sample: b.sample, label: b.label }))
+		}));
+
+	checkLanes = $derived(this.checkLanesOf(this.labelTiers));
+
+	nestingIssues = $derived(this.issuesOf(this.checkLanes));
+
+	nestingPairs = $derived.by(() => {
+		const rules = this.linkRules;
+		const rate = this.timeline.sampleRate;
+		if (!rules || !rate || this.checkLanes.length < 2) return 0;
+		return pairsOf({ bases: rules.bases, nests: rules.nests, siblings: rules.siblings, infer: rules.infer }, this.checkLanes, Math.round((rules.same_instant_ms / 1000) * rate)).length;
+	});
+
+	nestingEnforced = $derived(this.linkRules?.nesting_check === 'enforced');
+
+	issueAsMatch = (d: Disagreement): Match => ({
+		lane: d.parent,
+		item: this.labelTiers.find((t) => t.name === d.parent)?.item ?? 0,
+		kind: 'interval',
+		id: issueKey(d),
+		index: 0,
+		start: d.sample,
+		end: null,
+		label: d.label
+	});
+
+	nestingMatches = $derived(this.nestingIssues.map(this.issueAsMatch));
+
+	nestingCurrent = $derived(this.nestingIssues.find((d) => issueKey(d) === this.nestingAt) ?? null);
+
+	/**
+	 * The tier the keyboard steps, named rather than indexed.
+	 *
+	 * Ten lanes can be on screen, so "which one does < move" cannot be
+	 * guessed; the active one is marked. A name survives switching annotation
+	 * level, where a position would silently point at a different tier.
+	 */
+	activeTier = $state<string | null>(null);
+
+	/**
+	 * Every tier's step positions, by name.
+	 *
+	 * Interval tiers offer their STARTS and point tiers their marks - "the
+	 * next annotation" means the next thing that begins, in both cases, which
+	 * is why one function serves both lanes.
+	 */
+	// A plain record rather than a Map: this is rebuilt whole on every change
+	// and never mutated, which a Map cannot express to Svelte's reactivity
+	// lint - and reaching for SvelteMap to satisfy it would add reactivity
+	// that nothing here needs.
+	tierStopsByName = $derived.by(() => {
+		const out: Record<string, number[]> = {};
+		for (const t of this.labelTiers) {
+			out[t.name] = tierStops(t.intervals.map((iv) => iv.start_sample));
+		}
+		for (const t of this.pointTiers) {
+			out[t.name] = tierStops(t.points.map((p) => p.t_s * this.timeline.sampleRate));
+		}
+		return out;
+	});
+
+	/** Falls back to the first tier, so the keys work before anything is picked. */
+	steppingTier = $derived(
+		(this.activeTier ? resolveTierName(Object.keys(this.tierStopsByName), this.activeTier) : null) ??
+			this.labelTiers[0]?.name ??
+			this.pointTiers[0]?.name ??
+			null
+	);
+
+	/**
+	 * What the ACTIVE tier says about the instant under the cursor.
+	 *
+	 * Shown beside the spectrum, because stepping a tier re-analyses the slice
+	 * and the question that follows is always "of what?". Without it the plot
+	 * changes and the reader has to look back up the stack to find out which
+	 * annotation they landed on.
+	 *
+	 * Only the active tier: ten lanes can be on screen, and naming all of them
+	 * here would be a second copy of the stack rather than a caption for it.
+	 */
+	cursorAnnotation = $derived.by(() => {
+		if (!this.steppingTier || this.cursorSample === null) return null;
+		const span = this.labelTiers.find((t) => t.name === this.steppingTier);
+		if (span) {
+			const iv = spanAt(span.intervals, this.cursorSample);
+			return iv ? { tier: span.name, text: iv.label } : null;
+		}
+		const marks = this.pointTiers.find((t) => t.name === this.steppingTier);
+		if (marks) {
+			const p = pointAt(marks.points, this.timeline, this.cursorSample);
+			return p ? { tier: marks.name, text: p.text } : null;
+		}
+		return null;
+	});
+
+	/**
+	 * What to say beside the spectrum about the instant under the cursor: the word, the smallest
+	 * label that contains it, and the stepped tier when that is neither (tiers/caption.ts).
+	 *
+	 * The stepped tier only when the reader chose one. Until then the keys fall back to the first
+	 * tier, which in TIMIT is the whole sentence, and naming that beside every slice would say
+	 * nothing the reader asked for.
+	 */
+	sliceCaptions = $derived(
+		this.cursorSample === null
+			? []
+			: sliceCaption(this.labelTiers, this.cursorSample, this.activeTier ? this.cursorAnnotation : null)
+	);
+
+	/**
+	 * Keep the stepped tier on screen.
+	 *
+	 * The scroller made a hole: with ten tiers and six visible, pressing < on
+	 * a tier scrolled out of view moved the cursor and showed nothing at all.
+	 * `block: 'nearest'` scrolls the minimum, so a lane already visible does
+	 * not jump to the middle on every step.
+	 *
+	 * Keyed on the tier NAME rather than on the cursor: this must fire when
+	 * the active tier changes, not on every step within one.
+	 */
+	scrolledTo = $state<string | null>(null);
+
+	/**
+	 * Move the cursor, and analyse the slice under it.
+	 *
+	 * The cursor moves at once; the request is deferred. A held arrow key
+	 * repeats about thirty times a second, and one spectral-slice POST per
+	 * repeat would flood the work pool - which is bounded, so it would answer
+	 * 503 and the display would fill with errors while the service was doing
+	 * exactly what it should. Only the instant the cursor comes to rest on is
+	 * actually interesting.
+	 */
+	sliceTimer: ReturnType<typeof setTimeout> | null = null;
+
+	sliceToken = 0;
+
+	/** While a boundary or landmark is being held, the readouts follow at most this often (and always end on the last place). */
+	LIVE_SLICE_MS = 100;
+
+	lastSliceAt = 0;
+
+	constructor(app: AppContext) {
+		this.app = app;
+		// the first recording, when none was given
+		$effect(() => {
+			if (!this.selected && this.app.items.length > 0) this.selected = this.app.items[0].id;
+		});
+		// what the settings file says a new view shows, once
+		$effect(() => {
+			const d = this.app.defaultTracks;
+			if (d && !this.tracksDefaulted) {
+				this.tracksDefaulted = true;
+				this.shown = whileEditing(d, this.editMode);
+			}
+		});
+		$effect(() => {
+			if (this.app.itemsError) this.error = this.app.itemsError;
+		});
+
+		// A landmark added and not yet saved is selected by its number below zero. When the addition is gone (undone, or
+		// saved, which gives it a number of the file's), the selection is of nothing, and an F2 or Delete must not act on it.
+		$effect(() => {
+			const sel = this.selectedPoint;
+			if (!sel || sel.index >= 0) return;
+			const set = this.tierSets[this.tierSetIndex];
+			if (!set || !insertedPoints(this.edits, set.source, sel.item).some((a) => a.index === sel.index)) {
+				this.selectedPoint = null;
+				this.editingPoint = false;
+			}
+		});
+
+		// Which landmark is selected means something only in the level it was picked in: another level's file may
+		// have a point with the same tier and index.
+		$effect(() => {
+			void this.tierSetIndex;
+			this.selectedPoint = null;
+			this.editingPoint = false;
+		});
+
+		$effect(() => {
+			// Depends on the ITEM and the manifest rate, not on the timeline -
+			// that is the whole point.
+			const id = this.selected;
+			const rate = this.pcmRate;
+			if (!id || !rate) return;
+			const ac = new AbortController();
+			this.decoded = null;
+			this.decodeError = null;
+			decodeAtRate(audioUrl(id), rate, ac.signal)
+				.then((got) => (this.decoded = got))
+				.catch((e) => {
+					if (!ac.signal.aborted) this.decodeError = String(e);
+				});
+			return () => ac.abort();
+		});
+
+		$effect(() => {
+			void this.loadSchemas();
+		});
+
+		$effect(() => {
+			if (this.selected && this.tiersLoaded && (this.tierSets.length === 0 || this.newOpen) && this.schemasList.length === 0 && !this.schemasRetried) {
+				this.schemasRetried = true;
+				void this.loadSchemas();
+			}
+		});
+
+		// When a file is chosen, ask the service what it actually is. The client
+		// never assumes a rate or a length: the manifest says, and section 4.3
+		// exists so a client does not derive frame positions itself.
+		$effect(() => {
+			if (!this.selected) return;
+			this.error = null;
+			this.slice = null;
+			this.dftSlice = null;
+			this.smoothedSlice = null;
+			this.lpcSlice = null;
+			this.sliceNote = null;
+			this.energyLayer = null;
+			this.f0Layer = null;
+			this.tierSets = [];
+			this.tierSetIndex = 0;
+			this.tiersLoaded = false;
+			this.tiersError = null;
+			this.newOpen = false;
+			this.createError = null;
+			this.edits = noEdits();
+			this.editingId = null;
+			this.editMode = false;
+			this.dragging = null;
+			this.selectedRef = null;
+			this.selectedPoint = null;
+			this.editingPoint = false;
+			this.saveNote = null;
+			this.cursorSample = null;
+			this.selectionStart = null;
+			this.selectionEnd = null;
+			// the rate of the recording that was on show is not this one's: lanes that ask the service wait for the manifest
+			this.pcmRate = 0;
+			void this.loadTiers(this.selected);
+
+			this.energyAsked = null;
+			this.f0Asked = null;
+			// The manifest says what the file is, and the timeline comes from it; the energy request is the one that has
+			// always carried it. With the energy track shown it is that request, whole, as before. With it hidden it is
+			// the same request over the first 10 ms, which answers with the same manifest and one frame (checked against
+			// the service), and the whole contour is asked for if the track is shown later.
+			const item = this.selected;
+			const wantEnergy = untrack(() => this.shown.has('energy'));
+			if (wantEnergy) this.loadEnergy(item, true);
+			else
+				analyze(item, [{ type: 'energy' }], { t0_ms: 0, t1_ms: 10 })
+					.then((res) => item === this.selected && this.applyManifest(res._manifest))
+					.catch((e) => (this.error = String(e)));
+		});
+
+		// Showing the energy or the F0 track asks for its contour; hiding one asks for nothing and keeps what it had.
+		$effect(() => {
+			if (this.selected && this.shown.has('energy') && this.energyAsked !== this.selected) this.loadEnergy(this.selected, false);
+		});
+
+		$effect(() => {
+			const item = this.selected;
+			if (!item || !this.shown.has('f0') || this.f0Asked === item) return;
+			this.f0Asked = item;
+			// Optional, and failing quietly on purpose: an older DSP service does
+			// not have this analyzer, and the right outcome there is a page
+			// missing one lane rather than a red error over a page that otherwise
+			// works. W22 - what a service can do is discovered, not assumed.
+			analyze(item, [{ type: 'f0' }])
+				.then((res) => {
+					if (item !== this.selected) return;
+					this.f0Layer = res.layers.find((l) => l.type === 'f0') ?? null;
+				})
+				.catch(() => (this.f0Layer = null));
+		});
+
+		// Moving to an annotation that cannot be edited (another level, a folder that cannot be written to) ends Edit mode.
+		$effect(() => {
+			if (this.setReadOnly && this.editMode) this.setEditMode(false);
+		});
+
+		$effect(() => {
+			const p = this.labelPopup;
+			void [this.timeline.viewStartSample, this.timeline.samplesPerPixel, this.laneWidth, this.popupTick];
+			if (!p) {
+				this.popupAnchor = null;
+				this.popupScrolledTo = null;
+				this.popupRevealedFor = null;
+				return;
+			}
+			const lane = this.root?.querySelector<HTMLElement>(`[data-tier="${CSS.escape(p.lane)}"]`);
+			const track = lane?.querySelector<HTMLElement>('.track');
+			const key = `${p.lane}:${p.sample}`;
+			if (lane && this.popupScrolledTo !== key) {
+				this.popupScrolledTo = key;
+				lane.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+			}
+			// Some of the item is in view (an interval whose start is off the left edge still is): the popup points at the edge of what is
+			// seen, and the view is left alone. None of it in view (a landmark off the screen, an interval beyond an edge): the view is moved to
+			// it, once (not the cursor, which stays where it is). If it is still not there, or is scrolled away again while the name is being
+			// typed, the popup stays and points at the edge of the lane the place is beyond: the naming is not given up.
+			const viewEnd = this.timeline.viewStartSample + this.laneWidth * this.timeline.samplesPerPixel;
+			const inView = p.end >= this.timeline.viewStartSample && p.sample <= viewEnd;
+			if (lane && track && !inView && this.popupRevealedFor !== key && this.timeline.sampleRate) {
+				this.popupRevealedFor = key;
+				const into = p.sample - (this.timeline.viewStartSample + (this.laneWidth * this.timeline.samplesPerPixel) / 4);
+				this.timeline = scrollBySamples(this.timeline, into, this.laneWidth);
+				return;
+			}
+			if (lane && track) {
+				const t = track.getBoundingClientRect();
+				const x = t.left + Math.min(Math.max(sampleToX(this.timeline, p.sample), 0), t.width);
+				const l = lane.getBoundingClientRect();
+				this.popupAnchor = { x, laneTop: l.top, laneBottom: l.bottom };
+				return;
+			}
+			// no such lane on the page: nothing to point at, so it is left as it is made (as a name asked for out of view always was)
+			this.popupAnchor = null;
+			untrack(() => (p.kind === 'interval' ? this.intervalNameUnshown() : this.landmarkLabelUnshown()));
+		});
+
+		$effect(() => {
+			if (!this.canCreate) return;
+			let stop = false;
+			const tick = async () => {
+				if (stop || document.visibilityState !== 'visible' || this.laneBusy || this.saving) return;
+				const gen = this.schemasGen;
+				let got;
+				try {
+					got = await annotationSchemas();
+				} catch {
+					return; // the next one tries again; a failure to read is not a change
+				}
+				if (stop || this.laneBusy || this.saving || gen !== this.schemasGen) return;
+				const note = schemaChangeNote(this.currentSchema, got.schemas, this.schemasProblems, got.problems);
+				const changed = JSON.stringify(got.schemas.map((x) => [x.id, x.hash, x.source])) !== JSON.stringify(this.schemasList.map((x) => [x.id, x.hash, x.source]));
+				this.schemasList = got.schemas;
+				this.schemasProblems = got.problems;
+				if (changed) await this.refreshRules().catch(() => {});
+				if (note) this.saveNote = note;
+			};
+			const timer = setInterval(() => void tick(), this.SCHEMA_WATCH_MS);
+			return () => {
+				stop = true;
+				clearInterval(timer);
+			};
+		});
+
+		$effect(() => {
+			const cfg = this.autosave;
+			const e = this.edits;
+			const item = this.selected;
+			const busy =
+				this.saving ||
+				this.editingId !== null ||
+				this.editingPoint ||
+				this.dragging !== null ||
+				this.askConflict !== null ||
+				this.askDiscard !== null ||
+				this.askClose ||
+				this.askMerge !== null ||
+				this.askNesting !== null ||
+				this.askReplace !== null ||
+				this.askWide !== null ||
+				this.askDelete !== null ||
+				this.askRename !== null ||
+				this.askLaneDelete !== null;
+			if (!cfg.enabled || !item || !this.dirty || busy || e === this.autosaveFailedFor) return;
+			const target = autosaveTarget(
+				sourcesEdited(e),
+				this.tierSets.filter((x) => x.read_only).map((x) => x.source)
+			);
+			if (!target) return;
+			// The schema asks first, and an autosave asks nothing: a file with a disagreement is left for the reader to save.
+			if (this.nestingEnforced && this.nestingIssuesFor(target).length > 0) return;
+			const timer = setTimeout(async () => {
+				await this.saveTo(target, false);
+				if (this.saveNote?.failed) this.autosaveFailedFor = this.edits;
+			}, cfg.seconds * 1000);
+			return () => clearTimeout(timer);
+		});
+
+		$effect(() => {
+			const kept = endMarkAfterMove(this.intervalEnd, this.cursorSample);
+			if (kept !== this.intervalEnd) this.intervalEnd = kept;
+		});
+
+		$effect(() => {
+			const ref = this.selectedRef;
+			if (!ref) return;
+			const iv = this.shownIntervals(this.labelTiers.find((t) => t.item === ref.item)).find((x) => x.id === ref.id);
+			const mark = untrack(() => this.intervalEnd);
+			const cursor = untrack(() => this.cursorSample);
+			const next = followInterval(mark, cursor, iv ? { start: iv.start_sample, end: iv.end_sample } : null);
+			if (next.mark !== mark) this.intervalEnd = next.mark;
+			if (next.cursor !== cursor && next.cursor !== null) this.seek(next.cursor);
+		});
+
+		// A lane the level on screen does not have is not one to search in.
+		$effect(() => {
+			if (this.query.lane !== null && !this.searchLanes.some((l) => l.name === this.query.lane)) this.query.lane = null;
+		});
+
+		$effect(() => {
+			void this.query.text;
+			void this.query.caseSensitive;
+			void this.query.wholeLabel;
+			void this.query.regex;
+			void this.query.lane;
+			this.searchNote = null;
+		});
+
+		// a recording with one annotation has no "all annotations"
+		$effect(() => {
+			if (this.replaceScope === 'recording' && this.tierSets.length < 2) this.replaceScope = 'annotation';
+		});
+
+		$effect(() => {
+			const name = this.steppingTier;
+			const root = this.root; // not before the card has bound its element
+			if (!name || !root || name === this.scrolledTo) return;
+			this.scrolledTo = name;
+			const el = root.querySelector(`[data-tier="${CSS.escape(name)}"]`);
+			el?.scrollIntoView({ block: 'nearest' });
+		});
+
+		// Hiding the last track that reads the slice drops what was asked for and was not yet answered, and what had been
+		// answered, which would be stale when it is shown again; showing one asks for the instant the cursor is on.
+		$effect(() => {
+			const need = needsSlice(this.shown);
+			untrack(() => {
+				if (need) {
+					if (this.cursorSample !== null) this.seek(this.cursorSample);
+					return;
+				}
+				if (this.sliceTimer !== null) clearTimeout(this.sliceTimer);
+				this.sliceToken++;
+				this.slice = null;
+				this.dftSlice = null;
+				this.smoothedSlice = null;
+				this.lpcSlice = null;
+				this.sliceNote = null;
+			});
+		});
+	}
+}

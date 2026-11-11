@@ -16,6 +16,8 @@
 	 * lanes' boundaries at the same instant (`linked`) a tick says whether they go with it.
 	 * Where it is comes from the page, measured: the cursor's x and the lane's top and bottom, in window coordinates.
 	 */
+	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
+	const uid = $props.id();
 	let {
 		title,
 		at,
@@ -186,7 +188,7 @@
 			spellcheck="false"
 			aria-label="Label of {what}"
 			aria-invalid={problem ? 'true' : undefined}
-			aria-describedby={problem ? 'label-popup-problem' : undefined}
+			aria-describedby={problem ? `${uid}-problem` : undefined}
 			oninput={() => (problem = null)}
 			onkeydown={key}
 		/>
@@ -213,7 +215,7 @@
 			<label class="check"><input type="checkbox" bind:checked={withLinked} onkeydown={key} /> with the {linked} {linked === 1 ? 'boundary' : 'boundaries'} at the same instant in other lanes</label>
 		{/if}
 	{/if}
-	{#if problem}<div id="label-popup-problem" class="problem" role="alert">{problem}</div>{:else}<div class="hint"><kbd>Enter</kbd> keeps it · <kbd>Esc</kbd> {fresh ? 'drops what was inserted' : 'leaves it as it was'}</div>{/if}
+	{#if problem}<div id="{uid}-problem" class="problem" role="alert">{problem}</div>{:else}<div class="hint"><kbd>Enter</kbd> keeps it · <kbd>Esc</kbd> {fresh ? 'drops what was inserted' : 'leaves it as it was'}</div>{/if}
 </div>
 
 <style>
