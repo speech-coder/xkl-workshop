@@ -1,4 +1,7 @@
 <script lang="ts">
+	import ModalDialog from './ModalDialog.svelte';
+	import DialogActions from './DialogActions.svelte';
+
 	/**
 	 * A question with a few answers, as a dialog of the page's own.
 	 *
@@ -37,27 +40,10 @@
 		onClose?: () => void;
 	} = $props();
 
-	let dialog = $state<HTMLDialogElement | null>(null);
 	const titleId = `choice-title-${Math.random().toString(36).slice(2, 8)}`;
-
-	$effect(() => {
-		if (!dialog) return;
-		if (open && !dialog.open) {
-			dialog.showModal();
-			dialog.querySelector<HTMLElement>('button.primary')?.focus();
-		} else if (!open && dialog.open) {
-			dialog.close();
-		}
-	});
-
-	// Escape closes through the owner, so `open` and the element cannot disagree.
-	function cancel(event: Event) {
-		event.preventDefault();
-		onClose();
-	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={titleId} oncancel={cancel}>
+<ModalDialog {open} labelledBy={titleId} {onClose} size="md" onOpen={(d) => d.querySelector<HTMLElement>('button.primary')?.focus()}>
 	<h2 id={titleId}>{title}</h2>
 	{#if body}<p class="body">{body}</p>{/if}
 	<div class="choices">
@@ -67,25 +53,14 @@
 				{#if c.hint}<span class="hint">{c.hint}</span>{/if}
 			</button>
 		{/each}
-		<button type="button" class="cancel" class:primary={cancelPrimary} data-choice="cancel" onclick={onClose}>Cancel</button>
 	</div>
 	{#if note}<p class="note">{note}</p>{/if}
-</dialog>
+	<DialogActions>
+		<button type="button" class="cancel" class:primary={cancelPrimary} data-choice="cancel" onclick={onClose}>Cancel</button>
+	</DialogActions>
+</ModalDialog>
 
 <style>
-	dialog {
-		min-width: 20rem;
-		max-width: min(32rem, 90vw);
-		padding: 1rem 1.25rem;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--surface);
-		color: var(--text);
-		font-family: var(--font-ui);
-	}
-	dialog::backdrop {
-		background: rgb(0 0 0 / 0.4);
-	}
 	h2 {
 		margin: 0 0 0.6rem;
 		font-size: 1rem;
@@ -102,7 +77,7 @@
 		flex-direction: column;
 		gap: 0.5rem;
 	}
-	button {
+	.choices button {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
@@ -116,19 +91,15 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	button:hover {
+	.choices button:hover {
 		background: var(--surface-hover);
 	}
-	button:focus-visible {
+	.choices button:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
-	button.primary {
+	.choices button.primary {
 		border-color: var(--accent);
-	}
-	button.cancel {
-		align-items: center;
-		color: var(--muted);
 	}
 	.hint {
 		font-size: 0.8rem;

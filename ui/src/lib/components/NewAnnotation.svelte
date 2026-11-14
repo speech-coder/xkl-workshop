@@ -2,6 +2,8 @@
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { AnnotationSchema, NewAnnotation } from '../api/client';
+	import ModalDialog from './ModalDialog.svelte';
+	import DialogActions from './DialogActions.svelte';
 	import { allLanes, fileNameOf, lanesProblem, lanesToSend, variantProblem } from '../tiers/newannotation';
 
 	/**
@@ -34,6 +36,13 @@
 		onCreate?: (req: NewAnnotation) => void;
 		onCancel?: (() => void) | null;
 	} = $props();
+
+	// A dialog over the page, in the middle, with the page behind it out of reach: when it can be put away (it has a Cancel). One that
+	// cannot is a card in the page, where the recording's lanes would be. Escape and a click outside cancel it, unless it is making the annotation.
+	let asDialog = $derived(onCancel !== null);
+	function leave() {
+		if (!busy) onCancel?.();
+	}
 
 	let chosen = $state(0);
 	// an index into the list, kept inside it when the list changes
@@ -71,7 +80,8 @@
 	}
 </script>
 
-<form class="new-annotation" onsubmit={submit} aria-labelledby="{uid}-title">
+{#snippet body()}
+<form class="new-annotation" class:inline={!asDialog} onsubmit={submit} aria-labelledby="{uid}-title">
 	<h2 id="{uid}-title">{hasAnnotation ? 'Another annotation of this recording' : 'This recording has no annotation yet'}</h2>
 	<p class="what">Make one from a schema: the lanes you tick, one empty interval over the whole recording in each interval lane, to be cut and labelled.</p>
 
@@ -109,18 +119,30 @@
 		{#if why}<p class="problem" role="note">{why}</p>{/if}
 		{#if error}<p class="problem" role="alert">{error}</p>{/if}
 
-		<div class="buttons">
+		<DialogActions>
+			{#if onCancel}<button type="button" class="cancel" disabled={busy} onclick={leave}>Cancel</button>{/if}
 			<button type="submit" class="primary" disabled={why !== null || busy}>{busy ? 'Making it…' : 'Create'}</button>
-			{#if onCancel}<button type="button" class="cancel" onclick={onCancel}>Cancel</button>{/if}
-		</div>
+		</DialogActions>
 	{/if}
 </form>
+{/snippet}
+
+{#if asDialog}
+	<ModalDialog labelledBy="{uid}-title" onClose={leave} {busy} size="lg">
+		{@render body()}
+	</ModalDialog>
+{:else}
+	{@render body()}
+{/if}
 
 <style>
+	/* Alone in the page it is a card; in a dialog the frame is the card. */
 	.new-annotation {
 		display: flex;
 		flex-direction: column;
 		gap: 0.6rem;
+	}
+	.new-annotation.inline {
 		max-width: 44rem;
 		padding: 1rem 1.25rem;
 		border: 1px solid var(--border);
@@ -166,12 +188,5 @@
 	}
 	.problem {
 		color: var(--danger);
-	}
-	.buttons {
-		display: flex;
-		gap: 0.5rem;
-	}
-	button.primary {
-		font-weight: 600;
 	}
 </style>

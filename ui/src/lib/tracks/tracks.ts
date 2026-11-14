@@ -72,31 +72,14 @@ export const needsSlice = (shown: Shown): boolean => shown.has('slice') || shown
 export const hasFrequencyColumn = (shown: Shown): boolean => TRACKS.some((t) => TRACK_INFO[t].column === 'frequency' && shown.has(t));
 
 /**
- * Why a track cannot be hidden now, or null. The annotations cannot be hidden while they are being edited (Edit mode is about the lane
- * being edited), nor while there are edits not saved: the toolbar with its Save is part of them, and goes with them.
+ * Whether going from the tracks shown to `next` takes the annotations off the page. That is allowed when nothing in them is pending (a lane
+ * being edited is then left, since Edit mode is about the lanes); with edits not saved the reader is asked first, because the toolbar with
+ * its Save goes with the lanes and the edits would be out of sight.
  */
-export function cannotHide(track: Track, editing: boolean, unsaved = false): string | null {
-	if (track !== 'annotations') return null;
-	if (editing) return 'Annotations are being edited: go back to viewing first';
-	if (unsaved) return 'There are unsaved edits: save or undo them first';
-	return null;
-}
+export const hidesAnnotations = (current: Shown, next: Shown): boolean => current.has('annotations') && !next.has('annotations');
 
-/** What is said when what was asked to be hidden was kept, or null when nothing was. */
-export function keptNote(editing: boolean, unsaved: boolean): string | null {
-	if (editing) return 'The annotations stay while a lane is being edited: go back to viewing to hide them.';
-	if (unsaved) return 'The annotations stay while there are unsaved edits: save or undo them to hide them.';
-	return null;
-}
-
-/**
- * The tracks as they may be while the annotations are held (`held`: a lane is being edited, or there are edits not saved): the
- * annotations are among them, whatever was asked (a preset that leaves them out, a list from the settings file). The rule is here and not
- * only in the menu's dimmed row, because there is more than one way to change what is shown.
- */
-export function whileEditing(next: Shown, held: boolean): Shown {
-	return held && !next.has('annotations') ? new Set([...next, 'annotations'] as Track[]) : next;
-}
+/** The tracks with the annotations among them: what is kept when they may not be hidden just now. */
+export const withAnnotations = (shown: Shown): Shown => (shown.has('annotations') ? shown : new Set<Track>([...shown, 'annotations']));
 
 /** What a key that needs a hidden track says instead of doing nothing (design 15, §4.3). */
 export const hiddenNote = (track: Track, what: string): string => `${what} needs the ${TRACK_INFO[track].label.toLowerCase()} track, which is hidden: turn it on in the Show menu.`;

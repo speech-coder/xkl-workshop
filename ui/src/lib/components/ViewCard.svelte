@@ -4,6 +4,7 @@
 	import TierLane from './TierLane.svelte';
 	import { recordingName } from '../tiers/newannotation';
 	import NewAnnotation from './NewAnnotation.svelte';
+	import { bareReason, canMakeAnother, toolbarShown } from '../tiers/bare';
 	import LaneMenu from './LaneMenu.svelte';
 	import LaneDialog from './LaneDialog.svelte';
 	import { deleteLaneQuestion, renameLaneQuestion, rulesNaming, suggestions as laneSuggestions } from '../tiers/lanes';
@@ -62,6 +63,11 @@
 		onClose?: () => void;
 	} = $props();
 
+	// An annotation area with nothing to edit still has its toolbar, and offers making an annotation.
+	let laneCount = $derived(view.labelTiers.length + view.pointTiers.length);
+	let bare = $derived(bareReason({ selected: !!view.selected, loaded: view.tiersLoaded, failed: !!view.tiersError, sets: view.tierSets.length, lanes: laneCount }));
+	let another = $derived(canMakeAnother({ canCreate: view.canCreate, sets: view.tierSets.length, readOnly: view.setReadOnly }));
+
 	// The card measures its own width, at the boundary: a card narrower than a window reflows by its own width, not the window's. (Not a
 	// container query: that makes the card the containing block of everything fixed inside it, the label popup among them.)
 	let width = $state(0);
@@ -93,7 +99,7 @@
 			{sampleToSeconds(view.timeline, view.timeline.totalSamples).toFixed(2)} s ·
 			{view.timeline.samplesPerPixel.toFixed(1)} samples/px
 		</span>
-		<TracksMenu shown={view.shown} reasons={view.trackReasons} bind:open={view.tracksMenuOpen} onToggle={(t) => view.setShown(toggleTrack(view.shown, t))} onPreset={(tracks) => view.setShown(new Set(tracks))} />
+		<TracksMenu shown={view.shown} bind:open={view.tracksMenuOpen} onToggle={(t) => view.setShown(toggleTrack(view.shown, t))} onPreset={(tracks) => view.setShown(new Set(tracks))} />
 		{#if !solo}
 			<button class="xk-button xk-small close-view" type="button" aria-label="Close this view" title="Close this view" onclick={onClose}>×</button>
 		{/if}
@@ -221,9 +227,10 @@
 				     cannot be retrofitted. -->
 				<AnnotationPane shown={view.shown.has('annotations')}>
 					{#snippet toolbar()}
-						{#if view.labelTiers.length || view.pointTiers.length}
+						{#if toolbarShown({ lanes: laneCount, bare, canCreate: view.canCreate })}
 					<EditToolbar
-							editMode={view.editMode}
+							bare={bare}
+							editMode={view.editMode && bare === null}
 							readOnly={view.setReadOnly}
 							saving={view.saving}
 							canUndo={canUndo(view.edits)}
@@ -235,6 +242,8 @@
 							autosave={view.autosave}
 							laneName={view.editMode && view.editLane !== null ? (view.laneName(view.editLane) ?? null) : null}
 							findOpen={view.searchOpen}
+							newAnnotation={another ? { open: view.newOpen } : null}
+							onNew={() => (view.newOpen = true)}
 							nestingOpen={view.nestingOpen}
 							nestingPairs={view.nestingPairs}
 							nestingCount={view.nestingIssues.length}
@@ -409,7 +418,7 @@
 						</p>
 					{:else if view.selected && view.tiersLoaded && view.tierSets.length === 0 && !view.canCreate}
 						<p class="hint" role="note">This recording has no annotation, and annotations cannot be made here: the hosted corpus is read-only.</p>
-					{:else if view.selected && view.tiersLoaded && (view.tierSets.length === 0 || view.newOpen)}
+					{:else if view.selected && view.tiersLoaded && view.newOpen}
 						<NewAnnotation
 							schemas={view.schemasList}
 							recording={recordingName(view.selected)}
@@ -418,7 +427,7 @@
 							error={view.createError ?? view.schemasError}
 							hasAnnotation={view.tierSets.length > 0}
 							onCreate={view.makeAnnotation}
-							onCancel={view.tierSets.length > 0 ? () => ((view.newOpen = false), (view.createError = null)) : null}
+							onCancel={() => ((view.newOpen = false), (view.createError = null))}
 						/>
 					{/if}
 					{#if view.setReadOnly}
@@ -439,11 +448,6 @@
 								{/each}
 							</select>
 							· {view.labelTiers.length + view.pointTiers.length} tiers
-						</p>
-					{/if}
-					{#if view.tierSets.length > 0 && !view.newOpen && !view.setReadOnly && view.canCreate}
-						<p class="hint">
-							<button type="button" class="new-annotation" onclick={() => (view.newOpen = true)} title="Make another annotation of this recording from a schema">New annotation…</button>
 						</p>
 					{/if}
 					{/snippet}
@@ -553,6 +557,16 @@
 	<PrintLegend data={view.printing ? view.legendSource() : null} />
 </section>
 
+<ChoiceDialog
+	open={view.askHide !== null}
+	title="There are pending annotations"
+	body="{view.unsaved} {view.unsaved === 1 ? 'edit is' : 'edits are'} not saved in this view, and hiding the annotation track takes their toolbar, with its Save, off the page."
+	cancelPrimary
+	note="Cancel keeps the annotation track and the edits as they are."
+	choices={[{ value: 'undo', label: 'Undo the pending changes and hide the annotation track' }]}
+	onChoose={(v) => (v === 'undo' ? view.confirmHide() : (view.askHide = null))}
+	onClose={() => (view.askHide = null)}
+/>
 <ChoiceDialog
 	open={view.askConflict !== null}
 	title="The annotation was changed"
@@ -770,7 +784,6 @@
 		header button,
 		header :global(.tracks),
 		.card :global(.toolbar),
-		.card :global(button.new-annotation),
 		.card :global(.name button),
 		.card :global(.name input),
 		.card :global(.name label),

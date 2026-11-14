@@ -30,11 +30,13 @@ describe('KeyHelp', () => {
 		expect(v.dialog().querySelector('h2')!.textContent).toBe('Keyboard commands');
 		expect(v.dialog().querySelectorAll('dt kbd')).toHaveLength(BINDINGS.length);
 	});
-	it('has a close button with a name, which has the focus and closes it', async () => {
+	it('has one Close button, named, at the foot, which has the focus and closes it', async () => {
 		const v = show();
+		const all = Array.from(v.dialog().querySelectorAll<HTMLButtonElement>('button')).filter((b) => b.textContent!.trim() === 'Close' || b.getAttribute('aria-label') === 'Close');
+		expect(all).toHaveLength(1);
 		const x = v.dialog().querySelector<HTMLButtonElement>('button.close')!;
-		expect(x.getAttribute('aria-label')).toBe('Close');
-		expect(x.title).toMatch(/Esc/);
+		expect(x).toBe(all[0]);
+		expect(x.closest('.actions')).not.toBeNull();
 		expect(document.activeElement).toBe(x);
 		x.click();
 		expect(v.closed()).toBe(1);
@@ -55,12 +57,14 @@ describe('KeyHelp', () => {
 		const v = show();
 		v.dialog().querySelector('.groups')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 		expect(v.closed()).toBe(0);
+		v.dialog().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		v.dialog().dispatchEvent(new Event('pointerup', { bubbles: true }));
 		v.dialog().dispatchEvent(new MouseEvent('click', { bubbles: true }));
 		expect(v.closed()).toBe(1);
 	});
 	it('scrolls its list and keeps its header and footer, so it is never taller than the window', () => {
 		const v = show();
-		const kids = Array.from(v.dialog().children);
+		const kids = Array.from(v.dialog().querySelector('.content')!.children);
 		expect(kids.map((c) => c.tagName)).toEqual(['HEADER', 'DIV', 'FOOTER']);
 		expect(kids[1].classList.contains('scroll')).toBe(true);
 		expect(kids[1].querySelectorAll('dt')).toHaveLength(BINDINGS.length);

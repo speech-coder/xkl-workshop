@@ -35,7 +35,7 @@ function show(over: Record<string, unknown> = {}) {
 				...base(),
 				onMode: (e: boolean) => calls.push(e ? 'edit' : 'view'),
 				onUndo: rec('undo'), onRedo: rec('redo'), onLabel: rec('label'), onInsert: rec('insert'), onMerge: rec('merge'), onCut: rec('cut'), onCopy: rec('copy'), onPaste: rec('paste'), onDelete: rec('delete'),
-				onFind: rec('find'), onNesting: rec('nesting'), onSave: rec('save'), onGoTo: (i: number) => calls.push('goto' + i),
+				onFind: rec('find'), onNew: rec('new'), onNesting: rec('nesting'), onSave: rec('save'), onGoTo: (i: number) => calls.push('goto' + i),
 				...over
 			}
 		})
@@ -398,5 +398,66 @@ describe('what the review found', () => {
 		const rows = v.qa('[role=menuitem]');
 		expect(rows.length).toBeGreaterThan(0);
 		expect(own.some((b) => rows.includes(b))).toBe(false);
+	});
+});
+
+describe('New annotation', () => {
+	it('is in the bar, in both modes, and asks for the form to be opened', () => {
+		for (const editMode of [true, false]) {
+			const v = show({ editMode, newAnnotation: { open: false } });
+			expect(v.q('.bar button.new')!.getAttribute('aria-label')).toBe('New annotation');
+			v.click(v.q('button.new'));
+			expect(v.calls).toEqual(['new']);
+			document.body.innerHTML = '';
+		}
+	});
+	it('is not there when another annotation cannot be made, and does nothing again while the form is open', () => {
+		expect(show().q('button.new')).toBeNull();
+		const v = show({ newAnnotation: { open: true } });
+		expect(v.q('button.new').getAttribute('aria-disabled')).toBe('true');
+		expect(v.q('button.new').getAttribute('aria-pressed')).toBeNull();
+		v.click(v.q('button.new'));
+		expect(v.calls).toEqual([]);
+	});
+});
+
+describe('the Tab stop and New annotation', () => {
+	it('stays one stop when the button comes and goes after the bar is on the page', async () => {
+		const stops = () => Array.from(document.querySelectorAll<HTMLElement>('.bar button')).filter((b) => b.tabIndex === 0).length;
+		const props = $state({ ...base(), newAnnotation: null as { open: boolean } | null });
+		mounted.push(mount(EditToolbar, { target: document.body, props }));
+		flushSync();
+		await Promise.resolve();
+		expect(stops()).toBe(1);
+		props.newAnnotation = { open: false };
+		flushSync();
+		await Promise.resolve();
+		expect(stops()).toBe(1);
+		props.newAnnotation = null;
+		flushSync();
+		await Promise.resolve();
+		expect(stops()).toBe(1);
+	});
+});
+
+describe('a bar over nothing to edit', () => {
+	const bare = () => show({ editMode: false, bare: 'This recording has no annotation yet', newAnnotation: { open: false } });
+	it('says why there is nothing to edit, and offers New annotation', () => {
+		const v = bare();
+		expect(v.q('.hint').textContent).toBe('This recording has no annotation yet.');
+		expect(v.q('button.new')).not.toBeNull();
+		v.click(v.q('button.new'));
+		expect(v.calls).toEqual(['new']);
+	});
+	it('has Edit off with the reason, and no Find, no tools and no Save', () => {
+		const v = bare();
+		const edit = v.q<HTMLButtonElement>('button[data-mode=edit]');
+		expect(edit.getAttribute('aria-disabled')).toBe('true');
+		expect(edit.title).toContain('This recording has no annotation yet');
+		v.click(edit);
+		expect(v.calls).toEqual([]);
+		expect(v.q('button.find')).toBeNull();
+		expect(v.qa('[data-tool]')).toHaveLength(0);
+		expect(v.q('.save')).toBeNull();
 	});
 });

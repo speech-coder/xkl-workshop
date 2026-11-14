@@ -6,12 +6,10 @@ import {
 	TRACKS,
 	TRACK_INFO,
 	allTracks,
-	cannotHide,
-	keptNote,
+	hidesAnnotations,
 	fromNames,
 	hasFrequencyColumn,
 	hiddenNote,
-	whileEditing,
 	KEY_NEEDS,
 	keyNote,
 	needsSlice,
@@ -74,11 +72,15 @@ describe('the layout', () => {
 	});
 });
 
-describe('what cannot be hidden', () => {
-	it('is the annotations while they are being edited, with the reason', () => {
-		expect(cannotHide('annotations', true)).toMatch(/edited/);
-		expect(cannotHide('annotations', false)).toBeNull();
-		expect(cannotHide('spectrogram', true)).toBeNull();
+describe('hiding the annotations', () => {
+	it('is going from a set that has them to one that has not', () => {
+		expect(hidesAnnotations(allTracks(), waveformOnly())).toBe(true);
+		expect(hidesAnnotations(new Set<Track>(['annotations']), new Set<Track>(['f0']))).toBe(true);
+	});
+	it('is not when they were not shown, or stay shown', () => {
+		expect(hidesAnnotations(waveformOnly(), allTracks())).toBe(false);
+		expect(hidesAnnotations(allTracks(), new Set<Track>(['annotations', 'f0']))).toBe(false);
+		expect(hidesAnnotations(waveformOnly(), waveformOnly())).toBe(false);
 	});
 	it('names the track a key needs', () => {
 		expect(hiddenNote('spectrogram', 'Changing the window')).toBe(
@@ -116,43 +118,8 @@ describe('the keys of a track that is hidden', () => {
 	});
 });
 
-describe('what may be shown while a lane is being edited', () => {
-	it('keeps the annotations whatever was asked, in Edit mode only', () => {
-		expect(whileEditing(waveformOnly(), true).has('annotations')).toBe(true);
-		expect(whileEditing(new Set<Track>(['f0']), true)).toEqual(new Set(['f0', 'annotations']));
-		expect(whileEditing(waveformOnly(), false).size).toBe(0);
-	});
-	it('is the same set, not a copy, when nothing needs keeping', () => {
-		const a = allTracks();
-		expect(whileEditing(a, true)).toBe(a);
-		const b = waveformOnly();
-		expect(whileEditing(b, false)).toBe(b);
-	});
-	it('does not change what it was given', () => {
-		const a = waveformOnly();
-		whileEditing(a, true);
-		expect(a.size).toBe(0);
-	});
-	it('holds for every preset the menu offers', () => {
-		for (const p of PRESETS) expect(whileEditing(new Set(p.tracks), true).has('annotations'), p.name).toBe(true);
+describe('hiding the annotations through the presets', () => {
+	it('is what every preset that leaves them out does, and only those', () => {
+		for (const p of PRESETS) expect(hidesAnnotations(allTracks(), new Set(p.tracks)), p.name).toBe(!p.tracks.includes('annotations'));
 	});
 });
-
-describe('the annotations are held while edited or unsaved', () => {
-	it('cannot be hidden while a lane is being edited, nor while there are unsaved edits, and says which', () => {
-		expect(cannotHide('annotations', true, false)).toMatch(/being edited/);
-		expect(cannotHide('annotations', false, true)).toMatch(/unsaved edits/);
-		expect(cannotHide('annotations', false, false)).toBeNull();
-		expect(cannotHide('annotations', true, true)).toMatch(/being edited/);
-		for (const t of TRACKS) if (t !== 'annotations') expect(cannotHide(t, true, true), t).toBeNull();
-	});
-	it('says what was kept, and why, only when something was held', () => {
-		expect(keptNote(true, false)).toMatch(/^The annotations stay while a lane is being edited/);
-		expect(keptNote(false, true)).toMatch(/^The annotations stay while there are unsaved edits/);
-		expect(keptNote(false, false)).toBeNull();
-	});
-	it('keeps the annotations through every preset when they are held, for either reason', () => {
-		for (const p of PRESETS) expect(whileEditing(new Set(p.tracks), true).has('annotations'), p.name).toBe(true);
-	});
-});
-

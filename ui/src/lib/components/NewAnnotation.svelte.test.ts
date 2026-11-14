@@ -177,3 +177,63 @@ describe('NewAnnotation when the page reads the schemas again', () => {
 		expect(box('extra').checked).toBe(true);
 	});
 });
+
+describe('NewAnnotation as a dialog over the page', () => {
+	const open = () => document.querySelector<HTMLDialogElement>('dialog');
+	it('is a modal dialog holding the form when it can be put away, and a plain card in the page when it cannot', () => {
+		show({ hasAnnotation: true });
+		expect(open()!.open).toBe(true);
+		expect(open()!.querySelector('form.new-annotation')).not.toBeNull();
+		expect(open()!.getAttribute('aria-labelledby')).toBe(open()!.querySelector('h2')!.id);
+		document.body.innerHTML = '';
+		show({ hasAnnotation: false });
+		expect(open()).toBeNull();
+		expect(document.querySelector('form.new-annotation.inline')).not.toBeNull();
+	});
+	it('Escape and a click outside the form cancel it; Cancel does too', () => {
+		const v = show({ hasAnnotation: true });
+		open()!.dispatchEvent(new Event('cancel', { cancelable: true }));
+		open()!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		open()!.dispatchEvent(new Event('pointerup', { bubbles: true }));
+		open()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(v.cancelled()).toBe(2);
+		v.q<HTMLButtonElement>('button.cancel').click();
+		expect(v.cancelled()).toBe(3);
+	});
+	it('a press that began inside the form and ended over the backdrop does not cancel it', () => {
+		const v = show({ hasAnnotation: true });
+		v.q('h2').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		open()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(v.cancelled()).toBe(0);
+		open()!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		open()!.dispatchEvent(new Event('pointerup', { bubbles: true }));
+		open()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(v.cancelled()).toBe(1);
+	});
+	it('Cancel waits while the annotation is being made', () => {
+		const v = show({ hasAnnotation: true, busy: true });
+		expect(v.q<HTMLButtonElement>('button.cancel').disabled).toBe(true);
+	});
+	it('is closed, not only taken out of the page, when it goes (that gives the keyboard back to what opened it)', () => {
+		const m = mount(NewAnnotation, { target: document.body, props: { schemas: [lamit], recording: 'r', hasAnnotation: true, onCancel: () => {} } });
+		flushSync();
+		const d = open()!;
+		expect(d.open).toBe(true);
+		unmount(m);
+		flushSync();
+		expect(d.open).toBe(false);
+	});
+	it('a click inside the form does not cancel it', () => {
+		const v = show({ hasAnnotation: true });
+		v.q('h2').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(v.cancelled()).toBe(0);
+	});
+	it('Escape and a click outside do nothing while the annotation is being made', () => {
+		const v = show({ hasAnnotation: true, busy: true });
+		open()!.dispatchEvent(new Event('cancel', { cancelable: true }));
+		open()!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		open()!.dispatchEvent(new Event('pointerup', { bubbles: true }));
+		open()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(v.cancelled()).toBe(0);
+	});
+});

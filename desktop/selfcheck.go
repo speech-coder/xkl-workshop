@@ -55,12 +55,57 @@ const selfCheckScript = `
     await until('playing', () => audio && !audio.paused && audio.currentTime > 0.2, 15000);
     res.audio_src_after = audio ? audio.getAttribute('src') : null;
     res.audio = audio ? { paused: audio.paused, currentTime: audio.currentTime, duration: audio.duration, readyState: audio.readyState, error: audio.error && audio.error.code } : null;
+    // Every dialog of the page is the same frame: what each looks like is collected as it opens, and the checks compare them.
+    res.dialog_looks = [];
+    res.dialog_corners = [];
+    window.__cornerOf = (el) => { const dg = el.closest('dialog'), bs = [...dg.querySelectorAll('.actions button')], last = bs[bs.length - 1], d = dg.getBoundingClientRect(), r = last ? last.getBoundingClientRect() : null; return r ? { right: d.right - r.right, bottom: d.bottom - r.bottom, label: last.textContent.trim(), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) } : null; };
+    window.__lookOf = (el) => { const d = el.closest('dialog'), c = getComputedStyle(d); return [d.className.replace(/\b(sm|md|lg|xl)\b/, '').trim(), c.borderTopWidth, c.borderTopLeftRadius, c.backgroundColor, c.fontFamily, c.boxShadow].join(' | '); };
+    // "New annotation" is a button of the editing bar over the lanes, in sight without scrolling; it opens the form, and Cancel puts it away.
+    {
+      const nb = document.querySelector('.toolbar button.new');
+      if (nb) {
+        const r = nb.getBoundingClientRect();
+        res.new_button = { top: r.top, bottom: r.bottom, window: window.innerHeight, label: nb.textContent.trim(), below_lanes: !!document.querySelector('.hint button.new-annotation') };
+        nb.click();
+        res.new_form_opened = !!(await until('new_form', () => document.querySelector('form.new-annotation'), 5000));
+        {
+          // a dialog over the page, in the middle of the window, whole in it
+          const f = document.querySelector('form.new-annotation'), dg = f && f.closest('dialog[open]');
+          if (dg) { res.dialog_looks.push(window.__lookOf(f)); res.dialog_corners.push(window.__cornerOf(f)); const fr = f.getBoundingClientRect(); res.new_form_modal = { cx: fr.left + fr.width / 2, cy: fr.top + fr.height / 2, top: fr.top, bottom: fr.bottom, left: fr.left, right: fr.right, w: window.innerWidth, h: window.innerHeight }; }
+        }
+        const cancel = document.querySelector('form.new-annotation button.cancel');
+        if (cancel) { cancel.click(); await until('new_form_closed', () => !document.querySelector('form.new-annotation'), 3000); }
+        res.new_form_closed = !document.querySelector('form.new-annotation');
+        // Escape is the dialog's own cancel event: it closes the form too
+        nb.click();
+        const dg2 = await until('new_form2', () => document.querySelector('dialog[open] form.new-annotation'), 5000);
+        if (dg2) { dg2.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); await until('new_form_closed2', () => !document.querySelector('form.new-annotation'), 3000); }
+        res.new_form_escaped = !document.querySelector('form.new-annotation');
+      }
+    }
+    // The keys list is a dialog that is as tall as its list, up to the window less a margin: not one line of it.
+    {
+      const btn = [...document.querySelectorAll('button')].find(b => /keys/.test(b.textContent));
+      if (btn) {
+        btn.click();
+        const kd = await until('keys_dialog', () => document.querySelector('dialog[open] .groups'), 5000);
+        if (kd) {
+          const d = document.querySelector('dialog[open]'), sc = d.querySelector('.scroll');
+          res.dialog_looks.push(window.__lookOf(sc)); res.dialog_corners.push(window.__cornerOf(sc));
+          res.keys_dialog = { dialog: d.getBoundingClientRect().height, scroll: sc.getBoundingClientRect().height, content: sc.scrollHeight, window: window.innerHeight };
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          d.dispatchEvent(new Event('cancel', { cancelable: true }));
+          await until('keys_closed', () => !document.querySelector('dialog[open]'), 3000);
+        }
+      }
+    }
     // "Go to time" is a dialog of the page's own with a title of its own, not the engine's prompt
     // (which this window titled "JavaScript - wails://localhost/").
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
     const dlg = await until('goto_dialog', () => document.querySelector('dialog[open]'), 5000);
     if (dlg) {
       res.goto_title = (dlg.querySelector('h2') || {}).textContent;
+      res.dialog_looks.push(window.__lookOf(dlg.querySelector('h2'))); res.dialog_corners.push(window.__cornerOf(dlg.querySelector('h2')));
       const inp = dlg.querySelector('input');
       res.goto_input_focused = document.activeElement === inp;
       res.goto_length = (dlg.querySelector('.length') || {}).textContent;
@@ -179,14 +224,14 @@ const selfCheckScript = `
       asked.length = 0;
       await tick('f0'); await tick('f0');
       res.tracks_f0_toggled_asked = asked.slice();
-      // In Edit mode a preset that leaves the annotations out keeps them, and says so: a lane being edited is not taken off the page.
+      // In Edit mode with nothing pending, a preset that leaves the annotations out hides them (and leaves Edit mode): it asks nothing.
       await preset('Everything'); await wait(500); // the Edit switch is in the toolbar, which is there while the annotations are
       toggleMode(); await wait(400);
-      await preset('Waveform only');
-      res.tracks_edit_keeps_annotations = isEditing() && lanes().includes('annotations') && /annotations stay/.test((document.querySelector('[data-key-message]') || {}).textContent || '');
-      toggleMode(); await wait(400);
+      await preset('Waveform only'); await wait(500);
+      res.tracks_edit_hides_annotations = !lanes().includes('annotations') && !isEditing() && !document.querySelector('dialog[open]');
       await preset('Everything');
       await wait(500);
+      res.tracks_edit_left = !isEditing();
       res.tracks_back_lanes = lanes();
       sel.value = home; sel.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(2500);
@@ -310,7 +355,13 @@ const selfCheckScript = `
           f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep2(400);
         };
         sel.value = bare; sel.dispatchEvent(new Event('change', { bubbles: true }));
-        await until('na_panel', () => !!q('form.new-annotation'), 10000);
+        // The recording has no annotation: its annotation area has the toolbar, empty and saying so; the one thing it offers is New annotation, and
+        // the form is not on the page until that is clicked, and then it is the same dialog as for another annotation.
+        await until('na_bar', () => /no annotation yet/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.new'), 10000);
+        res.na_bare = { hint: ((q('.toolbar .hint') || {}).textContent || '').trim(), edit_off: ((q('.toolbar button[data-mode=edit]') || document.body).getAttribute('aria-disabled')), find: !!q('.toolbar button.find'), tools: document.querySelectorAll('.toolbar [data-tool]').length, form_before: !!q('form.new-annotation') };
+        q('.toolbar button.new').click();
+        await until('na_panel', () => !!q('dialog[open] form.new-annotation'), 10000);
+        res.na_in_dialog = !!q('dialog[open] form.new-annotation') && !!q('dialog[open] form.new-annotation button.cancel');
         res.na_title = (q('form.new-annotation h2') || {}).textContent;
         res.na_no_lanes_yet = !q('.tier[data-tier]') && !q('.pointlane[data-tier]');
         const schemaSel = q('form.new-annotation select');
@@ -348,7 +399,7 @@ const selfCheckScript = `
         await until('na_saved', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
         res.na_save_note = (q('.toolbar .note') || {}).textContent || '';
         // a second annotation of the same recording, from another schema, beside the first
-        q('button.new-annotation').click();
+        q('.toolbar button.new').click();
         await until('na_second_form', () => !!q('form.new-annotation'), 5000);
         res.na_second_title = (q('form.new-annotation h2') || {}).textContent;
         const s2 = q('form.new-annotation select');
@@ -373,6 +424,7 @@ const selfCheckScript = `
           q('[data-command=add]').click();
           await until('lane_dialog', () => !!q('dialog[open] input[type=text]'), 3000);
           res.lc_dialog_title = (q('dialog[open] h2') || {}).textContent;
+          res.dialog_looks.push(window.__lookOf(q('dialog[open] h2'))); res.dialog_corners.push(window.__cornerOf(q('dialog[open] h2')));
           const nm = q('dialog[open] input[type=text]'); nm.value = 'notes'; nm.dispatchEvent(new Event('input', { bubbles: true }));
           q('dialog[open] input[value=point]').click();
           const pl = q('dialog[open] select'); pl.value = 'phones'; pl.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(200);
@@ -1960,7 +2012,7 @@ const selfCheckScript = `
         await until('keys_open', () => !!q('dialog[open]'), 3000);
         const dlg = q('dialog[open]'), r = dlg ? dlg.getBoundingClientRect() : null;
         res.keys_bounded = !!r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.width <= innerWidth && r.height <= innerHeight;
-        res.keys_close_button = !!dlg && !!dlg.querySelector('button.close[aria-label=Close]') && document.activeElement === dlg.querySelector('button.close');
+        res.keys_close_button = !!dlg && !!dlg.querySelector('.actions button.close') && document.activeElement === dlg.querySelector('button.close');
         dlg.querySelector('button.close').click(); await sleep(300);
         res.keys_closed_by_button = !q('dialog[open]');
         window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true }));
@@ -1989,8 +2041,8 @@ const selfCheckScript = `
     edited.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     await sleep(400);
     res.close_dirty = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
-    // With edits not saved the annotations cannot be taken off the page (their toolbar, and its Save, goes with them): a preset that leaves
-    // them out keeps them and says so.
+    // With edits not saved, taking the annotations off the page asks first (their toolbar, and its Save, goes with them): "There are pending
+    // annotations", and Undo and hide, or Cancel. Cancel changes nothing.
     {
       const q = (sel) => document.querySelector(sel);
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -1999,8 +2051,13 @@ const selfCheckScript = `
       await wait(200);
       const p = q('[data-preset="Waveform only"]');
       if (p) p.click();
+      await until('hide_dialog', () => !!q('dialog[open]'), 3000);
+      const hd = q('dialog[open]');
+      res.hide_title = hd ? (hd.querySelector('h2') || {}).textContent : null;
+      res.hide_choices = hd ? Array.from(hd.querySelectorAll('[data-choice]')).map(b => b.getAttribute('data-choice') + ':' + b.textContent.trim().split('\n')[0].trim()) : [];
+      if (hd) hd.querySelector('[data-choice=cancel]').click();
       await wait(400);
-      res.unsaved_keeps_annotations = !isEditing() && !!q('.tier[data-tier=ipa]') && !!q('.toolbar button.save') && /unsaved edits/.test((q('[data-key-message]') || {}).textContent || '');
+      res.unsaved_keeps_annotations = !isEditing() && !!q('.tier[data-tier=ipa]') && !!q('.toolbar button.save') && /unsaved/.test((q('.toolbar .status') || {}).textContent || '');
     }
     await fetch('/__check/close', { method: 'POST' });
     await until('close_dialog', () => !!document.querySelector('dialog[open]'), 6000);
@@ -2168,7 +2225,24 @@ const selfCheckScript = `
       // (put back as it was, and saved again: the file is read at the end of the run by another check)
       await setLabel(''); keyW('s', { ctrlKey: true });
       for (let i = 0; i < 40 && /unsaved/.test(statOf(c2)); i++) await wait(100);
-      res.mc_put_back = !/unsaved/.test(statOf(c2)) && /unlabeled/.test(q('.tier button.interval', c2).textContent || '');
+      res.mc_put_back = !/unsaved/.test(statOf(c2)) && /unlabeled/.test((q('.tier button.interval', c2) || {}).textContent || '');
+
+      // hiding the annotations with an edit pending: "Undo the pending changes and hide the annotation track" drops the edit, leaves Edit mode
+      // and hides the lanes; shown again, the label is as it was saved
+      await setLabel('zz2');
+      q('button[aria-haspopup=menu]', c2).click(); await wait(200);
+      q('[data-preset="Waveform only"]', c2).click();
+      await until('mc_hide_dialog', () => !!q('dialog[open]'), 3000);
+      const hdlg = q('dialog[open]');
+      if (hdlg) q('[data-choice=undo]', hdlg).click();
+      await wait(600);
+      res.mc_undo_and_hide = !q('dialog[open]') && !q('.tier', c2) && !q('.toolbar', c2);
+      q('button[aria-haspopup=menu]', c2).click(); await wait(200);
+      q('[data-preset="Everything"]', c2).click();
+      await until('mc_tier_back', () => qa('.tier', c2).length > 0 && !!q('button.mode[data-mode=edit]', c2), 5000); await wait(500);
+      q('button.mode[data-mode=edit]', c2).click(); await wait(600); // an interval with no label is drawn only in the lane being edited
+      res.mc_undone_label = !/unsaved/.test(statOf(c2)) && /unlabeled/.test((q('.tier .interval', c2) || {}).textContent || '');
+      q('button.mode[data-mode=view]', c2).click(); await wait(400);
 
       // so the close question is about one card now
       await fetch('/__check/close', { method: 'POST' });

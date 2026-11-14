@@ -18,7 +18,7 @@ import { sliceCaption } from '$lib/tiers/caption';
 import { defaultSetIndex } from '$lib/tiers/default';
 import { at as pointAt } from '$lib/tiers/points';
 import { ownsWheel } from '$lib/tiers/scroll';
-import { allTracks, cannotHide, keptNote, whileEditing, keyNote, needsSlice, toggle as toggleTrack, type Shown, type Track } from '$lib/tracks/tracks';
+import { allTracks, hidesAnnotations, withAnnotations, keyNote, needsSlice, toggle as toggleTrack, type Shown, type Track } from '$lib/tracks/tracks';
 import { findMatches, compile, matchKey, noQuery, replaceIn, stepMatch, type Match, type SearchLane } from '$lib/tiers/search';
 import { planReplace, type ReplacePlan } from '$lib/tiers/replace';
 import { planWide, wideSummary, type ReplaceScope, type WidePlan } from '$lib/tiers/replacewide';
@@ -164,11 +164,43 @@ export class ViewController implements CardLike {
 		this.keyMessageTimer = text ? setTimeout(() => (this.keyMessage = null), 6000) : null;
 	};
 
-	/** Change what is shown, keeping what a lane being edited needs (tracks/tracks.ts), and say so when something asked for was kept. */
+	/**
+	 * Change what is shown. Taking the annotations off the page is allowed when nothing in them is pending (a lane being edited is left
+	 * first, and Find and the nesting bar, which are of the lanes, are closed); with edits not saved it is asked, and done only if the
+	 * reader chooses to undo them (`confirmHide`). While a save is running, or a label is being typed, the annotations stay, and the rest of
+	 * what was asked is done.
+	 */
 	setShown = (next: Shown) => {
-		const kept = whileEditing(next, this.editMode || this.dirty);
-		this.shown = kept;
-		if (kept !== next) this.sayKey(keptNote(this.editMode, this.dirty));
+		if (hidesAnnotations(this.shown, next)) {
+			const why = this.saving ? 'Saving: hide the annotations when it is done.' : this.editingId !== null || this.editingPoint || this.dragging !== null ? 'Finish or cancel the label being edited, then hide the annotations.' : null;
+			if (why) {
+				this.shown = withAnnotations(next);
+				this.sayKey(why);
+				return;
+			}
+			if (this.dirty) {
+				this.askHide = next;
+				return;
+			}
+			if (this.editMode) this.setEditMode(false);
+			this.closeSearch();
+			this.closeNesting();
+		}
+		this.shown = next;
+	};
+
+	/** The tracks asked for, held while the reader is asked about the edits that are pending (null: no question). */
+	askHide = $state<Shown | null>(null);
+
+	/** "Undo the pending changes and hide the annotation track": the edits of this view are dropped, Edit mode is left, the tracks are set. */
+	confirmHide = () => {
+		const next = this.askHide;
+		this.askHide = null;
+		if (!next) return;
+		if (this.saving) return this.sayKey('Saving: undo and hide the annotations when it is done.'); // nothing is dropped under a save in flight
+		this.edits = noEdits();
+		this.saveNote = null;
+		this.setShown(next);
 	};
 
 	/** Reads the schemas a new annotation can be made from, and whether this server makes annotations at all. */
@@ -335,7 +367,7 @@ export class ViewController implements CardLike {
 		this.editingPoint = false;
 		this.dragging = null;
 		this.saveNote = null;
-		// Editing is of the lanes: they are shown for it (and cannot be hidden while it lasts).
+		// Editing is of the lanes: they are shown for it (hiding them leaves Edit mode, and asks first if edits are pending: setShown).
 		if (on) this.showTrack('annotations');
 		if (on) {
 			// The lane the reader is at: the selected label's, else the stepping tier's, else the first.
@@ -2141,9 +2173,6 @@ export class ViewController implements CardLike {
 
 	keyMessageTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** What the menu dims: the annotations while they are being edited (tracks/tracks.ts says why). */
-	trackReasons = $derived.by<Partial<Record<Track, string>>>(() => ({ annotations: (this.shown.has('annotations') && cannotHide('annotations', this.editMode, this.dirty)) || undefined }));
-
 	showTrack = (track: Track) => {
 		if (!this.shown.has(track)) this.shown = toggleTrack(this.shown, track);
 	};
@@ -2919,7 +2948,7 @@ export class ViewController implements CardLike {
 			const d = this.app.defaultTracks;
 			if (d && !this.tracksDefaulted) {
 				this.tracksDefaulted = true;
-				this.shown = whileEditing(d, this.editMode);
+				this.shown = this.editMode || this.dirty ? withAnnotations(d) : d; // not under a lane being edited
 			}
 		});
 		$effect(() => {
@@ -3128,6 +3157,7 @@ export class ViewController implements CardLike {
 				this.askConflict !== null ||
 				this.askDiscard !== null ||
 				this.askClose ||
+				this.askHide !== null ||
 				this.askMerge !== null ||
 				this.askNesting !== null ||
 				this.askReplace !== null ||

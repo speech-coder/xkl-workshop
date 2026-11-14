@@ -514,8 +514,10 @@ describe('the toolbar and the find bar are there for a level of landmark lanes a
 		const at = route.indexOf('<EditToolbar');
 		expect(at).toBeGreaterThan(0);
 		const gate = route.slice(route.lastIndexOf('{#if', at), at);
-		expect(gate).toContain('labelTiers.length');
-		expect(gate).toContain('pointTiers.length');
+		// the gate is `toolbarShown`, fed with the number of lanes of either kind (`laneCount`), not of interval lanes only
+		expect(gate).toContain('toolbarShown');
+		expect(gate).toContain('laneCount');
+		expect(read('ViewCard.svelte')).toMatch(/laneCount = \$derived\(view\.labelTiers\.length \+ view\.pointTiers\.length\)/);
 		// and the search bar is inside that same block
 		const bar = route.indexOf('<SearchBar');
 		expect(bar).toBeGreaterThan(at);

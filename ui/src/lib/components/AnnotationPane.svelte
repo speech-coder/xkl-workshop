@@ -28,7 +28,7 @@
 		bars?: Snippet;
 		/** The lanes. */
 		lanes?: Snippet;
-		/** What is said under the lanes: the levels, the import's notes, making another annotation. */
+		/** What is said under the lanes: the levels, the import's notes, the form that makes another annotation. */
 		notes?: Snippet;
 	} = $props();
 </script>

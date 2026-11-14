@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { tick as settle } from 'svelte';
 	import type { SchemaLane } from '../api/client';
+	import ModalDialog from './ModalDialog.svelte';
+	import DialogActions from './DialogActions.svelte';
 	import { laneNameProblem, noRelations, type Relations } from '../tiers/lanes';
 
 	/**
@@ -58,7 +61,6 @@
 		onClose?: () => void;
 	} = $props();
 
-	let dialog = $state<HTMLDialogElement | null>(null);
 	let field = $state<HTMLInputElement | null>(null);
 	let name = $state('');
 	let kind = $state<'interval' | 'point'>('interval');
@@ -72,26 +74,22 @@
 	let inside = $state<string[]>([]);
 	let inSchema = $state(false);
 
-	$effect(() => {
-		if (!dialog) return;
-		if (open && !dialog.open) {
-			name = mode === 'properties' ? (own ?? '') : '';
-			kind = mode === 'properties' ? (ownKind ?? 'interval') : 'interval';
-			before = '';
-			taken = null;
-			present = [...lanes];
-			const r = nesting?.relations ?? noRelations();
-			parent = r.parent;
-			siblings = [...r.siblings];
-			inside = [...r.inside];
-			inSchema = false;
-			dialog.showModal();
-			field?.focus();
-			field?.select();
-		} else if (!open && dialog.open) {
-			dialog.close();
-		}
-	});
+	// What the form starts as, each time it opens, and the focus in its first box with the name selected.
+	async function opened() {
+		name = mode === 'properties' ? (own ?? '') : '';
+		kind = mode === 'properties' ? (ownKind ?? 'interval') : 'interval';
+		before = '';
+		taken = null;
+		present = [...lanes];
+		const r = nesting?.relations ?? noRelations();
+		parent = r.parent;
+		siblings = [...r.siblings];
+		inside = [...r.inside];
+		inSchema = false;
+		await settle();
+		field?.focus();
+		field?.select();
+	}
 
 	let why = $derived(laneNameProblem(name, present, mode === 'properties' ? own : null));
 	let suggested = $derived(taken && taken.name === name && taken.kind === kind ? taken : null);
@@ -134,7 +132,7 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="{uid}-title" oncancel={(e) => (e.preventDefault(), onClose())}>
+<ModalDialog {open} labelledBy="{uid}-title" {onClose} {busy} size="md" onOpen={opened}>
 	<form onsubmit={submit}>
 		<h2 id="{uid}-title">{mode === 'add' ? 'Add a lane' : `Properties of the lane ${own}`}</h2>
 
@@ -205,26 +203,14 @@
 		{#if why && name !== ''}<p class="problem" role="note">{why}</p>{/if}
 		{#if error}<p class="problem" role="alert">{error}</p>{/if}
 
-		<div class="buttons">
+		<DialogActions>
+			<button type="button" class="cancel" disabled={busy} onclick={onClose}>Cancel</button>
 			<button type="submit" class="primary" disabled={why !== null || busy || unchanged}>{busy ? 'Working…' : mode === 'add' ? 'Add' : 'Rename'}</button>
-			<button type="button" class="cancel" onclick={onClose}>Cancel</button>
-		</div>
+		</DialogActions>
 	</form>
-</dialog>
+</ModalDialog>
 
 <style>
-	dialog {
-		min-width: 24rem;
-		max-width: min(36rem, 92vw);
-		padding: 1rem 1.25rem;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--surface);
-		color: var(--text);
-	}
-	dialog::backdrop {
-		background: rgb(0 0 0 / 0.35);
-	}
 	form {
 		display: flex;
 		flex-direction: column;
@@ -296,12 +282,5 @@
 	}
 	.schema-offer {
 		display: block;
-	}
-	.buttons {
-		display: flex;
-		gap: 0.5rem;
-	}
-	button.primary {
-		font-weight: 600;
 	}
 </style>

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { BINDINGS, type Binding } from '../timeline/keys';
+	import ModalDialog from './ModalDialog.svelte';
+	import DialogActions from './DialogActions.svelte';
 
 	/**
 	 * The '?' help, which the Motif xkl also had as its own menu entry.
@@ -30,35 +32,17 @@
 	];
 	const byGroup = (g: string): Binding[] => BINDINGS.filter((b) => b.group === g);
 
-	let dialog = $state<HTMLDialogElement | null>(null);
 	const titleId = `keyhelp-title-${Math.random().toString(36).slice(2, 8)}`;
-
-	$effect(() => {
-		if (!dialog) return;
-		if (open && !dialog.open) {
-			dialog.showModal();
-			dialog.querySelector<HTMLElement>('button.close')?.focus();
-		} else if (!open && dialog.open) {
-			dialog.close();
-		}
-	});
-
-	// Escape closes through the owner, so `open` and the element cannot disagree.
-	function cancel(event: Event) {
-		event.preventDefault();
-		onClose();
-	}
 </script>
 
-<!-- A dialog of the page's own, in the top layer, like the others (GoToTime, ChoiceDialog): the browser takes the keyboard into it, closes it on
-     Escape, and paints a backdrop, and it cannot be sized by anything but the window it is in. -->
-<dialog bind:this={dialog} aria-labelledby={titleId} oncancel={cancel} onclick={(e) => e.target === dialog && onClose()} onkeydown={(e) => e.key === '?' && (e.preventDefault(), onClose())}>
+<!-- The frame is the page's own (ModalDialog): the browser takes the keyboard into it, closes it on Escape and on a click outside, and paints a
+     backdrop. The key that opened it closes it too. -->
+<ModalDialog {open} labelledBy={titleId} {onClose} size="xl" padded={false} onOpen={(d) => d.querySelector<HTMLElement>('button.close')?.focus()} onKey={(e) => e.key === '?' && (e.preventDefault(), onClose())}>
 	<header>
 		<div>
 			<h2 id={titleId}>Keyboard commands</h2>
 			<p>From the Motif xkl Time and Audio menus.</p>
 		</div>
-		<button type="button" class="close" aria-label="Close" title="Close (Esc)" onclick={onClose}>×</button>
 	</header>
 	<div class="scroll">
 		<div class="groups">
@@ -75,34 +59,13 @@
 			{/each}
 		</div>
 	</div>
-	<footer>Press <kbd>?</kbd> or <kbd>Esc</kbd> to close.</footer>
-</dialog>
+	<footer>
+		<span>Press <kbd>?</kbd> or <kbd>Esc</kbd> to close.</span>
+		<DialogActions flush><button type="button" class="primary close" onclick={onClose}>Close</button></DialogActions>
+	</footer>
+</ModalDialog>
 
 <style>
-	/* Never bigger than the window it is in: the width is the window's less a margin, up to a width that reads, and the list scrolls
-	   inside it; the header with its close button and the footer stay where they are. */
-	dialog {
-		box-sizing: border-box;
-		width: min(1100px, calc(100vw - 2rem));
-		max-width: none;
-		max-height: calc(100vh - 2rem);
-		max-height: calc(100dvh - 2rem);
-		padding: 0;
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--surface);
-		color: var(--text);
-		font-family: var(--font-ui);
-		text-align: left;
-		overflow: hidden;
-	}
-	dialog[open] {
-		display: flex;
-		flex-direction: column;
-	}
-	dialog::backdrop {
-		background: rgb(0 0 0 / 0.45);
-	}
 	header {
 		flex: none;
 		display: flex;
@@ -111,37 +74,22 @@
 		gap: 1rem;
 		padding: 0.9rem 1.1rem 0.4rem 1.25rem;
 	}
+	/* `auto`, not `0`: a basis of 0% in a dialog with no height of its own collapses to one line in WebKit (the desktop window), while
+	   Chromium lays it out. The content sets the height, and the dialog's max-height makes it scroll. */
 	.scroll {
-		flex: 1;
+		flex: 1 1 auto;
 		min-height: 0;
 		overflow: auto;
 		padding: 0.3rem 1.25rem 0.6rem;
 	}
 	footer {
 		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
 		padding: 0.5rem 1.25rem 0.8rem;
 		border-top: 1px solid var(--border);
-	}
-	.close {
-		flex: none;
-		width: 2rem;
-		height: 2rem;
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		background: var(--surface);
-		color: var(--muted);
-		font: inherit;
-		font-size: 1.3rem;
-		line-height: 1;
-		cursor: pointer;
-	}
-	.close:hover {
-		background: var(--surface-hover);
-		color: var(--text);
-	}
-	.close:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 1px;
 	}
 	header h2 {
 		margin: 0;

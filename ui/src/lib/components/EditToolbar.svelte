@@ -18,6 +18,7 @@
 	let {
 		editMode,
 		readOnly = '',
+		bare = null,
 		saving = false,
 		canUndo,
 		canRedo,
@@ -28,6 +29,7 @@
 		autosave,
 		laneName = null,
 		findOpen = false,
+		newAnnotation = null,
 		nestingOpen = false,
 		nestingPairs = 0,
 		nestingCount = 0,
@@ -46,6 +48,7 @@
 		onPaste = () => {},
 		onDelete = () => {},
 		onFind = () => {},
+		onNew = () => {},
 		onNesting = () => {},
 		onSave = () => {},
 		onGoTo = (_: number) => {}
@@ -53,6 +56,8 @@
 		editMode: boolean;
 		/** Why this annotation cannot be edited, or '' when it can. */
 		readOnly?: string;
+		/** Why there is nothing to edit (no annotation, or no lanes): the bar then says so, Edit is off, and making an annotation is what it offers. */
+		bare?: string | null;
 		saving?: boolean;
 		canUndo: boolean;
 		canRedo: boolean;
@@ -65,6 +70,8 @@
 		/** The lane being edited, in Edit mode. */
 		laneName?: string | null;
 		findOpen?: boolean;
+		/** Making another annotation of this recording: null when it cannot be done here (the recording has none yet, or the corpus is read-only), else whether the form is open now. */
+		newAnnotation?: { open: boolean } | null;
 		nestingOpen?: boolean;
 		/** How many pairs of nested lanes there are: none, and there is no Nesting button. */
 		nestingPairs?: number;
@@ -88,6 +95,8 @@
 		onPaste?: () => void;
 		onDelete?: () => void;
 		onFind?: () => void;
+		/** Open the form that makes another annotation of the recording. */
+		onNew?: () => void;
 		onNesting?: () => void;
 		onSave?: () => void;
 		/** Choose the n-th of `outside`: the page goes to it. */
@@ -120,8 +129,8 @@
 	// Save is shown when there is something to save or it went wrong, in either mode.
 	let failed = $derived(!!saveNote?.failed);
 	let showSave = $derived(editMode || dirty || saving || failed);
-	let editOff = $derived(saving || (!editMode && readOnly !== ''));
-	let editWhy = $derived(editMode ? 'Back to viewing: nothing can be changed by accident' : readOnly ? `This annotation cannot be edited: ${readOnly}` : 'Edit the labels and boundaries of one lane');
+	let editOff = $derived(saving || bare !== null || (!editMode && readOnly !== ''));
+	let editWhy = $derived(bare !== null ? `${bare}: make one with New annotation` : editMode ? 'Back to viewing: nothing can be changed by accident' : readOnly ? `This annotation cannot be edited: ${readOnly}` : 'Edit the labels and boundaries of one lane');
 	let setup = $derived(unreadable.length > 0 || !!settingsError);
 
 	function run(enabled: boolean, f: () => void) {
@@ -145,7 +154,7 @@
 	}
 	$effect(() => {
 		// after anything that adds or takes away a control
-		void [editMode, showSave, nestingPairs, saving, dirty, failed, open];
+		void [editMode, showSave, nestingPairs, saving, dirty, failed, open, !!newAnnotation];
 		queueMicrotask(() => rove());
 	});
 	// A control that is hidden when the bar narrows (the clipboard group folds into the menu) may be the one that had the Tab stop.
@@ -289,21 +298,35 @@
 				{/if}
 			</span>
 		{:else}
-			<span class="hint">{readOnly ? `Read-only: ${readOnly}.` : 'Read-only. Switch to Edit to change labels and boundaries.'}</span>
+			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Read-only. Switch to Edit to change labels and boundaries.'}</span>
 		{/if}
 
 		<span class="spacer"></span>
 
-		<button
-			type="button"
-			class="xk-button tbtn find"
-			aria-label="Find"
-			aria-pressed={findOpen}
-			title="Find in the labels ({K.find})"
-			onclick={onFind}
-		>
-			<Icon name="search" />
-		</button>
+		{#if newAnnotation}
+			<button
+				type="button"
+				class="xk-button tbtn new"
+				aria-label="New annotation"
+				aria-disabled={newAnnotation.open ? 'true' : undefined}
+				title={newAnnotation.open ? 'The form that makes another annotation is open' : 'Make another annotation of this recording from a schema'}
+				onclick={() => !newAnnotation.open && onNew()}
+			>
+				<Icon name="plus" /><span class="words"> New annotation…</span>
+			</button>
+		{/if}
+		{#if bare === null}
+			<button
+				type="button"
+				class="xk-button tbtn find"
+				aria-label="Find"
+				aria-pressed={findOpen}
+				title="Find in the labels ({K.find})"
+				onclick={onFind}
+			>
+				<Icon name="search" />
+			</button>
+		{/if}
 		{#if nestingPairs > 0}
 			<button
 				type="button"
@@ -703,7 +726,8 @@
 		.more {
 			display: inline-flex;
 		}
-		.chip .words {
+		.chip .words,
+		.new .words {
 			display: none;
 		}
 		.save .key,
