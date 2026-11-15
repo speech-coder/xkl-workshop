@@ -421,6 +421,21 @@ describe('New annotation', () => {
 	});
 });
 
+describe('New annotation while a save is under way', () => {
+	it('waits, dimmed with the reason, like the commands that change the annotations', () => {
+		const v = show({ newAnnotation: { open: false }, saving: true });
+		const b = v.q<HTMLButtonElement>('button.new');
+		expect(b.getAttribute('aria-disabled')).toBe('true');
+		expect(b.title).toBe('Wait: the edits are being saved');
+		v.click(b);
+		expect(v.calls).toEqual([]);
+	});
+	it('is on again when the save is over', () => {
+		const v = show({ newAnnotation: { open: false } });
+		expect(v.q('button.new').getAttribute('aria-disabled')).toBeNull();
+	});
+});
+
 describe('the Tab stop and New annotation', () => {
 	it('stays one stop when the button comes and goes after the bar is on the page', async () => {
 		const stops = () => Array.from(document.querySelectorAll<HTMLElement>('.bar button')).filter((b) => b.tabIndex === 0).length;

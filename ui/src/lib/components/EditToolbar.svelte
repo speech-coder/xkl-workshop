@@ -104,6 +104,8 @@
 	} = $props();
 
 	const K = TOOL_KEYS;
+	// what a command that waits for a save says: one sentence, so the commands cannot drift apart
+	const WAIT_SAVING = 'Wait: the edits are being saved';
 	const MAX_LISTED = 8;
 
 	let open = $state<'checks' | 'more' | null>(null);
@@ -121,16 +123,18 @@
 	// What each command can do now. Everything that changes the annotations waits while a save is under way (what is being
 	// saved is the edits as they were when it began); Copy changes nothing and does not wait.
 	const on = (t: Tool, waits = true) => t.enabled && !(waits && saving);
-	const why = (t: Tool, waits = true) => (waits && saving && t.enabled ? 'Wait: the edits are being saved' : t.title);
+	const why = (t: Tool, waits = true) => (waits && saving && t.enabled ? WAIT_SAVING : t.title);
 	let undoOn = $derived(canUndo && !saving);
 	let redoOn = $derived(canRedo && !saving);
-	const history = (can: boolean, what: string, key: string) => (saving ? 'Wait: the edits are being saved' : can ? `${what} (${key})` : `Nothing to ${what.toLowerCase()}`);
+	const history = (can: boolean, what: string, key: string) => (saving ? WAIT_SAVING : can ? `${what} (${key})` : `Nothing to ${what.toLowerCase()}`);
 
 	// Save is shown when there is something to save or it went wrong, in either mode.
 	let failed = $derived(!!saveNote?.failed);
 	let showSave = $derived(editMode || dirty || saving || failed);
 	let editOff = $derived(saving || bare !== null || (!editMode && readOnly !== ''));
 	let editWhy = $derived(bare !== null ? `${bare}: make one with New annotation` : editMode ? 'Back to viewing: nothing can be changed by accident' : readOnly ? `This annotation cannot be edited: ${readOnly}` : 'Edit the labels and boundaries of one lane');
+	// Making another annotation waits while a save is under way, like every command that changes the annotations: it switches to the new one.
+	let newOff = $derived(saving || !!newAnnotation?.open);
 	let setup = $derived(unreadable.length > 0 || !!settingsError);
 
 	function run(enabled: boolean, f: () => void) {
@@ -308,9 +312,9 @@
 				type="button"
 				class="xk-button tbtn new"
 				aria-label="New annotation"
-				aria-disabled={newAnnotation.open ? 'true' : undefined}
-				title={newAnnotation.open ? 'The form that makes another annotation is open' : 'Make another annotation of this recording from a schema'}
-				onclick={() => !newAnnotation.open && onNew()}
+				aria-disabled={newOff ? 'true' : undefined}
+				title={saving ? WAIT_SAVING : newAnnotation.open ? 'The form that makes another annotation is open' : 'Make another annotation of this recording from a schema'}
+				onclick={() => run(!newOff, onNew)}
 			>
 				<Icon name="plus" /><span class="words"> New annotation…</span>
 			</button>

@@ -38,6 +38,11 @@ type Config struct {
 	// corpus is a folder of files, the way linguists already keep them.
 	Corpus string `yaml:"corpus"`
 
+	// Workspaces is the folder the page's workspace is kept in (design 15, §5.4): separate from the corpus, in the user's data folder on
+	// the desktop. Empty keeps none, and the page then starts as it always did. A relative path resolves against the config file's
+	// directory.
+	Workspaces string `yaml:"workspaces"`
+
 	Services []Service `yaml:"services"`
 
 	// Auth says who is calling the object routes.
@@ -583,6 +588,12 @@ func Load(path string) (Config, error) {
 	// place.
 	if !filepath.IsAbs(cfg.Corpus) {
 		cfg.Corpus = filepath.Join(filepath.Dir(path), cfg.Corpus)
+	}
+	if cfg.Workspaces != "" {
+		cfg.Workspaces = expandHome(cfg.Workspaces)
+		if !filepath.IsAbs(cfg.Workspaces) {
+			cfg.Workspaces = filepath.Join(filepath.Dir(path), cfg.Workspaces)
+		}
 	}
 	if cfg.Objects.Root != "" {
 		cfg.Objects.Root = expandHome(cfg.Objects.Root)

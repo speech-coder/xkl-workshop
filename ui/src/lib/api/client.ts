@@ -484,6 +484,35 @@ export async function userSettings(): Promise<{ settings: UserSettings; error?: 
 	}
 }
 
+/**
+ * The page's workspace (design 15, §5.4): what the server kept, and whether it keeps one at all (the desktop does; elsewhere `enabled` is
+ * false and the page goes on without). A workspace that cannot be read is no workspace: the page starts as it always did.
+ */
+export async function getWorkspace(): Promise<{ enabled: boolean; workspace: unknown } | null> {
+	try {
+		const res = await apiFetch('/api/workspace');
+		// the server keeps one but cannot read it (a file edited by hand, one from another version): the page starts without it, and
+		// its next save replaces it, so this is "kept here, nothing in it" and not "kept nowhere"
+		if (res.status === 500) return { enabled: true, workspace: null };
+		if (!res.ok) return null;
+		const body = (await res.json()) as { enabled?: boolean; workspace?: unknown };
+		return { enabled: body.enabled === true, workspace: body.workspace ?? null };
+	} catch {
+		return null;
+	}
+}
+
+/** Replaces the kept workspace; false when it was not kept. `keepalive` lets it finish as the page goes away. */
+export async function putWorkspace(json: string, keepalive = false): Promise<{ kept: boolean; refused: boolean }> {
+	try {
+		const res = await apiFetch('/api/workspace', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: json, keepalive });
+		// 501: nothing is kept here (not a fault to try again at); the rest are
+		return { kept: res.ok, refused: res.status === 501 };
+	} catch {
+		return { kept: false, refused: false };
+	}
+}
+
 /** One interval of a saved tier, in samples at the set's rate. No `id` is a new interval: the server gives it one. */
 export interface SaveInterval {
 	id?: string;

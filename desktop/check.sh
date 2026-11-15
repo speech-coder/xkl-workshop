@@ -59,11 +59,30 @@ XKL_CHECK_SAVE_DIR="$tmp/saved" MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
 export DECOY
 [[ -n ${KEEP_REPORT:-} ]] && cp "$tmp/report.json" "$KEEP_REPORT"
+# The workspace (design 15, §5.4): the application quits and opens again on the same data folder (selfcheck_workspace.go). The first
+# run sets up three views and waits for the page to keep them; one recording is then taken out of the folder; the second reports.
+ws="$tmp/ws"; mkdir -p "$ws/data/corpus"
+for f in tone.wav tone.TextGrid zebra.wav zebra.TextGrid zzbare.wav schema.yaml; do cp "$tmp/data/corpus/$f" "$ws/data/corpus/$f"; done
+XKL_CHECK_MODE=ws_a XDG_CONFIG_HOME="$tmp/config_ws" timeout 120 "$tmp/shell" -data "$ws/data" -ui ../ui/build -check "$ws/a.json" >"$ws/a.log" 2>&1
+cp "$ws/data/workspaces/Workspace.json" "$ws/kept.json" 2>/dev/null
+rm -f "$ws/data/corpus/zzbare.wav"
+XKL_CHECK_MODE=ws_b XDG_CONFIG_HOME="$tmp/config_ws" timeout 120 "$tmp/shell" -data "$ws/data" -ui ../ui/build -check "$ws/b.json" >"$ws/b.log" 2>&1
+export WS_DIR_CHECK="$ws"
+[[ -n ${KEEP_REPORT:-} ]] && { rm -rf "${KEEP_REPORT}.ws"; cp -r "$ws" "${KEEP_REPORT}.ws"; }
 python3 -I - "$tmp/report.json" <<'E2'
 import json, os, sys
 d = json.load(open(sys.argv[1]))
 a = d.get("audio") or {}
 timed = [k for k in d if k.endswith("_timed_out")]
+wsdir = os.environ.get("WS_DIR_CHECK", "")
+def wsload(name):
+    try: return json.load(open(os.path.join(wsdir, name)))
+    except Exception: return {}
+wa, wb, wk = wsload("a.json"), wsload("b.json"), wsload("kept.json")
+wbefore, wafter = wa.get("before") or {}, wb.get("after") or {}
+def safe(f):
+    try: return bool(f())
+    except Exception: return False
 pw = d.get("probe_widths") or {}
 corpus = os.path.join(os.path.dirname(sys.argv[1]), "data", "corpus")
 d0 = json.load(open(sys.argv[1]))
@@ -166,7 +185,7 @@ checks = [
   ("...showing how long the recording is (4.000 s)",  "4.000 s" in (d.get("goto_length") or "")),
   ("...and confirming 1.500 (seconds) moves the cursor to 1500 ms and closes it", d.get("goto_open_after") is False and "1500" in (d.get("cursor_label") or "")),
   ("a slice already had is not asked for again: a new place asks the service, going back to the place just left and again to the new one ask it nothing", (d.get("slice_new_place_asked") or 0) >= 1 and d.get("slice_back_asked") == 0 and d.get("slice_again_asked") == 0),
-  ("the buttons of every dialog are at its bottom right: the keys list, go-to-time, the new-annotation form and the lane form each end their row at the dialog's bottom right corner, the action last", len(d.get("dialog_corners") or []) >= 4 and all(c and abs(c["right"] - (1.25 * c["rem"] + 1)) < 2 and 0 <= c["bottom"] < 1.25 * c["rem"] for c in d["dialog_corners"]) and len({round(c["bottom"]) for c in d["dialog_corners"] if c["label"] != "Close"}) == 1 and sorted(c["label"] for c in d["dialog_corners"]) == ["Add", "Close", "Create", "Go"]),
+  ("the buttons of every dialog are at its bottom right: the keys list, go-to-time, the new-annotation form, the lane form and the annotate dialog each end their row at the dialog's bottom right corner, the action last", len(d.get("dialog_corners") or []) >= 4 and all(c and abs(c["right"] - (1.25 * c["rem"] + 1)) < 2 and 0 <= c["bottom"] < 1.25 * c["rem"] for c in d["dialog_corners"]) and len({round(c["bottom"]) for c in d["dialog_corners"] if c["label"] != "Close"}) == 1 and sorted(c["label"] for c in d["dialog_corners"]) == ["Add", "Close", "Create", "Go", "OK"]),
   ("every dialog is the same frame: the keys list, go-to-time, the new-annotation form and the lane form have one look (border, radius, colour, font, shadow)", len(d.get("dialog_looks") or []) >= 4 and len(set(d["dialog_looks"])) == 1),
   ("the New annotation form is a modal dialog over the page: in the middle of the window, whole inside it; its cancel event (what Escape sends) closes it as Cancel does", (lambda m: bool(m) and abs(m["cx"] - m["w"] / 2) < 40 and abs(m["cy"] - m["h"] / 2) < 60 and m["top"] >= 0 and m["left"] >= 0 and m["bottom"] <= m["h"] and m["right"] <= m["w"] and d.get("new_form_escaped") is True)(d.get("new_form_modal"))),
   ("New annotation is a button of the editing bar, in sight without scrolling, opens the form, and Cancel puts it away; nothing is left under the lanes", (lambda n: bool(n) and "New annotation" in n["label"] and 0 <= n["top"] and n["bottom"] <= n["window"] and n["below_lanes"] is False and d.get("new_form_opened") is True and d.get("new_form_closed") is True)(d.get("new_button"))),
@@ -273,6 +292,13 @@ checks = [
   ("autosave, turned on in the settings file while the app runs: the status says so, and a moved landmark is saved on its own, to the working copy, with nothing left unsaved", d.get("autosave_shown") is True and d.get("autosave_edit_pending") is True and d.get("autosaved") is True and abs((d.get("autosave_point") or 0) - 1.501) < 0.0006),
   ("...and turned off again, the same kind of edit stays unsaved", d.get("autosave_off_holds") is True),
   ("ui.font_size in the settings file sets the page's font size, a value out of range is refused (the status says the file is not used, the page's own size is back), and leaving it out puts the page's own back", d.get("font_size_applied") is True and d.get("font_size_refused") is True and d.get("font_size_back") is True),
+  ("annotate: a span dragged on the waveform in Edit mode opens a dialog titled with the two times, the focus in the label, the lane words chosen, the times filled in (begin before end), buttons Play, Cancel, OK in that order, and OK dimmed until there is a label", safe(lambda: (d.get("an_title") or "").startswith("Annotate ") and d.get("an_focus_label") is True and d.get("an_lane") == "words" and d["an_times"][0] < d["an_times"][1] and d.get("an_buttons") == "▶ Play|Cancel|OK" and d.get("an_ok_off") is True and d.get("an_ok_on") is True)),
+  ("annotate: OK makes the interval in the lane (one labelled piece, unsaved edits shown) and closes the dialog", safe(lambda: d.get("an_made") == "lo" and "unsaved" in (d.get("an_unsaved") or ""))),
+  ("annotate: a span across the new boundary is refused in the dialog with the reason (it stays open), Cancel closes it and changes nothing, and one Undo takes the annotation away", safe(lambda: "crosses the boundary" in (d.get("an_refused") or "") and d.get("an_still_open") is True and d.get("an_after_refusal") == "lo" and d.get("an_undone") is True)),
+  ("span: a span dragged on the waveform in View mode sets the region (the page says so), puts the cursor at its start whichever way it was dragged, the click that ends the drag does not move it, and a press and release in one place moves it there", safe(lambda: d.get("span_view_note") is True and d["span_view"]["first"] > 0 and d["span_view"]["second"] == d["span_view"]["first"] and d["span_view"]["third"] > d["span_view"]["first"])),
+  ("workspace: three views set up (the recordings, cursors at 500, 1250 and 750 ms, the spectrogram and F0 hidden in some, two columns, the third active) are kept in the data folder's workspaces folder as one file of the page's own format: three views in order, the recordings by name, a cursor each, the tracks of each, two columns", safe(lambda: len(wk.get("cards") or []) == 3 and wk.get("format") == "xkl.workspace/1" and [c["recording"] for c in wk["cards"]] == wbefore.get("rec") and wk.get("columns") == "2" and wk.get("active") == 2 and [c.get("cursor") for c in wk["cards"]] == [8000, 20000, 12000] and wk["cards"][0]["samples_per_pixel"] > 0 and wk["cards"][1]["samples_per_pixel"] == 0 and "spectrogram" not in wk["cards"][0]["tracks"] and "f0" in wk["cards"][0]["tracks"] and "f0" not in wk["cards"][1]["tracks"] and "exception" not in wa and not [k for k in wa if k.endswith("_timed_out")])),
+  ("workspace: opened again on the same folder, the page has the three views where they were: the same recordings in order (the one taken out of the folder aside), the cursors, the zoom of the first, the tracks of each, two columns, the third active; nothing was asked of the corpus for a view but its own recording", safe(lambda: wafter.get("n") == 3 and wafter["rec"][:2] == wbefore["rec"][:2] and wafter["cursor"][:2] == wbefore["cursor"][:2] and wafter["zoom"][:2] == wbefore["zoom"][:2] and wbefore["zoom"][0] != wbefore["zoom"][1] and wafter["lanes"][:2] == wbefore["lanes"][:2] and wafter.get("columns") == "2" and wafter.get("active") == 2 and "exception" not in wb)),
+  ("workspace: a recording that is no longer in the folder keeps its view, empty: it says which recording it was, has none chosen, and the page did not pick another for it or show an error", safe(lambda: bool(wafter) and wafter["rec"][2] == "" and wbefore["rec"][2] in wafter["notes"][2] and "not in the folder" in wafter["notes"][2] and wafter["errors"] == ["", "", ""])),
   ("nothing timed out",                              not timed),
 ]
 bad = 0

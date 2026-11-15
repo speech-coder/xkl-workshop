@@ -4,6 +4,7 @@
 	import TierLane from './TierLane.svelte';
 	import { recordingName } from '../tiers/newannotation';
 	import NewAnnotation from './NewAnnotation.svelte';
+	import AnnotateDialog from './AnnotateDialog.svelte';
 	import { bareReason, canMakeAnother, toolbarShown } from '../tiers/bare';
 	import LaneMenu from './LaneMenu.svelte';
 	import LaneDialog from './LaneDialog.svelte';
@@ -106,6 +107,7 @@
 	</header>
 
 	{#if view.error}<p class="error">{view.error}</p>{/if}
+	{#if view.missing}<p class="hint problem" role="note">The recording {view.missing} is not in the folder any more. Choose another from the list; this view keeps its place until you do.</p>{/if}
 	{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
 
 	{#if view.selected}
@@ -160,6 +162,12 @@
 					endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
 					selectionStart={view.selectionStart}
 					selectionEnd={view.selectionEnd}
+					spanReadout={view.spanReadout}
+					onPress={view.pressSpan}
+					onDrag={view.dragSpan}
+					onRelease={view.releaseSpan}
+					onAbort={view.abortSpan}
+					onDouble={view.doubleClickWave}
 				/>
 
 				{#if view.shown.has('spectrogram')}
@@ -586,6 +594,24 @@
 {#if view.laneMenu && view.laneCommands}
 	<LaneMenu lane={view.laneMenu.name} x={view.laneMenu.x} y={view.laneMenu.y} tools={view.laneCommands} onChoose={view.chooseLaneCommand} onClose={() => (view.laneMenu = null)} />
 {/if}
+<AnnotateDialog
+	open={view.annotate !== null}
+	gesture={view.annotate?.kind ?? 'span'}
+	beginMs={view.annotate ? (view.annotate.begin / (view.timeline.sampleRate || 1)) * 1000 : 0}
+	endMs={view.annotate ? (view.annotate.end / (view.timeline.sampleRate || 1)) * 1000 : 0}
+	totalMs={(view.timeline.totalSamples / (view.timeline.sampleRate || 1)) * 1000}
+	choices={view.annotateChoices}
+	waiting={view.saving ? 'Wait: the edits are being saved' : null}
+	blocked={view.laneBlocked}
+	error={view.annotateError}
+	busy={view.annotateBusy}
+	onEdit={view.clearAnnotateError}
+	onMarks={view.moveAnnotateMarks}
+	onPlay={view.playAnnotate}
+	onSubmit={view.submitAnnotate}
+	onClose={view.closeAnnotate}
+/>
+
 <LaneDialog
 	open={view.laneDialog !== null}
 	mode={view.laneDialog?.mode ?? 'add'}

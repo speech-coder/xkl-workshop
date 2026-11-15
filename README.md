@@ -3,8 +3,9 @@
 Acoustic voice analysis and annotation, as one deployable: a Go orchestrator
 that serves a Svelte SPA and coordinates DSP microservices.
 
-**Private while incubating.** Released as MIT alongside `xkl` and `xkl-ws` when
-the upstream relicense lands — see `docs/decisions.md` W20.
+**Private while incubating.** Licensed MIT (see `LICENSE`), like `xkl` and `xkl-ws`; see `docs/decisions.md`
+W20 and W49. The cloud services (`tiny-auth-ws` and similar) are AGPL-3.0 and are
+separate repositories.
 
 ## Start here
 

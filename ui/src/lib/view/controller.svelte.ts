@@ -10,7 +10,7 @@ import { tiersToSave } from '$lib/tiers/document';
 import { mergeSets } from '$lib/tiers/sets';
 import { copyTool, cutTool, deleteTool, insertTool, labelTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
 import type { Relations } from '$lib/tiers/lanes';
-import { laneTools, moveTarget, noRelations, relationEdits, relationsOf } from '$lib/tiers/lanes';
+import { laneTools, moveTarget, noRelations, relationEdits, relationsOf, suggestions as laneSuggestions } from '$lib/tiers/lanes';
 import { schemaChangeNote } from '$lib/tiers/schemawatch';
 import { stops as tierStops, step as stepStops, spanAt } from '$lib/tiers/step';
 import { resolveTierName } from '$lib/tiers/names';
@@ -29,6 +29,8 @@ import { noEdits, setLabel, setLabels, undo as undoEdit, redo as redoEdit, label
 import { mergedLabel, mergeIntervals, needsChoice, pairAfter, type MergeHow } from '$lib/tiers/merge';
 import { copyInterval, copyPoint, cutInterval, cutPoint, pasteInterval, type Clip } from '$lib/tiers/clipboard';
 import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
+import { annotateLabelProblem, gestureOf, planAnnotate, planLandmark, spanOf, SPAN_CLICK_PX } from '$lib/tiers/span';
+import { laneChoices } from '$lib/tiers/annotatechoices';
 import { endMarkAfterMove, followInterval, type EndMark } from '$lib/tiers/endmark';
 import { envelopeFlags, type EnvelopeMode } from '$lib/spectrum/plot';
 import { DEFAULT_WINDOW_MS, nextWindowMs } from '$lib/spectrogram/gram';
@@ -36,6 +38,7 @@ import { wheelPixels } from '$lib/waveform/render';
 import { decodeAtRate, type DecodedAudio } from '$lib/waveform/decode';
 import { gotoMs, handleKey, moveCursorSamples, wheelStepSamples, type NavState } from '$lib/timeline/keys';
 import { emptyName, emptyWord } from '$lib/tiers/empty';
+import type { CardState } from '$lib/workspace/snapshot';
 import { clampScroll, clampZoom, createTimeline, visibleRange, scrollBySamples, sampleToMs, sampleToX, xToSample, type TimelineState } from '$lib/timeline/timeline';
 import type { ExportView } from '$lib/export/csv';
 import type { LegendData } from '$lib/export/legend';
@@ -221,6 +224,34 @@ export class ViewController implements CardLike {
 	applyManifest = (m: { pcm_sample_rate: number; pcm_duration_samples: number }) => {
 		this.pcmRate = m.pcm_sample_rate;
 		this.timeline = createTimeline(m.pcm_sample_rate, m.pcm_duration_samples, this.laneWidth);
+		// A view put back from the workspace takes its place and zoom once the recording says how long it is (the first manifest; a
+		// later one is the view moving on, and is not undone).
+		const r = this.restore;
+		this.restore = null;
+		if (!r) return;
+		let t = this.timeline;
+		if (r.samplesPerPixel > 0) t = clampZoom({ ...t, samplesPerPixel: r.samplesPerPixel }, this.laneWidth);
+		t = clampScroll({ ...t, viewStartSample: r.viewStart }, this.laneWidth);
+		this.timeline = t;
+		if (r.cursor !== null) this.cursorSample = Math.min(Math.max(0, Math.round(r.cursor)), Math.max(0, t.totalSamples - 1));
+	};
+
+	/** What the workspace keeps of this view. */
+	cardState = (): CardState => {
+		const t = this.timeline;
+		// the whole recording is a zoom that depends on the width of the lanes: it is kept as "the whole", not as a number
+		const whole = t.viewStartSample === 0 && t.samplesPerPixel * this.laneWidth >= t.totalSamples - 1;
+		// A view not yet put back (its recording has not said how long it is, or its annotations have not been read: a slow service, a
+		// large file) is still what the workspace had; what it shows now is not its place yet, and must not be kept over it.
+		const r = this.restore;
+		return {
+			recording: this.selected ?? this.missing,
+			level: this.annotation ?? (this.tiersLoaded ? null : this.restoredLevel),
+			cursor: r ? r.cursor : this.cursorSample,
+			viewStart: r ? r.viewStart : whole ? 0 : t.viewStartSample,
+			samplesPerPixel: r ? r.samplesPerPixel : whole ? 0 : t.samplesPerPixel,
+			tracks: [...this.shown]
+		};
 	};
 
 	loadEnergy = (item: string, withManifest: boolean) => {
@@ -691,6 +722,7 @@ export class ViewController implements CardLike {
 			const at = select ? sets.findIndex((x) => x.source === select) : -1;
 			this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
 			this.tiersLoaded = true;
+			this.restoredLevel = null;
 			const why = sets.find((x) => x.rules_error)?.rules_error;
 			const notes: string[] = [];
 			if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
@@ -920,6 +952,12 @@ export class ViewController implements CardLike {
 	makeAnnotation = async (req: NewAnnotationRequest) => {
 		const item = this.selected;
 		if (!item || this.creating) return;
+		// The form can be open when a save starts (Ctrl+S, autosave); making an annotation switches the view to the new one, and the save
+		// puts it back on its own when it is over. So it waits: the reader says Create again.
+		if (this.saving) {
+			this.createError = 'The edits are being saved. Create it again when that is done.';
+			return;
+		}
 		this.creating = true;
 		this.createError = null;
 		try {
@@ -1262,8 +1300,303 @@ export class ViewController implements CardLike {
 
 		const track = el.closest('[data-timeline]');
 		if (!track) return;
+		// the click that follows a span dragged on the waveform is the end of that gesture, not a place to put the cursor
+		if (this.spanClickGuard) {
+			this.spanClickGuard = false;
+			return;
+		}
 		const rect = track.getBoundingClientRect();
 		this.seek(xToSample(this.timeline, event.clientX - rect.left));
+	};
+
+	// --- a span dragged on the waveform (design 17) -------------------------------------------------------------------------------------
+	/** The span being dragged, in samples (where it began, where the pointer is), or null. */
+	spanDrag = $state<{ from: number; to: number } | null>(null);
+	/** What a gesture on the waveform asks the Annotate dialog for: a span, or a landmark (a double-click, or a span of one sample). */
+	annotate = $state<{ kind: 'span' | 'point'; begin: number; end: number } | null>(null);
+	/** Set when a drag ended as a span, until the click that follows it has passed. */
+	spanClickGuard = false;
+	private spanPress: { x0: number; raw0: number; left: number; width: number; lastX: number; before: { start: number | null; end: number | null } } | null = null;
+	private spanEdgeTimer: ReturnType<typeof setInterval> | null = null;
+
+	/** A span can be dragged where there is an annotation with a lane in it: not on a recording with none (New annotation… is the way to start). */
+	get spanEnabled(): boolean {
+		return !!this.selected && this.timeline.totalSamples > 0 && this.tierSets.length > 0 && this.labelTiers.length + this.pointTiers.length > 0;
+	}
+
+	/** The length of the span being dragged, as the waveform draws it. */
+	spanReadout = $derived.by(() => {
+		const d = this.spanDrag;
+		const rate = this.timeline.sampleRate;
+		if (!d || !rate || d.from === d.to) return null;
+		return `${((Math.abs(d.to - d.from) / rate) * 1000).toFixed(1)} ms`;
+	});
+
+	private sampleAt = (x: number) => Math.round(Math.min(Math.max(xToSample(this.timeline, x), 0), Math.max(this.timeline.totalSamples - 1, 0)));
+
+	/** The press: the cursor goes there, which is the start of a span if the pointer is dragged. Not on a control, nor with another button. */
+	pressSpan = (e: PointerEvent, track: HTMLElement) => {
+		if (e.button !== 0 || !this.spanEnabled || this.spanPress) return;
+		if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea')) return;
+		this.spanClickGuard = false;
+		const rect = track.getBoundingClientRect();
+		const from = this.sampleAt(e.clientX - rect.left);
+		this.spanPress = { x0: e.clientX, raw0: Math.round(xToSample(this.timeline, e.clientX - rect.left)), left: rect.left, width: rect.width, lastX: e.clientX, before: { start: this.selectionStart, end: this.selectionEnd } };
+		this.spanDrag = { from, to: from };
+		this.seek(from, true);
+		try {
+			track.setPointerCapture?.(e.pointerId); // so the drag goes on outside the waveform; not every pointer can (a script's has none)
+		} catch {
+			/* the drag still works inside the lane */
+		}
+		window.addEventListener('keydown', this.spanKey, true);
+	};
+
+	private spanKey = (e: KeyboardEvent) => {
+		if (e.key !== 'Escape' || !this.spanPress) return;
+		e.preventDefault();
+		e.stopPropagation();
+		this.abortSpan();
+	};
+
+	/** The pointer moves: the span grows, drawn as the region; at the edge of the lane the view scrolls on. */
+	dragSpan = (e: PointerEvent, _track: HTMLElement) => {
+		const press = this.spanPress;
+		if (!press || !this.spanDrag) return;
+		press.lastX = e.clientX;
+		this.followSpan();
+		const x = e.clientX - press.left;
+		const dir = x < 0 ? -1 : x > press.width ? 1 : 0;
+		if (dir === 0) this.stopEdge();
+		else this.spanEdgeTimer ??= setInterval(() => this.edgeScroll(), 40);
+	};
+
+	private followSpan = () => {
+		const press = this.spanPress;
+		const d = this.spanDrag;
+		if (!press || !d) return;
+		const to = this.sampleAt(press.lastX - press.left);
+		this.spanDrag = { from: d.from, to };
+		// within the click distance it is still a click: the region it had is left as it was
+		if (Math.abs(press.lastX - press.x0) < SPAN_CLICK_PX) return;
+		const sp = spanOf(d.from, to, this.timeline.totalSamples);
+		this.selectionStart = sp.begin;
+		this.selectionEnd = sp.end;
+	};
+
+	private edgeScroll = () => {
+		const press = this.spanPress;
+		if (!press) return this.stopEdge();
+		const x = press.lastX - press.left;
+		const dir = x < 0 ? -1 : x > press.width ? 1 : 0;
+		if (dir === 0) return this.stopEdge();
+		const visible = press.width * this.timeline.samplesPerPixel;
+		this.timeline = scrollBySamples(this.timeline, dir * Math.max(1, visible * 0.03), this.laneWidth);
+		this.followSpan();
+	};
+
+	private stopEdge = () => {
+		if (this.spanEdgeTimer !== null) clearInterval(this.spanEdgeTimer);
+		this.spanEdgeTimer = null;
+	};
+
+	private endSpan = (restore: boolean) => {
+		const press = this.spanPress;
+		this.stopEdge();
+		window.removeEventListener('keydown', this.spanKey, true);
+		this.spanPress = null;
+		this.spanDrag = null;
+		if (restore && press) {
+			this.selectionStart = press.before.start;
+			this.selectionEnd = press.before.end;
+		}
+	};
+
+	/** Escape, or the pointer taken away: nothing is annotated and the region is as it was (the cursor is where the press put it). */
+	abortSpan = () => {
+		if (this.spanPress) this.endSpan(true);
+	};
+
+	/**
+	 * The release. Within the click distance it is a click and the page's click handler moves the cursor. Further, it is the span: the
+	 * region is set, the cursor goes to its start with the lighter end mark at its end, and in Edit mode the Annotate dialog is asked for
+	 * (in View mode the region is only set, so that it can be played). Both ends on one sample is a landmark.
+	 */
+	releaseSpan = (e: PointerEvent, track: HTMLElement) => {
+		const press = this.spanPress;
+		const d = this.spanDrag;
+		if (!press || !d) return;
+		press.lastX = e.clientX;
+		try {
+			track.releasePointerCapture?.(e.pointerId);
+		} catch {
+			/* none was held */
+		}
+		const to = this.sampleAt(e.clientX - press.left);
+		const sp = spanOf(d.from, to, this.timeline.totalSamples);
+		const gesture = gestureOf(press.x0, e.clientX, sp, press.raw0 === Math.round(xToSample(this.timeline, e.clientX - press.left)));
+		if (gesture === 'click') {
+			this.endSpan(true);
+			return;
+		}
+		this.endSpan(false);
+		this.spanClickGuard = true;
+		setTimeout(() => (this.spanClickGuard = false), 300);
+		this.selectedRef = null;
+		this.selectedPoint = null;
+		this.selectionStart = sp.begin;
+		this.selectionEnd = sp.end;
+		this.seek(sp.begin);
+		this.intervalEnd = gesture === 'span' ? { start: sp.begin, end: sp.end } : null;
+		this.annotateError = null;
+		if (this.canAnnotateNow()) this.annotate = { kind: gesture, begin: sp.begin, end: sp.end };
+		else if (gesture === 'span') this.saveNote = { text: 'The region is set. Switch to Edit to annotate it; p plays it.', failed: false };
+	};
+
+	// --- the Annotate dialog (design 17) -----------------------------------------------------------------------------------------------
+	annotateBusy = $state(false);
+	/** What the page refused with, shown in the dialog. */
+	annotateError = $state<string | null>(null);
+
+	/** The lanes the dialog offers for what was asked: the annotation's own, then the schema's that it lacks. */
+	annotateChoices = $derived.by(() => {
+		const a = this.annotate;
+		if (!a) return [];
+		const names = this.allLanes.map((l) => l.name);
+		return laneChoices(a.kind, this.allLanes, laneSuggestions(this.currentSchema, names), this.editLane);
+	});
+
+	clearAnnotateError = () => {
+		if (this.annotateError !== null) this.annotateError = null;
+	};
+
+	/** What an edit of the annotation may begin from: Edit mode, and none of the commands that ask a question or hold a field is open. */
+	private canAnnotateNow = () => this.editMode && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askConflict === null;
+
+	/** Closes the dialog and nothing else: the region, the cursor and the end mark stay, so the span can be adjusted and annotated again. */
+	closeAnnotate = () => {
+		if (this.annotateBusy) return;
+		this.annotate = null;
+		this.annotateError = null;
+	};
+
+	private ms2sample = (ms: number) => Math.round((ms * this.timeline.sampleRate) / 1000);
+
+	/** The times typed in the dialog: the marks on the page follow them. */
+	moveAnnotateMarks = (beginMs: number, endMs: number) => {
+		const a = this.annotate;
+		if (!a || !this.timeline.sampleRate) return;
+		const last = Math.max(this.timeline.totalSamples - 1, 0);
+		const begin = Math.min(Math.max(this.ms2sample(beginMs), 0), last);
+		const end = a.kind === 'point' ? begin : Math.min(Math.max(this.ms2sample(endMs), begin), this.timeline.totalSamples);
+		this.annotate = { kind: a.kind, begin, end };
+		this.annotateError = null;
+		this.selectionStart = begin;
+		this.selectionEnd = end;
+		this.intervalEnd = a.kind === 'span' && end > begin ? { start: begin, end } : null;
+		this.seek(begin);
+	};
+
+	/** Plays what the dialog shows. */
+	playAnnotate = (beginMs: number, endMs: number) => {
+		const lo = this.ms2sample(beginMs);
+		const hi = this.ms2sample(endMs);
+		if (hi > lo) this.waveform?.playRegion(lo, hi);
+	};
+
+	/**
+	 * OK in the dialog: the span becomes an interval of the lane (its two cuts and its label as ONE step to undo), or the time a landmark.
+	 * A lane of the schema that the annotation lacks is added first, which the server saves at once (a lane change always is). A refusal
+	 * (a span that crosses a boundary, a stretch already labelled, a landmark where the rules do not allow one) stays in the dialog with
+	 * its reason. Nothing is saved until Save or autosave.
+	 */
+	submitAnnotate = async (r: { lane: { name: string; kind: 'interval' | 'point'; schema: boolean; item: number | null; role?: string; modifies?: string }; label: string; beginMs: number; endMs: number }) => {
+		const a = this.annotate;
+		if (!a || this.annotateBusy) return;
+		if (this.saving) {
+			this.annotateError = 'Wait: the edits are being saved.';
+			return;
+		}
+		this.annotateBusy = true;
+		this.annotateError = null;
+		try {
+			const rate = this.timeline.sampleRate;
+			const item = this.selected;
+			const total = this.timeline.totalSamples;
+			const begin = Math.min(this.ms2sample(r.beginMs), total);
+			const end = a.kind === 'point' ? begin : Math.min(this.ms2sample(r.endMs), total);
+			if (r.lane.schema) {
+				// a lane of the schema is saved at once, so what can be refused is refused before it is added
+				const bad = annotateLabelProblem(r.label.trim()) ?? (a.kind === 'span' && !(end > begin) ? 'There is no span: the end must be after the start.' : null);
+				const set0 = this.tierSets[this.tierSetIndex];
+				const rule = r.lane.kind === 'point' && set0 ? insertProblem({ rules: this.linkRules, lanes: this.containLanes, lane: r.lane.name, sample: begin, sampleRate: rate, endSample: lastSampleInside(set0.xmax_s, rate) }) : null;
+				if (bad || rule) return void (this.annotateError = bad ?? `Not added: ${rule}`);
+				this.laneError = null;
+				const added = await this.runLaneOp({ op: 'add', name: r.lane.name, kind: r.lane.kind, ...(r.lane.role ? { role: r.lane.role } : {}), ...(r.lane.modifies ? { modifies: r.lane.modifies } : {}) });
+				if (!added) {
+					this.annotateError = this.laneError ?? `The lane ${r.lane.name} could not be added.`;
+					return;
+				}
+				// the lane change cleared the marks; the dialog is still for this span
+				this.intervalEnd = a.kind === 'span' && end > begin ? { start: begin, end } : null;
+				if (this.selected !== item || this.annotate !== a || !this.editMode) return;
+			}
+			const set = this.tierSets[this.tierSetIndex];
+			const lane = this.allLanes.find((l) => l.name === r.lane.name && l.kind === r.lane.kind);
+			if (!set || !lane) {
+				this.annotateError = `The lane ${r.lane.name} is not in this annotation.`;
+				return;
+			}
+			if (lane.kind === 'interval') {
+				const file = set.tiers.find((t) => t.item === lane.item);
+				if (!file) return void (this.annotateError = `The lane ${lane.name} is not in this annotation.`);
+				const plan = planAnnotate(this.edits, set.source, file, begin / rate, end / rate, r.label, minPieceSeconds(rate));
+				if (!plan.ok) return void (this.annotateError = plan.problem);
+				this.edits = plan.edits;
+				const piece = liveIntervals(plan.edits, set.source, file).find((x) => x.index === plan.ref.index);
+				this.activeTier = lane.name;
+				this.selectedPoint = null;
+				this.editingPoint = false;
+				this.selectedRef = { item: lane.item, id: `${set.source}:${lane.item}:${plan.ref.index}` };
+				this.intervalEnd = piece ? { start: begin, end: Math.round(piece.t1 * rate) } : null;
+				this.editLaneRaw = lane.item;
+				this.justAdded = null;
+				this.seek(begin);
+				this.saveNote = { text: `Annotated “${r.label.trim()}” in ${lane.name}, ${(begin / rate).toFixed(3)}–${(end / rate).toFixed(3)} s.`, failed: false };
+			} else {
+				const why = insertProblem({ rules: this.linkRules, lanes: this.containLanes, lane: lane.name, sample: begin, sampleRate: rate, endSample: lastSampleInside(set.xmax_s, rate) });
+				if (why) return void (this.annotateError = `Not added: ${why}`);
+				const plan = planLandmark(this.edits, set.source, lane.item, begin / rate, r.label, this.timeline.totalSamples / rate);
+				if (!plan.ok) return void (this.annotateError = plan.problem);
+				this.edits = plan.edits;
+				this.activeTier = lane.name;
+				this.selectedRef = null;
+				this.intervalEnd = null;
+				this.selectedPoint = { item: lane.item, index: plan.ref.index };
+				this.editingPoint = false;
+				this.editLaneRaw = lane.item;
+				this.justAdded = null;
+				this.seek(begin);
+				this.saveNote = { text: `Added “${r.label.trim()}” to ${lane.name} at ${(begin / rate).toFixed(3)} s.`, failed: false };
+			}
+			this.annotate = null;
+		} finally {
+			this.annotateBusy = false;
+		}
+	};
+
+	/** A double-click on the waveform, in Edit mode: a landmark at that sample. */
+	doubleClickWave = (e: MouseEvent, track: HTMLElement) => {
+		if (!this.spanEnabled || !this.canAnnotateNow()) return;
+		if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea')) return;
+		const sample = this.sampleAt(e.clientX - track.getBoundingClientRect().left);
+		this.spanClickGuard = false;
+		this.selectedRef = null;
+		this.selectedPoint = null;
+		this.intervalEnd = null;
+		this.seek(sample);
+		this.annotateError = null;
+		this.annotate = { kind: 'point', begin: sample, end: sample };
 	};
 
 	/** Re-ask for the slice at the current cursor, after changing what is shown. */
@@ -2111,6 +2444,21 @@ export class ViewController implements CardLike {
 
 	selected = $state<string | null>(null);
 
+	/** The recording a view put back from the workspace was on, when it is not in the folder any more. */
+	missing = $state<string | null>(null);
+
+	/** What a view put back from the workspace is to take on as its recording loads: its place and zoom, and its cursor. */
+	restore: CardState | null = null;
+	/** The annotation level it was looking at, until its annotations have been read (what the workspace keeps meanwhile). */
+	restoredLevel: string | null = null;
+
+	/** Puts this view back as the workspace had it: on its recording, and taking its level, place, zoom and cursor as that loads. */
+	putBack = (c: CardState) => {
+		this.restore = c;
+		this.restoredLevel = c.level;
+		this.selected = c.recording;
+	};
+
 	error = $state<string | null>(null);
 
 	// Measured by the lane itself, not derived from the page.
@@ -2941,7 +3289,11 @@ export class ViewController implements CardLike {
 		this.app = app;
 		// the first recording, when none was given
 		$effect(() => {
-			if (!this.selected && this.app.items.length > 0) this.selected = this.app.items[0].id;
+			if (!this.selected && !this.missing && this.app.items.length > 0) this.selected = this.app.items[0].id;
+		});
+		// a recording chosen after one that had gone is the view's again
+		$effect(() => {
+			if (this.selected) this.missing = null;
 		});
 		// what the settings file says a new view shows, once
 		$effect(() => {
@@ -3035,7 +3387,12 @@ export class ViewController implements CardLike {
 			this.selectionEnd = null;
 			// the rate of the recording that was on show is not this one's: lanes that ask the service wait for the manifest
 			this.pcmRate = 0;
-			void this.loadTiers(this.selected);
+			// what a view was put back on belongs to that recording: another one, chosen before it was taken up, does not get its place
+			if (this.restore && this.restore.recording !== this.selected) {
+				this.restore = null;
+				this.restoredLevel = null;
+			}
+			void this.loadTiers(this.selected, this.restoredLevel);
 
 			this.energyAsked = null;
 			this.f0Asked = null;
@@ -3178,6 +3535,16 @@ export class ViewController implements CardLike {
 				if (this.saveNote?.failed) this.autosaveFailedFor = this.edits;
 			}, cfg.seconds * 1000);
 			return () => clearTimeout(timer);
+		});
+
+		// the dialog is of an annotation being edited: leaving Edit mode, or the recording, closes it
+		$effect(() => {
+			if (!this.editMode || !this.selected) {
+				untrack(() => {
+					this.annotate = null;
+					this.annotateError = null;
+				});
+			}
 		});
 
 		$effect(() => {

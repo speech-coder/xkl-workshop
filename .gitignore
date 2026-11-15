@@ -18,6 +18,7 @@
 
 # Corpora are data, not source. They live outside the repo.
 /corpus/
+/workspaces/
 
 # Editors and OS
 .DS_Store

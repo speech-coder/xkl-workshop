@@ -68,7 +68,7 @@ from stalling.
   real and not an artifact of one person's taste.
 
 - **Keeping `xkl-ws` a separate process is right, for a reason neither document
-  states**: `legacy/` is GPLv2. Arm's-length separation over HTTP keeps the Go
+  states**: `legacy/` was GPLv2 (MIT since W20 landed). Arm's-length separation over HTTP keeps the Go
   and Svelte licensing story clean. Recorded as W2 in `decisions.md` so the
   decision survives a future round of "why don't we just link it in?".
 

@@ -48,6 +48,8 @@ export class AppContext {
 
 	/** The recordings of the corpus, and why the list could not be read. */
 	items = $state<CorpusItem[]>([]);
+	/** The list has been read (or could not be): what a workspace is put back against. */
+	itemsLoaded = $state(false);
 	itemsError = $state<string | null>(null);
 
 	/** The preferences (the settings file), read at the start and whenever focus returns to the window. */
@@ -102,7 +104,14 @@ export class AppContext {
 	};
 
 	/** The desktop window refuses to close until the page says to (desktop/closeguard.go); a route of the shell's, in a browser a 404. */
-	tellShell = (route: string) => void fetch(route, { method: 'POST' }).catch(() => {});
+	tellShell = async (route: string) => {
+		// the window is closing: what the views were is kept first, so that the next start finds them
+		if (route === '/__shell/close') await this.flushWorkspace().catch(() => {});
+		void fetch(route, { method: 'POST' }).catch(() => {});
+	};
+
+	/** Keeps the workspace now, without waiting for the state to settle (set by the host, which knows the views). */
+	flushWorkspace: () => Promise<void> = async () => {};
 
 	/** The shell asked the page to close (set by the host, which knows all the views). */
 	onShellClose: () => void = () => {};
@@ -122,7 +131,8 @@ export class AppContext {
 				.then((got) => {
 					this.items = got;
 				})
-				.catch((e) => (this.itemsError = String(e)));
+				.catch((e) => (this.itemsError = String(e)))
+				.finally(() => (this.itemsLoaded = true));
 		});
 
 		$effect(() => {

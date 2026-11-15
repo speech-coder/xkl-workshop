@@ -116,6 +116,29 @@ const selfCheckScript = `
       res.goto_open_after = !!document.querySelector('dialog[open]');
       res.cursor_label = (document.querySelector('.timelane .value') || {}).textContent;
     }
+    // A span dragged on the waveform (design 17), in View mode: the region is set, the cursor goes to its start whichever way it was dragged, the
+    // click that ends the gesture does not move the cursor, and a short press and release is a click that does.
+    {
+      const lane = Array.from(document.querySelectorAll('.lane')).find(l => /waveform/i.test((l.querySelector('.name') || {}).textContent || ''));
+      const tr = lane && lane.querySelector('.track');
+      if (tr && !isEditing()) {
+        const wait = (n) => new Promise(r => setTimeout(r, n));
+        const r = tr.getBoundingClientRect(), y = r.top + r.height / 2;
+        const ms = () => parseFloat(((document.querySelector('.timelane .value') || {}).textContent || '').replace(/[^0-9.]/g, ' ').trim().split(/\s+/)[0]);
+        const pe = (type, x, extra = {}) => tr.dispatchEvent(new PointerEvent(type, Object.assign({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true }, extra)));
+        const clickAt = (x) => tr.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+        const drag = async (x0, x1) => { pe('pointerdown', x0); await wait(60); pe('pointermove', (x0 + x1) / 2); pe('pointermove', x1); await wait(60); pe('pointerup', x1); clickAt(x1); await wait(500); };
+        const a = r.left + r.width * 0.25, b = r.left + r.width * 0.5, c = r.left + r.width * 0.75;
+        await drag(a, b);
+        const first = ms();
+        res.span_view_note = /The region is set/.test(document.body.innerText);
+        await drag(b, a);
+        const second = ms();
+        pe('pointerdown', c); pe('pointerup', c); clickAt(c); await wait(500);
+        const third = ms();
+        res.span_view = { first, second, third };
+      }
+    }
     // A slice already had is not asked for again: the cursor to another place (new requests), and back and there
     // again (none). The requests are counted by wrapping fetch; the cursor moves by the arrow keys.
     {
@@ -380,6 +403,51 @@ const selfCheckScript = `
         res.na_editing = isEditing() && /Lane\s+words/.test(stat());
         res.na_counts = [document.querySelectorAll('.tier[data-tier=words] button.interval').length, document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length, document.querySelectorAll('.tier[data-tier="LEXI phoneme"] button.interval.empty').length].join(',');
         res.na_one_stretch = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 1 && document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length === 1;
+        // A span dragged on the waveform opens the Annotate dialog (design 17), here on the one empty stretch of words: OK makes the interval, a span
+        // across its boundary is refused with the reason and Cancel puts the dialog away, and one undo takes the annotation away again.
+        {
+          const wl = Array.from(document.querySelectorAll('.lane')).find(l => /waveform/i.test((l.querySelector('.name') || {}).textContent || ''));
+          const tr = wl && wl.querySelector('.track');
+          if (tr) {
+            const r = tr.getBoundingClientRect(), y = r.top + r.height / 2, xs = (f) => r.left + r.width * f;
+            const pe = (type, x) => tr.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 9, pointerType: 'mouse', isPrimary: true }));
+            const drag = async (x0, x1) => { pe('pointerdown', x0); await sleep2(60); pe('pointermove', (x0 + x1) / 2); pe('pointermove', x1); await sleep2(60); pe('pointerup', x1); tr.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x1, clientY: y, button: 0 })); await sleep2(300); };
+            const typeLabel = async (t) => { const i = q('dialog[open] form.annotate input.label'); i.value = t; i.dispatchEvent(new Event('input', { bubbles: true })); await sleep2(150); };
+            const labelled = () => Array.from(document.querySelectorAll('.tier[data-tier=words] button.interval:not(.empty)')).map(b => b.textContent.trim()).join('|');
+            await drag(xs(0.3), xs(0.6));
+            const ad = await until('an_dialog', () => q('dialog[open] form.annotate'), 5000);
+            if (ad) {
+              res.an_title = (q('dialog[open] form.annotate h2') || {}).textContent;
+              res.dialog_looks.push(window.__lookOf(q('dialog[open] h2'))); res.dialog_corners.push(window.__cornerOf(q('dialog[open] h2')));
+              res.an_focus_label = document.activeElement === q('dialog[open] form.annotate input.label');
+              res.an_lane = q('dialog[open] form.annotate select').value;
+              res.an_times = [parseFloat(q('dialog[open] input.begin').value), parseFloat(q('dialog[open] input.end').value)];
+              res.an_buttons = Array.from(document.querySelectorAll('dialog[open] .actions button')).map(b => b.textContent.trim()).join('|');
+              res.an_ok_off = q('dialog[open] button.ok').disabled === true;
+              await typeLabel('lo');
+              res.an_ok_on = q('dialog[open] button.ok').disabled === false;
+              q('dialog[open] button.ok').click();
+              await until('an_closed', () => !q('dialog[open]'), 5000);
+              await sleep2(500);
+              res.an_made = labelled();
+              res.an_unsaved = stat();
+              res.an_selected = !!q('.tier[data-tier=words] button.interval.selected, .tier[data-tier=words] button.interval[aria-pressed=true]');
+              await drag(xs(0.45), xs(0.8));
+              const bd = await until('an_dialog2', () => q('dialog[open] form.annotate'), 5000);
+              if (bd) {
+                await typeLabel('zz');
+                q('dialog[open] button.ok').click(); await sleep2(500);
+                res.an_refused = ((q('dialog[open] form.annotate [role=alert]') || {}).textContent || '');
+                res.an_still_open = !!q('dialog[open] form.annotate');
+                q('dialog[open] button.cancel').click();
+                await until('an_closed2', () => !q('dialog[open]'), 5000);
+              }
+              res.an_after_refusal = labelled();
+              key('z', { ctrlKey: true }); await sleep2(400);
+              res.an_undone = labelled() === '' && /No changes/.test(stat());
+            }
+          }
+        }
         // cut it twice and name the parts, add a landmark
         await goTo(1000); key('Insert'); await typeIn('il');
         await goTo(2500); key('Insert'); await typeIn('gatto');

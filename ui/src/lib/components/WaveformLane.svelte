@@ -51,7 +51,13 @@
 		selectionEnd = null,
 		windowSamples = 0,
 
-		onTrackWidth = (_px: number) => {}
+		onTrackWidth = (_px: number) => {},
+		spanReadout = null,
+		onPress = null,
+		onDrag = null,
+		onRelease = null,
+		onAbort = null,
+		onDouble = null
 	}: {
 		audioUrl: string;
 		timeline: TimelineState;
@@ -76,6 +82,14 @@
 		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
 		windowSamples?: number;
 		onTrackWidth?: (px: number) => void;
+		/** The length of the span being dragged, drawn over it (design 17); null when none is. */
+		spanReadout?: string | null;
+		/** The pointer, for dragging a span over the waveform (the page decides what it means). Each is given the track element. */
+		onPress?: ((e: PointerEvent, track: HTMLElement) => void) | null;
+		onDrag?: ((e: PointerEvent, track: HTMLElement) => void) | null;
+		onRelease?: ((e: PointerEvent, track: HTMLElement) => void) | null;
+		onAbort?: (() => void) | null;
+		onDouble?: ((e: MouseEvent, track: HTMLElement) => void) | null;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -164,6 +178,11 @@
 			if (hi > lo) {
 				g.fillStyle = c.accentSoft;
 				g.fillRect(sampleToX(timeline, lo), 0, spanToWidth(timeline, lo, hi), h);
+				if (spanReadout) {
+					g.fillStyle = c.text;
+					g.textBaseline = 'bottom';
+					g.fillText(spanReadout, Math.max(2, Math.min(sampleToX(timeline, lo) + 4, w - g.measureText(spanReadout).width - 4)), h - 4);
+				}
 			}
 		}
 
@@ -244,7 +263,7 @@
 	// Redraw on anything that changes the picture. themeKey is read for its
 	// dependency, not its value.
 	$effect(() => {
-		void [timeline, decoded, cursorSample, endSample, selectionStart, selectionEnd, windowSamples, themeKey, trackWidth, height];
+		void [timeline, decoded, cursorSample, endSample, selectionStart, selectionEnd, spanReadout, windowSamples, themeKey, trackWidth, height];
 		draw();
 	});
 
@@ -326,7 +345,17 @@
 
 <div class="lane" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>
-	<div class="track" data-timeline bind:clientWidth={trackWidth}>
+	<div
+		class="track"
+		data-timeline
+		bind:clientWidth={trackWidth}
+		onpointerdown={(e) => onPress?.(e, e.currentTarget)}
+		onpointermove={(e) => onDrag?.(e, e.currentTarget)}
+		onpointerup={(e) => onRelease?.(e, e.currentTarget)}
+		onpointercancel={() => onAbort?.()}
+		ondblclick={(e) => onDouble?.(e, e.currentTarget)}
+		role="presentation"
+	>
 		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>
@@ -367,6 +396,7 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
+		touch-action: pan-y;
 	}
 	canvas {
 		display: block;

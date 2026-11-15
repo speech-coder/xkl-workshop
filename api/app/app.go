@@ -126,6 +126,10 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		api.WithSchemasDir(filepath.Join(dir, brand.AppName, "schemas"))
 		api.WithSettingsFile(settingsFileFor(cfg, dir))
 	}
+	// the desktop keeps the page's workspace; the cloud does not (it has no folder of the person's, and one tree per user is the object store's)
+	if cfg.Workspaces != "" && !cfg.Objects.Cloud() {
+		api.WithWorkspaces(cfg.Workspaces)
+	}
 	if cfg.Objects.Enabled() {
 		objs, err := openObjectStore(ctx, cfg, getenv, log)
 		if err != nil {

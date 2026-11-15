@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { annotationSchemas, createAnnotation, editSchema, itemPath, ConflictError, frameIndexAt, sliceWindowFits, withLists, saveTiers, tiersFor, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
+import { getWorkspace, putWorkspace, annotationSchemas, createAnnotation, editSchema, itemPath, ConflictError, frameIndexAt, sliceWindowFits, withLists, saveTiers, tiersFor, spectralSlice, sliceKey, clearSliceCache, type TierSet } from './client';
 
 const RATE = 16000;
 const TOTAL = RATE * 6;
@@ -298,5 +298,42 @@ describe('editing a schema', () => {
 		expect(got.schemas[0].nests).toEqual([]);
 		expect(got.schemas[0].siblings).toEqual([]);
 		expect(got.problems).toEqual(['broken.yaml: ...']);
+	});
+});
+
+
+describe('the workspace', () => {
+	const reply = (status: number, body: unknown = {}) =>
+		vi.stubGlobal('fetch', vi.fn(async () => (status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }))));
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('is read as what the server kept, and whether it keeps one', async () => {
+		reply(200, { enabled: true, workspace: { name: 'W' } });
+		expect(await getWorkspace()).toEqual({ enabled: true, workspace: { name: 'W' } });
+		reply(200, { enabled: false, workspace: null });
+		expect(await getWorkspace()).toEqual({ enabled: false, workspace: null });
+	});
+	it('that cannot be read is a place that keeps one with nothing in it, so that the next save mends it', async () => {
+		reply(500, { error: 'the workspace could not be read' });
+		expect(await getWorkspace()).toEqual({ enabled: true, workspace: null });
+	});
+	it('that is not there at all (no route, no answer) is nothing kept', async () => {
+		reply(404);
+		expect(await getWorkspace()).toBeNull();
+		vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('down'))));
+		expect(await getWorkspace()).toBeNull();
+	});
+	it('is replaced with JSON, and a refusal because nothing is kept here is told from a failure', async () => {
+		reply(204);
+		expect(await putWorkspace('{}')).toEqual({ kept: true, refused: false });
+		const call = (fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0];
+		expect(call[1].method).toBe('PUT');
+		expect((call[1].headers as Record<string, string>)['Content-Type']).toBe('application/json');
+		reply(501);
+		expect(await putWorkspace('{}')).toEqual({ kept: false, refused: true });
+		reply(500);
+		expect(await putWorkspace('{}')).toEqual({ kept: false, refused: false });
+		vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('down'))));
+		expect(await putWorkspace('{}')).toEqual({ kept: false, refused: false });
 	});
 });

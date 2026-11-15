@@ -81,6 +81,7 @@ func run() error {
 
 	cfg := config.Default()
 	cfg.Corpus = filepath.Join(*data, "corpus")
+	cfg.Workspaces = filepath.Join(*data, "workspaces") // the page's workspace: its views, kept for the next start (design 15, §5.4)
 	cfg.Objects.Root = filepath.Join(*data, "objects")
 	cfg.Objects.Catalog = filepath.Join(*data, "catalog.db")
 	cfg.Objects.DevUser = "me" // the desktop has one user (design 02)
@@ -177,6 +178,13 @@ func run() error {
 	})
 	if *check != "" {
 		opts.JS = selfCheckScript
+		// the workspace check runs the window twice on one data folder (selfcheck_workspace.go)
+		switch os.Getenv("XKL_CHECK_MODE") {
+		case "ws_a":
+			opts.JS = workspaceSetupScript
+		case "ws_b":
+			opts.JS = workspaceVerifyScript
+		}
 		mux.Handle("POST /__check", checkReceiver(*check, func() { quit() }, &closedByGuard))
 		// The settings file as a person would edit it while the app runs (the page reads it again when it is focused).
 		mux.HandleFunc("POST /__check/settings", func(w http.ResponseWriter, r *http.Request) {

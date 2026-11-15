@@ -59,7 +59,7 @@
 |---|---|
 | **Corpus in local FS *or* S3 via the backend API** | Only the **local folder** is served by `api/corpus`. S3 exists as a standalone CLI library and as an off-by-default C++ client in `xkl-ws`. There is no storage interface in the orchestrator, no presigned upload (W16), and `xkl-ws` accepts only `file://` URIs. W10's "same layout is the S3 key layout" is a design property, not yet running code. |
 | **Arrow IPC payload to the client** | Arrow works **service ↔ orchestrator**, but the shipped SPA requests and parses **JSON** (`layers[].values`). `apache-arrow` is not a UI dependency. W13's orchestrator transcoding (JSON for scalars, binary for 2-D layers) is unbuilt. One Arrow response carries one layer, so a multi-layer request returns `406`. |
-| Remaining proposal scope | No SQLite or search index, no identity, no tier editing or ids (O1/W8 still open, so tiers are display-only), no SPA embedding in the Go binary, no desktop packaging (Wails, W51) or Caddy packaging. The relicense GPLv2 → MIT is still pending (W20). |
+| Remaining proposal scope | No SQLite or search index, no identity, no tier editing or ids (O1/W8 still open, so tiers are display-only), no SPA embedding in the Go binary, no desktop packaging (Wails, W51) or Caddy packaging. The relicense GPLv2 → MIT has landed (W20); the provenance of `pcode()`/`srsolv()` is still open. |
 
 ## Suggested next steps
 

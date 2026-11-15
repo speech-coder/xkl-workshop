@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import ViewCard from '$lib/components/ViewCard.svelte';
 	import ChoiceDialog from '$lib/components/ChoiceDialog.svelte';
@@ -7,6 +7,9 @@
 	import KeyHelp from '$lib/components/KeyHelp.svelte';
 	import { csvName, CSV_MIME, exportRows, toCsv } from '$lib/export/csv';
 	import { saveFile } from '$lib/export/save';
+	import { getWorkspace, putWorkspace } from '$lib/api/client';
+	import { fromNames } from '$lib/tracks/tracks';
+	import { columnsFromText, DEFAULT_NAME, fromWire, toWire, type Snapshot } from '$lib/workspace/snapshot';
 	import { AppContext } from '$lib/view/app.svelte';
 	import { ViewController } from '$lib/view/controller.svelte';
 	import { columnsFor, MAX_CARDS, nextActive, type Columns } from '$lib/view/cards';
@@ -32,9 +35,76 @@
 	// The views' effects outlive the page's own (they are in roots of their own): stop what is left when the page goes (a hot reload, a route change).
 	$effect(() => () => stops.forEach((stop) => stop()));
 
-	let cards = $state<ViewController[]>([makeView()]);
+	// The views are put back from the workspace once it and the list of recordings have been read; until then there are none to draw. With
+	// nothing kept (a first start, a browser, a workspace that cannot be read) it is the page as it always was: one view.
+	let cards = $state<ViewController[]>([]);
+	let restoring = $state(true);
 	let activeIndex = $state(0);
 	let columns = $state<Columns>('auto');
+	let workspaceName = DEFAULT_NAME;
+	/** The server keeps a workspace (the desktop's does). */
+	let kept = $state(false);
+	const asked = getWorkspace();
+	let restoreStarted = false;
+
+	async function putBack() {
+		const got = await asked;
+		kept = got?.enabled === true;
+		const snap: Snapshot | null = kept ? fromWire(got?.workspace) : null;
+		if (snap && snap.cards.length > 0) {
+			workspaceName = snap.name;
+			columns = columnsFromText(snap.columns);
+			const have = new Set(app.items.map((i) => i.id));
+			const made = snap.cards.map((c) => {
+				const v = makeView();
+				v.shown = fromNames(c.tracks);
+				v.tracksDefaulted = true; // the view's own choice is not the settings file's to replace
+				if (c.recording !== null && (app.itemsError || have.has(c.recording))) {
+					v.putBack(c);
+				} else if (c.recording !== null) {
+					// not in the folder any more: the view keeps its place, empty, and says which recording it was on
+					v.missing = c.recording;
+				}
+				return v;
+			});
+			cards = made;
+			activeIndex = snap.active;
+		} else {
+			cards = [makeView()];
+		}
+		restoring = false;
+	}
+	$effect(() => {
+		if (!restoreStarted && (app.itemsLoaded || app.itemsError)) {
+			restoreStarted = true;
+			untrack(() => void putBack());
+		}
+	});
+
+	/** What the workspace would be if it were kept now. */
+	let wire = $derived(restoring || !kept ? null : JSON.stringify(toWire(workspaceName, columns, activeIndex, cards.map((c) => c.cardState()))));
+	let keptWire = '';
+	const SETTLE_MS = 800;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	async function keep(json: string, keepalive = false) {
+		clearTimeout(retry);
+		const r = await putWorkspace(json, keepalive);
+		if (r.kept) keptWire = json;
+		else if (r.refused) kept = false;
+		// not kept, and not for want of a place to keep it (a full disk, a server that was restarting): again in a few seconds, even if
+		// nothing changes, so that the last state is not lost for want of one more change
+		else retry = setTimeout(() => wire !== null && wire !== keptWire && void keep(wire), 5000);
+	}
+	// kept when the state has settled (a short while after the last change), not on every move of the cursor
+	$effect(() => {
+		const json = wire;
+		if (json === null || json === keptWire) return;
+		const timer = setTimeout(() => void keep(json), SETTLE_MS);
+		return () => clearTimeout(timer);
+	});
+	app.flushWorkspace = async () => {
+		if (wire !== null && wire !== keptWire) await keep(wire);
+	};
 	let innerWidth = $state(1200);
 	let askCloseView = $state<ViewController | null>(null);
 
@@ -168,6 +238,7 @@
 		} else active?.onKeydown(e);
 	}}
 	onbeforeunload={warnBeforeLeaving}
+	onpagehide={() => wire !== null && wire !== keptWire && void keep(wire, true)}
 	onafterprint={endPrint}
 	onfocus={focusBack}
 	onresize={() => cards.forEach((c) => c.labelPopup && c.popupTick++)}
@@ -181,7 +252,7 @@
 		onTheme={app.setTheme}
 		bind:columns
 		showColumns={cards.length > 1}
-		canAdd={cards.length < MAX_CARDS}
+		canAdd={!restoring && cards.length < MAX_CARDS}
 		onAdd={addView}
 		onKeys={() => (app.helpOpen = true)}
 		maxViews={MAX_CARDS}

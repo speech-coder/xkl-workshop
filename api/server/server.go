@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/speech-coder/xkl-workshop/api/settings"
+	"github.com/speech-coder/xkl-workshop/api/workspace"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,8 @@ type Server struct {
 	schemaFile string
 	// schemasDir is the user's folder of annotation schemas (the ones edited, and the person's own); empty for none.
 	schemasDir string
+	// workspaces keeps the page's workspace (design 15, §5.4); nil keeps none.
+	workspaces *workspace.Store
 	// settingsFile is the user's preferences (settings.Load); empty for the defaults.
 	settingsFile string
 
@@ -71,6 +74,14 @@ func (s *Server) WithSettingsFile(path string) *Server {
 // WithSchemasDir names the user's folder of annotation schemas to make annotations from.
 func (s *Server) WithSchemasDir(dir string) *Server {
 	s.schemasDir = dir
+	return s
+}
+
+// WithWorkspaces names the folder the page's workspace is kept in.
+func (s *Server) WithWorkspaces(dir string) *Server {
+	if dir != "" {
+		s.workspaces = workspace.Open(dir)
+	}
 	return s
 }
 
@@ -157,6 +168,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/services", s.services)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("GET /api/workspace", s.getWorkspace)
+	mux.HandleFunc("PUT /api/workspace", s.putWorkspace)
 	mux.HandleFunc("GET /api/corpus", s.listCorpus)
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)

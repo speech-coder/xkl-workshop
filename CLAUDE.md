@@ -334,8 +334,8 @@ need: an unfiltered pull request response is several screens long.
   the first `go build` or `go mod download` with a one-command credential helper that asks
   the Windows `gh` for its token (`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper
   GIT_CONFIG_VALUE_0=<script that prints username= and password=>`).
-- **This repository is private** while incubating, and is released as MIT
-  alongside `xkl` and `xkl-ws` when the upstream relicense lands (W20).
+- **This repository is private** while incubating, but licensed **MIT** (`LICENSE`), like `xkl` and `xkl-ws`, since the
+  upstream relicense landed (W20). Cloud services are AGPL-3.0 (W49).
 - Node and bun are WSL-native; `npm` was installed separately because Ubuntu's
   `nodejs` package ships without it.
 - **The product is called mxklab (W47); the analysis engine is still xkl.** The
