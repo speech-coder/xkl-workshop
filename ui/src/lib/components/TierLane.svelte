@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
+	import { sampleToX, spanToWidth, xToSample, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
 	import { placeLabel, type Placement } from '../tiers/hoverplace';
@@ -77,6 +77,10 @@
 		canStepForward = true,
 		onStep = (_direction: number) => {},
 		onSelect = (_interval: Interval) => {},
+		onInsertAt = null,
+		onDeleteClick = null,
+		onProperties = null,
+		onBoundaryClick = null,
 		onZoom = (_interval: Interval) => {},
 		boundaries = [],
 		locked = false,
@@ -120,6 +124,14 @@
 		canStepForward?: boolean;
 		onStep?: (direction: number) => void;
 		onSelect?: (interval: Interval) => void;
+		/** The Insert tool is on in this lane (design 18): a click on an interval cuts it at the pointer, instead of selecting it, and a double-click does nothing more. */
+		onInsertAt?: ((sample: number) => void) | null;
+		/** The Delete tool is on in this lane: a click on an interval asks to delete it (after selecting it), and a double-click does nothing more. */
+		onDeleteClick?: ((interval: Interval) => void) | null;
+		/** The Adjust tool is on in this lane: a double-click on an interval opens its properties instead of zooming to it. */
+		onProperties?: ((interval: Interval) => void) | null;
+		/** The Delete tool is on in this lane: a click on a boundary asks about it, and a boundary is not dragged or nudged. */
+		onBoundaryClick?: ((boundary: Boundary) => void) | null;
 		/** A double-click on a label: zoom to that interval (timeline/focus.ts). */
 		onZoom?: (interval: Interval) => void;
 		/** The tier's boundaries that can be moved, by dragging or with the arrow keys (tiers/bounds.ts). */
@@ -371,6 +383,7 @@
 	});
 
 	function pressBoundary(event: PointerEvent, bd: Boundary) {
+		if (onBoundaryClick) return; // the Delete tool: a boundary is clicked, not taken hold of
 		if (event.button !== 0 || locked || editingId !== null) return;
 		event.preventDefault();
 		event.stopPropagation();
@@ -417,6 +430,15 @@
 			(event.currentTarget as HTMLElement).blur();
 			return;
 		}
+		if (onBoundaryClick) {
+			// the Delete tool: Enter or Space on a focused boundary asks, as a click does; the arrows do not move it
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				event.stopPropagation();
+				onBoundaryClick(bd);
+			}
+			return;
+		}
 		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
 		// These keys move the page's cursor and view; on a boundary they move the boundary.
 		event.preventDefault();
@@ -426,6 +448,27 @@
 		const alone = aloneKey(event);
 		const sample = nudgeSample(bd.sample, ms, timeline.sampleRate, roomWith(bd, alone));
 		if (sample !== bd.sample) onBoundaryMove(bd, sample, alone);
+	}
+
+	// Insert tool: the click cuts where the pointer is. The second click of a double-click is not another cut.
+	// A click that is not a pointer's (Enter or Space on the focused interval: detail 0, no place) selects, as without the tool. The
+	// interval clicked is the selected one first, so that Cut, Delete and Merge act on what was last clicked, whether or not the cut is made.
+	function insertClick(e: MouseEvent, iv: Interval) {
+		if (!trackEl || !onInsertAt) return;
+		if (e.detail === 0) return onSelect(iv);
+		if (e.detail > 1) return;
+		onSelect(iv);
+		onInsertAt(xToSample(timeline, e.clientX - trackEl.getBoundingClientRect().left));
+	}
+
+	// Delete tool: the interval clicked is the selected one, and asks. A click that is not a pointer's (detail 0) only selects. The click
+	// count is not used otherwise: the question is modal, so the second click of a double-click lands on it and not here, and a quick click
+	// on another interval after Cancel must ask, which a count (it does not reset when the target changes) would swallow.
+	function deleteClick(e: MouseEvent, iv: Interval) {
+		if (!onDeleteClick) return;
+		if (e.detail === 0) return onSelect(iv);
+		onSelect(iv);
+		onDeleteClick(iv);
 	}
 
 	function isActive(iv: Interval): boolean {
@@ -509,8 +552,8 @@
 					class:empty={iv.empty !== undefined}
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
-					onclick={() => onSelect(iv)}
-					ondblclick={() => onZoom(iv)}
+					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : onSelect(iv))}
+					ondblclick={() => (onProperties ? onProperties(iv) : !onInsertAt && !onDeleteClick && onZoom(iv))}
 					oncontextmenu={(e) => {
 						if (!onContext) return;
 						e.preventDefault();
@@ -557,7 +600,10 @@
 				onpointerup={releaseBoundary}
 				onpointercancel={() => setDrag(null)}
 				onkeydown={(e) => boundaryKey(e, bd)}
-				onclick={(e) => e.stopPropagation()}
+				onclick={(e) => {
+					e.stopPropagation();
+					if (onBoundaryClick) onBoundaryClick(bd);
+				}}
 				ondblclick={(e) => e.stopPropagation()}
 			>
 				{#if drag?.bd.id === bd.id}

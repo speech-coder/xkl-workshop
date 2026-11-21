@@ -915,3 +915,97 @@ describe('TierLane right-click', () => {
 	});
 });
 
+
+describe('TierLane with the Insert tool (design 18)', () => {
+	const ivs = [{ id: 'w', start_sample: 21000, end_sample: 22000, label: 'dark' }];
+	const click = (b: HTMLElement, x: number, detail = 1) => b.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, detail }));
+	it('cuts where the pointer is instead of selecting, and a second click of a double-click is not another cut', () => {
+		const at: number[] = [];
+		const sel: string[] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: (n: number) => at.push(n), onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		click(b, 130);
+		click(b, 130, 2);
+		expect(at).toEqual([20000 + 130 * 10]);
+		expect(sel).toEqual(['w']); // what was clicked is the selection, cut or not, so Cut, Delete and Merge act on it
+	});
+	it('selects, and does not cut, on a click that is not a pointer\'s (Enter or Space on the focused interval)', () => {
+		const at: number[] = [];
+		const sel: string[] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: (n: number) => at.push(n), onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		click(b, 0, 0);
+		expect(at).toEqual([]);
+		expect(sel).toEqual(['w']);
+	});
+	it('does not zoom on a double-click, as it does without the tool', () => {
+		const zoomed1: string[] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onZoom: (iv: { id: string }) => zoomed1.push(iv.id) });
+		b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(zoomed1).toEqual([]);
+		document.body.innerHTML = '';
+		const [c] = lane(zoomed, ivs, { onZoom: (iv: { id: string }) => zoomed1.push(iv.id) });
+		c.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(zoomed1).toEqual(['w']);
+	});
+	it('selects as before when the tool is not on', () => {
+		const sel: string[] = [];
+		const [b] = lane(zoomed, ivs, { onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		click(b, 130);
+		expect(sel).toEqual(['w']);
+	});
+});
+
+describe('TierLane with the Delete tool (design 18)', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
+	];
+	const bds = [{ id: 'b1', bound: 1, sample: 22000, lo: 21001, hi: 22999, label: 'dark and suit' }];
+	const click = (el: HTMLElement, detail = 1) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+	const handle = () => document.querySelector<HTMLElement>('.boundary')!;
+	it('selects the interval clicked and then asks to delete it; nothing zooms on a double-click, and a quick click on another interval still asks', () => {
+		const calls: string[] = [];
+		const [a] = lane(zoomed, ivs, { onDeleteClick: (iv: { id: string }) => calls.push('ask ' + iv.id), onSelect: (iv: { id: string }) => calls.push('select ' + iv.id), onZoom: () => calls.push('zoom') });
+		const b = document.querySelectorAll<HTMLElement>('button.interval')[1];
+		click(a);
+		click(b, 2); // the browser's click count does not reset when the target changes: this is another interval
+		a.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(calls).toEqual(['select a', 'ask a', 'select b', 'ask b']);
+	});
+	it('only selects on a click that is not a pointer\'s (Enter or Space on the interval)', () => {
+		const calls: string[] = [];
+		const [a] = lane(zoomed, ivs, { onDeleteClick: () => calls.push('ask'), onSelect: () => calls.push('select') });
+		click(a, 0);
+		expect(calls).toEqual(['select']);
+	});
+	it('asks about a boundary that is clicked, and about one that has the focus when Enter or Space is pressed, and does not take hold of it', () => {
+		const asked: number[] = [];
+		const moves: number[] = [];
+		lane(zoomed, ivs, { boundaries: bds, onBoundaryClick: (b: { bound: number }) => asked.push(b.bound), onBoundaryMove: (_: unknown, n: number) => moves.push(n) });
+		const h = handle();
+		h.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 200, button: 0, pointerId: 1 }));
+		h.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 260, pointerId: 1 }));
+		h.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 260, pointerId: 1 }));
+		click(h);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect(moves).toEqual([]);
+		expect(asked).toEqual([1, 1, 1]);
+	});
+	it('moves a boundary by its handle as before when the tool is not on', () => {
+		const moves: number[] = [];
+		lane(zoomed, ivs, { boundaries: bds, onBoundaryMove: (_: unknown, n: number) => moves.push(n) });
+		handle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect(moves).toHaveLength(1);
+	});
+});
+
+describe('TierLane with the Adjust tool (design 18)', () => {
+	const ivs = [{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' }];
+	it('opens the properties of the interval on a double-click instead of zooming to it', () => {
+		const calls: string[] = [];
+		const [a] = lane(zoomed, ivs, { onProperties: (iv: { id: string }) => calls.push('props ' + iv.id), onZoom: () => calls.push('zoom') });
+		a.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(calls).toEqual(['props a']);
+	});
+});

@@ -387,7 +387,7 @@ export const BINDINGS: Binding[] = [
 	},
 	{ group: 'Select', keys: ['^'], display: '^', action: 'Select the whole file' },
 	{ group: 'Select', keys: ['1', '2'], display: '1 / 2', action: 'Move cursor to start / end of region' },
-	{ group: 'Audio', keys: ['p'], display: 'p', action: 'Play the selected region w\u2192e' },
+	{ group: 'Audio', keys: ['p'], display: 'p', action: 'Play the selected label, or the region w\u2192e' },
 	{ group: 'Audio', keys: ['P'], display: 'P', action: 'Play the whole file' },
 	{ group: 'Audio', keys: ['0'], display: '0', action: 'Stop playback' },
 	{ group: 'Audio', keys: [' '], display: 'Space', action: 'Play / pause' },
@@ -449,6 +449,12 @@ export const BINDINGS: Binding[] = [
 	{
 		group: 'Annotation',
 		keys: [],
+		display: 'a',
+		action: 'Annotate the region w\u2192e: opens the dialog (Edit mode)'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
 		display: 'Insert',
 		action: 'Add a landmark, or split the interval, at the cursor'
 	},
@@ -481,6 +487,12 @@ export const BINDINGS: Binding[] = [
 		keys: [],
 		display: 'Ctrl+F',
 		action: 'Find in the labels (Enter: next, Esc: close)'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Alt+S / Alt+I / Alt+A / Alt+D',
+		action: 'Choose the Select / Insert / Adjust / Delete tool (Edit mode); Esc goes back to Select'
 	},
 	{
 		group: 'Annotation',

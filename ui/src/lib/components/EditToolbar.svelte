@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon, { type IconName } from './Icon.svelte';
 	import type { Tool } from '../tiers/toolbar';
+	import { TOOL_IDS, type ToolId } from '../tiers/tools';
 	import { TOOL_KEYS, type ToolKey } from '../tiers/toolkeys';
 
 	/**
@@ -23,6 +24,8 @@
 		canUndo,
 		canRedo,
 		tools,
+		palette = null,
+		activeTool = 'select',
 		dirty,
 		editCount,
 		saveNote = null,
@@ -40,13 +43,12 @@
 		onMode = (_: boolean) => {},
 		onUndo = () => {},
 		onRedo = () => {},
+		onTool = (_: ToolId) => {},
 		onLabel = () => {},
-		onInsert = () => {},
 		onMerge = () => {},
 		onCut = () => {},
 		onCopy = () => {},
 		onPaste = () => {},
-		onDelete = () => {},
 		onFind = () => {},
 		onNew = () => {},
 		onNesting = () => {},
@@ -61,7 +63,11 @@
 		saving?: boolean;
 		canUndo: boolean;
 		canRedo: boolean;
-		tools: { label: Tool; insert: Tool; merge: Tool; cut: Tool; copy: Tool; paste: Tool; del: Tool };
+		/** The editing tools (design 18): each on or dimmed with its reason; null: no palette (the page has none to offer). */
+		palette?: Record<ToolId, Tool> | null;
+		/** The tool chosen, which a click and the Alt keys change. */
+		activeTool?: ToolId;
+		tools: { label: Tool; merge: Tool; cut: Tool; copy: Tool; paste: Tool };
 		dirty: boolean;
 		editCount: number;
 		/** The last thing that happened, and whether it went wrong. */
@@ -87,13 +93,12 @@
 		onMode?: (edit: boolean) => void;
 		onUndo?: () => void;
 		onRedo?: () => void;
+		onTool?: (id: ToolId) => void;
 		onLabel?: () => void;
-		onInsert?: () => void;
 		onMerge?: () => void;
 		onCut?: () => void;
 		onCopy?: () => void;
 		onPaste?: () => void;
-		onDelete?: () => void;
 		onFind?: () => void;
 		/** Open the form that makes another annotation of the recording. */
 		onNew?: () => void;
@@ -104,6 +109,9 @@
 	} = $props();
 
 	const K = TOOL_KEYS;
+	const TOOL_NAMES: Record<ToolId, string> = { select: 'Select', insert: 'Insert', adjust: 'Adjust', delete: 'Delete' };
+	const TOOL_ICON: Record<ToolId, IconName> = { select: 'pointer', insert: 'plus', adjust: 'adjust', delete: 'trash' };
+	const TOOL_KEY: Record<ToolId, ToolKey> = { select: 'toolSelect', insert: 'toolInsert', adjust: 'toolAdjust', delete: 'toolDelete' };
 	// what a command that waits for a save says: one sentence, so the commands cannot drift apart
 	const WAIT_SAVING = 'Wait: the edits are being saved';
 	const MAX_LISTED = 8;
@@ -246,17 +254,29 @@
 				{@render tool('undo', 'undo', 'Undo', undoOn, history(canUndo, 'Undo', K.undo), onUndo)}
 				{@render tool('redo', 'redo', 'Redo', redoOn, history(canRedo, 'Redo', K.redo), onRedo)}
 			</span>
+			{#if palette}
+				<span class="group tools" role="radiogroup" aria-label="Editing tool">
+					{#each TOOL_IDS as id (id)}
+						{@const t = palette[id]}
+						{@const chosen = activeTool === id}
+						<button
+							type="button"
+							class="xk-button tbtn palette"
+							class:danger={id === 'delete' && t.enabled}
+							role="radio"
+							aria-checked={chosen}
+							aria-disabled={t.enabled ? undefined : 'true'}
+							aria-label="{TOOL_NAMES[id]} tool"
+							data-palette={id}
+							title={`${t.title} (${K[TOOL_KEY[id]]})`}
+							onclick={() => run(t.enabled && !chosen, () => onTool(id))}
+						>
+							<Icon name={TOOL_ICON[id]} /><span class="words"> {TOOL_NAMES[id]}</span>
+						</button>
+					{/each}
+				</span>
+			{/if}
 			<span class="group" role="group" aria-label="Create">
-				<button
-					type="button"
-					class="xk-button tbtn insert"
-					data-tool="insert"
-					aria-disabled={on(tools.insert) ? undefined : 'true'}
-					title={why(tools.insert)}
-					onclick={() => run(on(tools.insert), onInsert)}
-				>
-					<Icon name="plus" /> Insert
-				</button>
 				{@render tool('merge', 'merge', 'Merge', on(tools.merge), why(tools.merge), onMerge)}
 				{@render tool('label', 'tag', 'Label', on(tools.label), why(tools.label), onLabel)}
 			</span>
@@ -264,9 +284,6 @@
 				{@render tool('cut', 'cut', 'Cut', on(tools.cut), why(tools.cut), onCut)}
 				{@render tool('copy', 'copy', 'Copy', on(tools.copy, false), why(tools.copy, false), onCopy)}
 				{@render tool('paste', 'paste', 'Paste', on(tools.paste), why(tools.paste), onPaste)}
-			</span>
-			<span class="group wide" role="group" aria-label="Remove">
-				{@render tool('delete', 'trash', 'Delete', on(tools.del), why(tools.del), onDelete, true)}
 			</span>
 			<span class="more" role="group" aria-label="More">
 				<button
@@ -276,14 +293,14 @@
 					aria-label="More commands"
 					aria-haspopup="menu"
 					aria-expanded={open === 'more'}
-					title="Cut, copy, paste and delete"
+					title="Cut, copy and paste"
 					onclick={() => (open = open === 'more' ? null : 'more')}
 				>
 					<Icon name="more" />
 				</button>
 				{#if open === 'more'}
-					<div class="xk-menu popup" role="menu" aria-label="Cut, copy, paste, delete" data-popup-body="more" onkeydown={menuKey} tabindex="-1">
-						{#each [['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste], ['delete', 'trash', 'Delete', tools.del, true, onDelete]] as const as [id, icon, label, t, waits, go] (id)}
+					<div class="xk-menu popup" role="menu" aria-label="Cut, copy, paste" data-popup-body="more" onkeydown={menuKey} tabindex="-1">
+						{#each [['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste]] as const as [id, icon, label, t, waits, go] (id)}
 							<button
 								type="button"
 								role="menuitem"
@@ -364,7 +381,7 @@
 	<div class="strip">
 		<div class="status" role="status" class:failed>
 			{#if editMode && laneName}
-				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong></span>
+				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}</span>
 			{/if}
 			<span class="state" class:dirty class:failed>
 				<span class="dot" aria-hidden="true"></span>
@@ -523,16 +540,14 @@
 		border-color: var(--border);
 		background: transparent;
 	}
-	.tbtn[aria-pressed='true'] {
+	.tbtn[aria-pressed='true'],
+	.tbtn[aria-checked='true'] {
 		border-color: var(--accent);
 		background: var(--accent-soft);
 		color: var(--accent-text);
 	}
 	.tbtn.danger {
 		color: var(--danger);
-	}
-	.tbtn.insert {
-		font-weight: 600;
 	}
 	.badge {
 		min-width: 1.2em;
@@ -598,6 +613,12 @@
 		gap: 0.3rem 0.9rem;
 		min-width: 0;
 		flex: 1;
+	}
+	.toolchip {
+		font-weight: 600;
+	}
+	.toolchip[data-tool-chip='delete'] {
+		color: var(--danger);
 	}
 	.lane {
 		display: inline-flex;
@@ -731,6 +752,7 @@
 			display: inline-flex;
 		}
 		.chip .words,
+		.palette .words,
 		.new .words {
 			display: none;
 		}

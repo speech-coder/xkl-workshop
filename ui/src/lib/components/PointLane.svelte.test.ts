@@ -154,6 +154,18 @@ describe('PointLane editing', () => {
 		expect(chosen).toBe(0);
 	});
 
+	it('shows the handle of the selected landmark but does not let it be dragged or nudged when it is locked (the Delete tool)', () => {
+		const log = edit({ dragLocked: true });
+		const h = handle()!;
+		expect(h).not.toBeNull();
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 230);
+		ptr(h, 'pointerup', 230);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		flushSync();
+		expect(log.moves).toEqual([]);
+	});
+
 	it('reports where the landmark is while it is held, and null when it is let go or dropped', () => {
 		const held: (number | null)[] = [];
 		const log = edit({ onPointDrag: (s: number | null) => held.push(s) });
@@ -376,5 +388,111 @@ describe('PointLane right-click', () => {
 	it('leaves the click to the page when there is no one to ask', () => {
 		const v = withContext(null);
 		expect(v.right(200)).toBe(false);
+	});
+});
+
+describe('PointLane with the Adjust tool (design 18)', () => {
+	// every landmark has a handle: 0.25 s (x = 200) may go between x = 100 and 350, 0.75 s (x = 600) between 400 and 700 (20 samples a pixel)
+	const hs = [
+		{ index: 1, sample: 4000, text: 'V', lo: 2000, hi: 7000 },
+		{ index: 2, sample: 12000, text: 'Sc', lo: 8000, hi: 14000 }
+	];
+	const log = { selected: [] as number[], moved: [] as [number, number][], doubled: [] as number[] };
+	function adjust(extra: Record<string, unknown> = {}) {
+		log.selected = [];
+		log.moved = [];
+		log.doubled = [];
+		mounted.push(
+			mount(PointLane, {
+				target: document.body,
+				props: {
+					name: 'LM', points, timeline: view, width: 800, editState: 'editing', handles: hs,
+					onSelect: (s: number) => log.selected.push(s),
+					onPointMoveAt: (i: number, s: number) => log.moved.push([i, s]),
+					onDouble: (s: number) => log.doubled.push(s),
+					...extra
+				}
+			})
+		);
+		flushSync();
+		const track = document.querySelector<HTMLElement>('.track')!;
+		vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 40, width: 800, height: 40, x: 0, y: 0, toJSON() {} });
+	}
+	const handles = () => [...document.querySelectorAll<HTMLElement>('.handle')];
+	const ptr = (el: Element, type: string, x: number) => {
+		el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0, pointerId: 1 }));
+		flushSync();
+	};
+
+	it('puts a handle on every landmark, where it is', () => {
+		adjust();
+		expect(handles().map((h) => h.style.left)).toEqual(['200px', '600px']);
+		expect(handles().map((h) => h.getAttribute('aria-label'))).toEqual(['Landmark V', 'Landmark Sc']);
+	});
+	it('selects the landmark pressed and moves that one, wherever the pointer is let go within its room', () => {
+		adjust();
+		const h = handles()[1];
+		ptr(h, 'pointerdown', 600);
+		ptr(h, 'pointermove', 650);
+		expect(h.querySelector('.drag-time')).not.toBeNull();
+		ptr(h, 'pointerup', 650);
+		expect(log.selected).toEqual([12000]);
+		expect(log.moved).toEqual([[2, 13000]]);
+	});
+	it('keeps the landmark in its room, and does nothing for a press let go where it was', () => {
+		adjust();
+		const h = handles()[0];
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 900);
+		ptr(h, 'pointerup', 900);
+		expect(log.moved).toEqual([[1, 7000]]);
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointerup', 200);
+		expect(log.moved).toEqual([[1, 7000]]);
+	});
+	it('nudges the focused handle with the arrows, 1 ms and 10 ms with Shift', () => {
+		adjust();
+		const h = handles()[0];
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true }));
+		expect(log.moved).toEqual([[1, 4016], [1, 3840]]);
+	});
+	it('reports a double-click on a handle, or on the landmark, instead of zooming', () => {
+		const zoomed: number[] = [];
+		adjust({ onZoom: (s: number) => zoomed.push(s) });
+		handles()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		const canvas = document.querySelector('canvas')!;
+		vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 40, width: 800, height: 40, x: 0, y: 0, toJSON() {} });
+		canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 601 }));
+		expect(log.doubled).toEqual([4000, 12000]);
+		expect(zoomed).toEqual([]);
+	});
+	it('opens the properties with Enter on a focused handle, selecting that landmark first', () => {
+		adjust();
+		handles()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+		expect(log.selected).toEqual([12000]);
+		expect(log.doubled).toEqual([12000]);
+	});
+	it('snaps to where the cursor was when the handle was pressed, not to the landmark that the press then seeks to', () => {
+		// the page's onSelect seeks to the landmark: the cursor prop follows it, as it does on the page
+		const props = $state({ name: 'LM', points, timeline: view, width: 800, editState: 'editing' as const, handles: hs, cursorSample: 4100 as number | null, onSelect: (s: number) => void (props.cursorSample = s), onPointMoveAt: (i: number, s: number) => void log.moved.push([i, s]) });
+		log.moved = [];
+		mounted.push(mount(PointLane, { target: document.body, props }));
+		flushSync();
+		vi.spyOn(document.querySelector<HTMLElement>('.track')!, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 40, width: 800, height: 40, x: 0, y: 0, toJSON() {} });
+		const h = handles()[0];
+		ptr(h, 'pointerdown', 200); // 4000 samples; the cursor was at 4100
+		ptr(h, 'pointermove', 204); // 4080: within 6 px of where the cursor was
+		ptr(h, 'pointerup', 204);
+		expect(log.moved).toEqual([[1, 4100]]);
+	});
+	it('does not move a handle that is locked', () => {
+		adjust({ dragLocked: true });
+		const h = handles()[0];
+		ptr(h, 'pointerdown', 200);
+		ptr(h, 'pointermove', 250);
+		ptr(h, 'pointerup', 250);
+		h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect(log.moved).toEqual([]);
 	});
 });

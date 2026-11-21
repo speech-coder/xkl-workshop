@@ -445,6 +445,20 @@ const selfCheckScript = `
               res.an_after_refusal = labelled();
               key('z', { ctrlKey: true }); await sleep2(400);
               res.an_undone = labelled() === '' && /No changes/.test(stat());
+              // the keyboard: w and e set the region, a opens the dialog on it, Cancel leaves it so that a opens it again
+              await goTo(400); key('w'); await goTo(900); key('e'); await sleep2(200);
+              key('a');
+              const kd = await until('an_key_dialog', () => q('dialog[open] form.annotate'), 5000);
+              if (kd) {
+                res.an_key_times = [parseFloat(q('dialog[open] input.begin').value), parseFloat(q('dialog[open] input.end').value)];
+                q('dialog[open] button.cancel').click();
+                await until('an_key_closed', () => !q('dialog[open]'), 5000);
+                key('a');
+                res.an_key_again = !!(await until('an_key_dialog2', () => q('dialog[open] form.annotate'), 5000));
+                if (q('dialog[open] button.cancel')) q('dialog[open] button.cancel').click();
+                await until('an_key_closed2', () => !q('dialog[open]'), 5000);
+              }
+              res.an_key_opened = !!kd;
             }
           }
         }
@@ -1546,7 +1560,7 @@ const selfCheckScript = `
       const target = labelled().find(b => width(b) > 200);
       const tl = left(target), tw = width(target), tname = target.textContent.trim();
       target.click(); await sleep(300);
-      res.cx_button = !!btn('Cut') && !isOff(btn('Cut')) && !!btn('Insert') && !btn('Add') && !btn('Split') && !btn('Add landmark');
+      res.cx_button = !!btn('Cut') && !isOff(btn('Cut')) && !!btn('Insert tool') && !btn('Add') && !btn('Split') && !btn('Add landmark');
       key('x', { ctrlKey: true }); await sleep(500);
       res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5) && !isOff(btn('Paste'));
       // pasted back into the stretch it left
@@ -1601,22 +1615,27 @@ const selfCheckScript = `
       res.tb_groups = groups.join(' | ');
       const order = Array.from(document.querySelectorAll('.toolbar .bar button')).map(b => tbName(b).replace(/ ?\d+$/, '').replace(/ Ctrl S$/, '').replace(/^Saved$/, 'Save'));
       res.tb_order = order.join(',');
+      // the tool palette (design 18): four tools in order, Select chosen and the status line saying so; the others dimmed with the step that builds them
+      const radios = Array.from(document.querySelectorAll('.toolbar .bar [role=radiogroup][aria-label="Editing tool"] [role=radio]'));
+      res.tb_palette = radios.map(r => r.getAttribute('aria-label') + ':' + r.getAttribute('aria-checked') + ':' + (r.getAttribute('aria-disabled') === 'true' ? 'dim' : 'on')).join(',');
+      res.tb_palette_chip = !!q('.toolbar .status [data-tool-chip=select]');
       // in the landmark lane being edited, with the landmark the cut check above left selected (a handle on it says so)
       res.tb_landmark_selected = !!q('.pointlane[data-tier=LM] .handle');
       if (!(isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''))) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
-      res.tb_lm_insert = !isOff(btn('Insert')) && /landmark at the cursor, in LM/.test(btn('Insert').title);
+      res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM to add a landmark there/.test(btn('Insert tool').title);
       res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lanes/.test(btn('Merge').title);
-      res.tb_lm_delete = !isOff(btn('Delete')) && /landmark/.test(btn('Delete').title) && /LM/.test(btn('Delete').title);
-      btn('Delete').click();
+      res.tb_lm_delete = !isOff(btn('Delete tool')) && /click a label, a boundary or a landmark/.test(btn('Delete tool').title);
+      // the Delete key asks for the selected landmark, naming it and its lane (the Delete tool is checked below)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
       await until('tb_dialog', () => !!q('dialog[open]'), 3000);
       res.tb_delete_title = (q('dialog[open] h2') || {}).textContent;
       q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
       // in the interval lane being edited, the selection still in the landmark lane
       lane('ipa').querySelector('.name').click(); await sleep3(300);
-      res.tb_iv_insert = /cut the interval under the cursor in two, in ipa/.test(btn('Insert').title);
+      res.tb_iv_insert = /click in ipa to cut the interval there in two/.test(btn('Insert tool').title);
       // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
       res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval first/.test(btn('Merge').title);
-      res.tb_other_lane_off = isOff(btn('Delete')) && /click that lane's name/.test(btn('Delete').title) && isOff(btn('Cut'));
+      res.tb_other_lane_off = isOff(btn('Cut')) && /click that lane's name/.test(btn('Cut').title);
       // back to the landmark lane, as the next check expects
       q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
       // viewing: the editing tools are not there, and a line says that it is read-only and how to edit
@@ -1624,6 +1643,82 @@ const selfCheckScript = `
       res.tb_view_off = !q('.toolbar [data-tool=insert]') && !q('.toolbar [data-tool=cut]') && !q('.toolbar [data-tool=delete]') && /Switch to Edit/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.find');
       toggleMode(); await sleep3(300);
       res.tb_back_editing = (isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''));
+      // the Insert tool (design 18): chosen by its button, a click on an interval of the lane being edited cuts it where the pointer is and
+      // asks for the name at once; Escape cuts nothing; a click on the waveform only moves the cursor; Escape goes back to Select
+      {
+        const radios = Array.from(document.querySelectorAll('.toolbar .bar [role=radiogroup][aria-label="Editing tool"] [role=radio]'));
+        const ipa = () => lane('ipa');
+        if (!/Lane\s+ipa/.test((q('.toolbar .status') || {}).textContent || '')) { const nm = ipa().querySelector('.name button.tier-name'); if (nm) nm.click(); await sleep3(300); }
+        const boxes = () => ipa().querySelectorAll('button.interval').length;
+        const n0 = boxes();
+        radios[1].click(); await sleep3(200);
+        res.tb_insert_chosen = radios[1].getAttribute('aria-checked') === 'true' && !!q('.toolbar .status [data-tool-chip=insert]');
+        const iv = Array.from(ipa().querySelectorAll('button.interval')).find(b => b.getBoundingClientRect().width > 60);
+        const r = iv.getBoundingClientRect();
+        iv.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + 5, detail: 1 }));
+        await sleep3(400);
+        const dlg = q('[role=dialog][aria-label^="New"]');
+        res.tb_insert_click_cuts = boxes() === n0 + 1 && !!dlg;
+        if (dlg) dlg.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await sleep3(400);
+        res.tb_insert_escape_cuts_nothing = boxes() === n0 && !q('[role=dialog][aria-label^="New"]');
+        const wf = q('[data-timeline]');
+        const wr = wf.getBoundingClientRect();
+        const c0 = (document.querySelector('.cursor') || {}).style ? (document.querySelector('.cursor') || {}).style.left : '';
+        wf.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: wr.left + wr.width * 0.3, clientY: wr.top + 5, detail: 1 }));
+        await sleep3(300);
+        res.tb_insert_waveform_click_no_cut = boxes() === n0;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep3(200);
+        res.tb_insert_escape_to_select = radios[0].getAttribute('aria-checked') === 'true';
+        // the Delete tool: a click on a labelled interval asks, with the merges as other answers and Cancel changing nothing; a click on a
+        // boundary asks about the two intervals; the tool stays on until another is chosen
+        radios[3].click(); await sleep3(200);
+        const unsaved0 = (q('.toolbar .status') || {}).textContent;
+        const lab = Array.from(ipa().querySelectorAll('button.interval:not(.empty)')).filter(b => b.getBoundingClientRect().width > 40 && b.textContent.trim() !== '')[2]; // one with a neighbour on each side
+        const lr = lab.getBoundingClientRect();
+        lab.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: lr.left + lr.width / 2, clientY: lr.top + 5, detail: 1 }));
+        await until('del_dialog', () => !!q('dialog[open]'), 3000);
+        const choices = Array.from(document.querySelectorAll('dialog[open] [data-choice]')).map(b => b.getAttribute('data-choice'));
+        res.tb_delete_tool_asks = !!q('dialog[open]') && /^Delete/.test((q('dialog[open] h2') || {}).textContent || '') && choices.includes('mergeBefore') && choices.includes('mergeAfter') && choices.includes('here');
+        q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
+        const hb = ipa().querySelector('.boundary:not(.passive)');
+        hb.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        await until('del_boundary', () => !!q('dialog[open]'), 3000);
+        res.tb_delete_tool_boundary = /^Merge/.test((q('dialog[open] h2') || {}).textContent || '');
+        q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
+        res.tb_delete_tool_nothing_changed = (q('.toolbar .status') || {}).textContent === unsaved0 && boxes() === n0;
+        res.tb_delete_tool_stays = radios[3].getAttribute('aria-checked') === 'true';
+        // the Adjust tool: every landmark of the landmark lane has a handle; a double-click on an interval opens its properties (label and times),
+        // OK changes the label as one step and Undo puts it back; Cancel changes nothing; the tool stays until another is chosen
+        // choosing a lane puts the tool back on Select, so the lane first and then the tool
+        q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
+        radios[2].click(); await sleep3(200);
+        res.tb_adjust_all_handles = document.querySelectorAll('.pointlane[data-tier=LM] .handle').length >= 2;
+        ipa().querySelector('.name').click(); await sleep3(300);
+        radios[2].click(); await sleep3(200);
+        res.tb_adjust_chosen = radios[2].getAttribute('aria-checked') === 'true' && !!q('.toolbar .status [data-tool-chip=adjust]');
+        const adj0 = (q('.toolbar .status') || {}).textContent;
+        const ivs = Array.from(ipa().querySelectorAll('button.interval:not(.empty)')).filter(b => b.getBoundingClientRect().width > 40 && b.textContent.trim() !== '');
+        const target = ivs[2];
+        const before = target.textContent.trim();
+        const tr = target.getBoundingClientRect();
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 1 }));
+        await sleep3(200);
+        target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
+        await until('props_dialog', () => !!q('dialog[open] form.properties'), 3000);
+        res.tb_adjust_dialog = /^Label in ipa/.test((q('dialog[open] h2') || {}).textContent || '') && q('dialog[open] input.label').value === before;
+        q('dialog[open] button.cancel').click(); await sleep3(300);
+        res.tb_adjust_cancel_nothing = (q('.toolbar .status') || {}).textContent === adj0;
+        target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
+        await until('props_dialog2', () => !!q('dialog[open] form.properties'), 3000);
+        const lf = q('dialog[open] input.label'); lf.value = 'ZZ'; lf.dispatchEvent(new Event('input', { bubbles: true })); await sleep3(100);
+        q('dialog[open] button.ok').click(); await sleep3(400);
+        res.tb_adjust_ok_changes = !q('dialog[open]') && Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ') && (q('.toolbar .status') || {}).textContent !== adj0;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); await sleep3(400);
+        res.tb_adjust_one_undo = (q('.toolbar .status') || {}).textContent === adj0 && !Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ');
+        res.tb_adjust_stays = radios[2].getAttribute('aria-checked') === 'true';
+        radios[0].click(); await sleep3(200);
+      }
       if (!wasEditing) { toggleMode(); await sleep3(300); }
     }
     // Cutting an interval: Insert in an interval lane being edited, at the cursor, cuts the interval under it in two. The
@@ -1731,7 +1826,7 @@ const selfCheckScript = `
       if (!isEditing()) toggleMode();
       await sleep(300);
       const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => tbName(b) === t);
-      res.merge_buttons = !!btn('Insert') && !!btn('Merge') && !btn('Split') && !btn('Add') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
+      res.merge_buttons = !!btn('Insert tool') && !!btn('Merge') && !btn('Split') && !btn('Add') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
       const base = unsaved(), before = all().length;
       const [a, b] = all(); const ta = a.textContent.trim(), tb = b.textContent.trim();
       a.click(); await sleep(300);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canUndo, liveBoundaries, liveIntervals, noEdits, setLabel, splitInterval, undo, type Edits, type FileTier, type Ref } from './edits';
-import { mergedLabel, mergeIntervals, needsChoice, pairAfter } from './merge';
+import { mergedLabel, mergeIntervals, needsChoice, pairAfter, pairAt, pairBefore } from './merge';
 import { tiersToSave } from './document';
 
 const src = 'a_LEXI.TextGrid';
@@ -87,5 +87,26 @@ describe('mergeIntervals', () => {
 	it('changes only this lane\'s numbers: the saved edits name this tier\'s intervals', () => {
 		const e = mergeIntervals(noEdits(), src, tier, 1, 'join')!;
 		expect(tiersToSave(e, src, [tier], [], 1000).map((x) => x.item)).toEqual([1]);
+	});
+});
+
+describe('pairBefore and pairAt', () => {
+	const e = noEdits();
+	it('pairBefore gives the interval before as the first of the pair, and none for the first interval', () => {
+		const p = pairBefore(e, src, tier, 2); // the intervals are numbered from 1
+		expect(p?.first.text).toBe('a');
+		expect(p?.second.text).toBe('b');
+		expect(pairBefore(e, src, tier, 1)).toBeNull();
+	});
+	it('pairAt finds the two intervals a boundary divides, by the sample it is drawn at, and none where there is none', () => {
+		expect(pairAt(e, src, tier, 16000, 16000)?.first.text).toBe('a');
+		expect(pairAt(e, src, tier, 32000, 16000)?.second.text).toBe('');
+		expect(pairAt(e, src, tier, 24000, 16000)).toBeNull();
+		expect(pairAt(e, src, tier, 0, 16000)).toBeNull(); // the start of the lane divides nothing
+	});
+	it('pairAt agrees with the rounding that draws a boundary: a boundary half a sample off a whole one is where Math.round puts it', () => {
+		const t: FileTier = { item: 1, intervals: [{ t0_s: 0, t1_s: 100.5 / 16000, text: 'x' }, { t0_s: 100.5 / 16000, t1_s: 1, text: 'y' }] };
+		const drawn = Math.round((100.5 / 16000) * 16000);
+		expect(pairAt(noEdits(), src, t, drawn, 16000)?.first.text).toBe('x');
 	});
 });

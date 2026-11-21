@@ -15,6 +15,10 @@ export const TOOL_KEYS = {
 	delete: 'Delete',
 	find: 'Ctrl+F',
 	nesting: 'F8',
-	save: 'Ctrl+S'
+	save: 'Ctrl+S',
+	toolSelect: 'Alt+S',
+	toolInsert: 'Alt+I',
+	toolAdjust: 'Alt+A',
+	toolDelete: 'Alt+D'
 } as const;
 export type ToolKey = keyof typeof TOOL_KEYS;

@@ -19,7 +19,7 @@ const base = () => ({
 	editMode: true,
 	canUndo: true,
 	canRedo: false,
-	tools: { label: no('Select an interval or a landmark first'), insert: ok('Insert a landmark (Insert)'), merge: no('Select an interval first'), cut: no('Select something first'), copy: ok('Copy it (Ctrl+C)'), paste: no('Nothing copied yet'), del: no('Select something first') },
+	tools: { label: no('Select an interval or a landmark first'), merge: no('Select an interval first'), cut: no('Select something first'), copy: ok('Copy it (Ctrl+C)'), paste: no('Nothing copied yet') },
 	dirty: false,
 	editCount: 0,
 	autosave: { enabled: false, seconds: 5 }
@@ -34,7 +34,7 @@ function show(over: Record<string, unknown> = {}) {
 			props: {
 				...base(),
 				onMode: (e: boolean) => calls.push(e ? 'edit' : 'view'),
-				onUndo: rec('undo'), onRedo: rec('redo'), onLabel: rec('label'), onInsert: rec('insert'), onMerge: rec('merge'), onCut: rec('cut'), onCopy: rec('copy'), onPaste: rec('paste'), onDelete: rec('delete'),
+				onUndo: rec('undo'), onRedo: rec('redo'), onLabel: rec('label'), onMerge: rec('merge'), onCut: rec('cut'), onCopy: rec('copy'), onPaste: rec('paste'), onDelete: rec('delete'),
 				onFind: rec('find'), onNew: rec('new'), onNesting: rec('nesting'), onSave: rec('save'), onGoTo: (i: number) => calls.push('goto' + i),
 				...over
 			}
@@ -83,13 +83,12 @@ describe('view mode and edit mode', () => {
 		expect(v.q('button.find')).not.toBeNull();
 		expect(v.q('.bar').getAttribute('role')).toBe('toolbar');
 	});
-	it('shows the tools in four groups in Edit mode, history, create, clipboard, remove, each icon with a name of its own', () => {
+	it('shows the tools in three groups in Edit mode, history, create, clipboard, each icon with a name of its own', () => {
 		const v = show();
 		expect(v.qa('.bar [role=group]').map((g) => g.getAttribute('aria-label') + ':' + Array.from(g.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') || b.textContent!.trim()).join('+')).filter((s) => !s.startsWith('Mode') && !s.startsWith('More'))).toEqual([
 			'History:Undo+Redo',
-			'Create:Insert+Merge+Label',
-			'Clipboard:Cut+Copy+Paste',
-			'Remove:Delete'
+			'Create:Merge+Label',
+			'Clipboard:Cut+Copy+Paste'
 		]);
 		for (const b of v.qa('.tbtn')) expect(b.getAttribute('aria-label') || b.textContent!.trim()).not.toBe('');
 		expect(v.q('.bar').classList.contains('edit') || v.q('.toolbar').classList.contains('edit')).toBe(true);
@@ -112,8 +111,7 @@ describe('a command that cannot act', () => {
 		v.click(v.tool('cut'));
 		expect(v.calls).toEqual([]);
 		v.click(v.tool('copy'));
-		v.click(v.tool('insert'));
-		expect(v.calls).toEqual(['copy', 'insert']);
+		expect(v.calls).toEqual(['copy']);
 	});
 	it('says Nothing to undo, and undoes when there is something', () => {
 		const v = show();
@@ -124,8 +122,8 @@ describe('a command that cannot act', () => {
 		expect(v.calls).toEqual(['undo']);
 	});
 	it('waits for a save under way: nothing that changes the annotations acts, Copy still does', () => {
-		const v = show({ saving: true, dirty: true, editCount: 2, tools: { ...base().tools, cut: ok('Cut it'), del: ok('Delete it') } });
-		for (const id of ['undo', 'insert', 'cut', 'delete']) {
+		const v = show({ saving: true, dirty: true, editCount: 2, tools: { ...base().tools, cut: ok('Cut it') } });
+		for (const id of ['undo', 'cut']) {
 			expect(v.tool(id).getAttribute('aria-disabled'), id).toBe('true');
 			v.click(v.tool(id));
 		}
@@ -278,11 +276,11 @@ describe('the checks that have something to say', () => {
 });
 
 describe('the folded menu of a narrow bar', () => {
-	it('opens a menu of Cut, Copy, Paste and Delete with their keys, and the rows do what the buttons do', () => {
-		const v = show({ tools: { ...base().tools, cut: ok('Cut it'), del: ok('Delete it') } });
+	it('opens a menu of Cut, Copy and Paste with their keys, and the rows do what the buttons do', () => {
+		const v = show({ tools: { ...base().tools, cut: ok('Cut it') } });
 		v.click(v.q('[data-popup=more]'));
 		const rows = v.qa('[role=menu] [role=menuitem]');
-		expect(rows.map((r) => r.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Cut Ctrl+X', 'Copy Ctrl+C', 'Paste Ctrl+V', 'Delete Delete']);
+		expect(rows.map((r) => r.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Cut Ctrl+X', 'Copy Ctrl+C', 'Paste Ctrl+V']);
 		expect(rows[2].getAttribute('aria-disabled')).toBe('true');
 		expect(rows[2].title).toBe('Nothing copied yet');
 		v.click(rows[2]);
@@ -301,6 +299,63 @@ describe('the folded menu of a narrow bar', () => {
 		document.querySelector<HTMLElement>('button.outside')!.click();
 		flushSync();
 		expect(open).toBe(true);
+	});
+});
+
+const palette = (over: Record<string, { enabled: boolean; title: string }> = {}) => ({
+	select: ok('Select: click a label'),
+	insert: no('Insert: Switch to Edit mode first'),
+	adjust: no('Adjust: not built yet (design 18, step T4)'),
+	delete: no('Delete: not built yet (design 18, step T4)'),
+	...over
+});
+
+describe('the tool palette (design 18)', () => {
+	it('is a radio group of the four tools in the order Select, Insert, Adjust, Delete, the chosen one checked, after the history and before the commands', () => {
+		const v = show({ palette: palette(), activeTool: 'select' });
+		const group = v.q('[role=radiogroup]');
+		expect(group.getAttribute('aria-label')).toBe('Editing tool');
+		const radios = Array.from(group.querySelectorAll<HTMLElement>('[role=radio]'));
+		expect(radios.map((r) => r.getAttribute('aria-label'))).toEqual(['Select tool', 'Insert tool', 'Adjust tool', 'Delete tool']);
+		expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false']);
+		const order = v.qa('.bar [role=group], .bar [role=radiogroup]').map((g) => g.getAttribute('aria-label'));
+		expect(order.slice(0, 3)).toEqual(['Mode', 'History', 'Editing tool']);
+		expect(order.indexOf('Editing tool')).toBeLessThan(order.indexOf('Create'));
+	});
+	it('says the key in each tooltip, from the table, and why a tool is dimmed', () => {
+		const v = show({ palette: palette(), activeTool: 'select' });
+		expect(v.q('[data-palette=select]').getAttribute('title')).toBe('Select: click a label (Alt+S)');
+		expect(v.q('[data-palette=delete]').getAttribute('title')).toBe('Delete: not built yet (design 18, step T4) (Alt+D)');
+		expect(v.q('[data-palette=insert]').getAttribute('aria-disabled')).toBe('true');
+		expect(v.q('[data-palette=select]').getAttribute('aria-disabled')).toBeNull();
+	});
+	it('reports a click on a tool that can be chosen, not on one that is dimmed, and not on the one already chosen', () => {
+		const v = show({ palette: palette({ adjust: ok('Adjust: drag') }), activeTool: 'select', onTool: (id: string) => v0.push(id) });
+		const v0: string[] = [];
+		v.click(v.q('[data-palette=adjust]'));
+		v.click(v.q('[data-palette=insert]'));
+		v.click(v.q('[data-palette=select]'));
+		expect(v0).toEqual(['adjust']);
+	});
+	it('shows the chosen tool beside the lane in the status line, and each tool when it is chosen', () => {
+		const v = show({ palette: palette({ delete: ok('Delete') }), activeTool: 'delete', laneName: 'words' });
+		expect(v.status()).toContain('Lane words · Delete');
+		expect(v.q('[data-palette=delete]').getAttribute('aria-checked')).toBe('true');
+		expect(v.q('[data-palette=select]').getAttribute('aria-checked')).toBe('false');
+	});
+	it('is not there while viewing, and not there when the page offers no palette', () => {
+		expect(show({ editMode: false, palette: palette() }).qa('[role=radiogroup]')).toHaveLength(0);
+		document.body.innerHTML = '';
+		expect(show({ palette: null }).qa('[role=radiogroup]')).toHaveLength(0);
+	});
+	it('is reached by the arrow keys of the bar like the other controls, with one stop for Tab in all', async () => {
+		const v = show({ palette: palette(), activeTool: 'select' });
+		await Promise.resolve();
+		expect(v.qa('.bar button').filter((b) => b.tabIndex === 0)).toHaveLength(1);
+		const sel = v.q<HTMLElement>('[data-palette=select]');
+		sel.focus();
+		sel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+		expect((document.activeElement as HTMLElement).getAttribute('data-palette')).toBe('insert');
 	});
 });
 

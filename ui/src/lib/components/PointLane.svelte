@@ -47,7 +47,11 @@
 		canStepBack = true,
 		canStepForward = true,
 		onStep = (_direction: number) => {},
-		onSelect = (_sample: number) => {},
+		onSelect = (_sample: number, _detail?: number) => {},
+		dragLocked = false,
+		handles = null,
+		onDouble = null,
+		onPointMoveAt = (_index: number, _sample: number) => {},
 		onZoom = (_sample: number) => {},
 		editState = 'off',
 		onChooseEdit = () => {},
@@ -79,7 +83,18 @@
 		canStepBack?: boolean;
 		canStepForward?: boolean;
 		onStep?: (direction: number) => void;
-		onSelect?: (sample: number) => void;
+		/**
+		 * The Adjust tool (design 18): every landmark of the lane being edited has a handle, not only the selected one. Pressing one selects
+		 * it (`onSelect`), dragging or nudging it asks the page to move that landmark (`onPointMoveAt`). Null: the selected landmark's alone.
+		 */
+		handles?: (PointSel & { index: number })[] | null;
+		onPointMoveAt?: (index: number, sample: number) => void;
+		/** A double-click on a landmark, instead of zooming to it (the Adjust tool opens its properties). */
+		onDouble?: ((sample: number) => void) | null;
+		/** The selected landmark's handle is shown but cannot be dragged or nudged (the Delete tool: a landmark is clicked, not taken hold of). */
+		dragLocked?: boolean;
+		/** A click on a landmark; `detail` is the browser's click count. */
+		onSelect?: (sample: number, detail?: number) => void;
 		/** A double-click on a landmark: zoom to it, half a second either side (timeline/focus.ts). */
 		onZoom?: (sample: number) => void;
 		/** 'off' in View mode; 'choose' in Edit mode for a lane that is not the one edited; 'editing' for the one that is. */
@@ -228,18 +243,20 @@
 		const sample = landmarkAt(event);
 		if (sample === null) return;
 		event.stopPropagation();
-		onSelect(sample);
+		onSelect(sample, event.detail);
 	}
 
 	function onDoubleClick(event: MouseEvent & { currentTarget: HTMLCanvasElement }) {
 		const sample = landmarkAt(event);
-		if (sample !== null) onZoom(sample);
+		if (sample !== null) (onDouble ?? onZoom)(sample);
 	}
 	// Moving a landmark. The selected one has a handle (in the lane being edited): drag it, or press the arrow
 	// keys on it, 1 ms and 10 ms with Shift. It shows where it would go and the move is made on release, as for
 	// a boundary (TierLane.svelte); the room it may go in is the page's (tiers/landmarks.ts).
 	let trackEl = $state<HTMLDivElement | null>(null);
 	let drag = $state<number | null>(null);
+	// the Adjust tool's handle being held: which landmark, and where it would go
+	let hold = $state<{ index: number; sample: number } | null>(null);
 	/** Where the cursor was when the handle was taken: the drag snaps to that, not to the cursor that then follows it. */
 	let snapTo: number | null = null;
 	$effect(() => {
@@ -247,7 +264,7 @@
 	});
 
 	function pressHandle(event: PointerEvent) {
-		if (event.button !== 0 || !selection || editingLabel) return;
+		if (event.button !== 0 || !selection || editingLabel || dragLocked) return;
 		event.preventDefault();
 		event.stopPropagation();
 		const el = event.currentTarget as HTMLElement;
@@ -276,6 +293,62 @@
 		if (selection && to !== selection.sample) onPointMove(to);
 	}
 
+	function pressAny(event: PointerEvent, h: PointSel & { index: number }) {
+		if (event.button !== 0 || editingLabel || dragLocked) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const el = event.currentTarget as HTMLElement;
+		try {
+			el.setPointerCapture?.(event.pointerId);
+		} catch {
+			/* the move events then come from where the pointer is */
+		}
+		el.focus();
+		// the cursor as it is before the press: selecting seeks to the landmark, and the drag snaps to where the cursor WAS
+		snapTo = cursorSample;
+		onSelect(h.sample); // the landmark held is the selected one
+		hold = { index: h.index, sample: h.sample };
+	}
+	function dragAny(event: PointerEvent, h: PointSel & { index: number }) {
+		if (!hold || hold.index !== h.index || !trackEl) return;
+		const left = trackEl.getBoundingClientRect().left;
+		const raw = Math.round(timeline.viewStartSample + (event.clientX - left) * timeline.samplesPerPixel);
+		const snapped = snapTo !== null && Math.abs(raw - snapTo) / timeline.samplesPerPixel <= 6 ? snapTo : raw;
+		hold = { index: h.index, sample: Math.min(Math.max(snapped, h.lo), h.hi) };
+	}
+	function releaseAny(h: PointSel & { index: number }) {
+		if (!hold || hold.index !== h.index) return;
+		const to = hold.sample;
+		hold = null;
+		if (to !== h.sample) onPointMoveAt(h.index, to);
+	}
+	function anyKey(event: KeyboardEvent, h: PointSel & { index: number }) {
+		if (event.key === 'Escape') {
+			if (hold) {
+				hold = null;
+				event.preventDefault();
+			}
+			(event.currentTarget as HTMLElement).blur();
+			return;
+		}
+		if (event.key === 'Enter') {
+			// the keyboard's double-click: the landmark is the selected one, and its properties open
+			event.preventDefault();
+			event.stopPropagation();
+			if (editingLabel || dragLocked) return;
+			onSelect(h.sample);
+			onDouble?.(h.sample);
+			return;
+		}
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (editingLabel || dragLocked) return;
+		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
+		const to = nudgeSample(h.sample, ms, timeline.sampleRate, h);
+		if (to !== h.sample) onPointMoveAt(h.index, to);
+	}
+
 	function handleKey(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
 			if (drag !== null) {
@@ -288,7 +361,7 @@
 		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
 		event.preventDefault();
 		event.stopPropagation();
-		if (!selection || editingLabel) return;
+		if (!selection || editingLabel || dragLocked) return;
 		const ms = (event.shiftKey ? 10 : 1) * (event.key === 'ArrowLeft' ? -1 : 1);
 		const to = nudgeSample(selection.sample, ms, timeline.sampleRate, selection);
 		if (to !== selection.sample) onPointMove(to);
@@ -455,7 +528,40 @@
 			}}
 			style="width: {width}px; height: {height}px"
 		></canvas>
-		{#if editState === 'editing' && selection}
+		{#if editState === 'editing' && handles}
+			{#each handles as h (h.index)}
+				{@const shown = hold?.index === h.index ? hold.sample : h.sample}
+				<div
+					class="handle"
+					class:dragging={hold?.index === h.index}
+					class:picked={selection?.sample === h.sample}
+					role="slider"
+					data-index={h.index}
+					aria-orientation="horizontal"
+					aria-label="Landmark {h.text || '(unnamed)'}"
+					aria-valuemin={Math.round((h.lo / timeline.sampleRate) * 1000)}
+					aria-valuemax={Math.round((h.hi / timeline.sampleRate) * 1000)}
+					aria-valuenow={Math.round((shown / timeline.sampleRate) * 1000)}
+					aria-valuetext="{((shown / timeline.sampleRate) * 1000).toFixed(0)} ms"
+					tabindex="0"
+					style="left: {sampleToX(timeline, shown)}px"
+					onpointerdown={(e) => pressAny(e, h)}
+					onpointermove={(e) => dragAny(e, h)}
+					onpointerup={() => releaseAny(h)}
+					onpointercancel={() => (hold = null)}
+					onkeydown={(e) => anyKey(e, h)}
+					onclick={(e) => e.stopPropagation()}
+					ondblclick={(e) => {
+						e.stopPropagation();
+						onDouble?.(h.sample);
+					}}
+				>
+					{#if hold?.index === h.index}
+						<span class="drag-time">{((hold.sample / timeline.sampleRate) * 1000).toFixed(0)} ms</span>
+					{/if}
+				</div>
+			{/each}
+		{:else if editState === 'editing' && selection}
 			{@const shown = drag ?? selection.sample}
 			<div
 				class="handle"
@@ -613,6 +719,9 @@
 		width: 3px;
 		background: var(--edited);
 		opacity: 0.55;
+	}
+	.handle.picked::after {
+		opacity: 0.9;
 	}
 	.handle:hover::after,
 	.handle:focus-visible::after,

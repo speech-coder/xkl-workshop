@@ -104,7 +104,7 @@ describe('the wheel and the click are bound once', () => {
 	it('leaves genuine controls their own click', () => {
 		// TierLane's intervals are buttons and keep seeking to the boundary
 		// they name; the stack handler skips anything inside a control.
-		expect(read('TierLane.svelte')).toContain('onclick={() => onSelect(iv)}');
+		expect(read('TierLane.svelte')).toMatch(/onclick=\{[^}]*onSelect\(iv\)/); // the behaviour is in TierLane.svelte.test.ts
 		expect(logic).toContain("closest('button, a, input, select, textarea')");
 	});
 });
@@ -437,8 +437,8 @@ describe('the annotation levels are all drawn', () => {
 		// The rules are tested in timeline/focus.test.ts; this is that the page applies them, to the right lane.
 		expect(route).toMatch(/from '(\$lib|\.\.)\/timeline\/focus'/);
 		expect(route).toContain('onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}');
-		expect(route).toContain('onZoom={(sample) => (timeline = zoomAroundPoint(timeline, sample, laneWidth))}');
-		expect(read('TierLane.svelte')).toContain('ondblclick={() => onZoom(iv)}');
+		expect(route).toContain('(timeline = zoomAroundPoint(timeline, sample, laneWidth))'); // a landmark's, which the Delete tool turns off
+		expect(read('TierLane.svelte')).toMatch(/ondblclick=\{\(\) => \(onProperties \? onProperties\(iv\) : !onInsertAt && !onDeleteClick && onZoom\(iv\)\)\}/);
 		expect(read('PointLane.svelte')).toContain('ondblclick={onDoubleClick}');
 	});
 

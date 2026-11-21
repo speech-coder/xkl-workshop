@@ -5,6 +5,7 @@
 	import { recordingName } from '../tiers/newannotation';
 	import NewAnnotation from './NewAnnotation.svelte';
 	import AnnotateDialog from './AnnotateDialog.svelte';
+	import PropertiesDialog from './PropertiesDialog.svelte';
 	import { bareReason, canMakeAnother, toolbarShown } from '../tiers/bare';
 	import LaneMenu from './LaneMenu.svelte';
 	import LaneDialog from './LaneDialog.svelte';
@@ -47,6 +48,29 @@
 	// Bindable, because the card binds parts of the controller to the components it draws (`bind:query={view.query}`), and Svelte asks that the
 	// owner of what is bound says so: the host binds it (`<ViewCard bind:view />`), and so must a host of several, one binding for each card.
 	// The card does not assign `view` itself; a controller is replaced by making another and giving it to a card.
+
+	/** What a blank label is called in a question. */
+	const shownLabel = (s: string) => (s === '' ? '(no label)' : s);
+	/** The delete question's answers: delete (here, or with what is linked in other lanes), and for an interval its merges with the neighbours. */
+	function deleteChoices() {
+		const ask = view.askDelete;
+		if (!ask) return [];
+		const linked = linkedChoices(ask.plan);
+		const own =
+			ask.plan.linked.length > 0
+				? [
+						{ value: 'linked', label: linked.withLinked.label, hint: linked.withLinked.hint },
+						{ value: 'here', label: linked.here.label, hint: linked.here.hint }
+					]
+				: [{ value: 'here', label: 'Delete', hint: 'One step: Undo puts it back.' }];
+		const merge = 'The labels are kept as you choose: you are asked which, if they differ.';
+		return [
+			...own,
+			...(view.mergeSides.before ? [{ value: 'mergeBefore', label: 'Merge with the one before', hint: merge }] : []),
+			...(view.mergeSides.after ? [{ value: 'mergeAfter', label: 'Merge with the one after', hint: merge }] : [])
+		];
+	}
+
 	let {
 		view = $bindable(),
 		active = true,
@@ -244,6 +268,9 @@
 							canUndo={canUndo(view.edits)}
 							canRedo={canRedo(view.edits)}
 							tools={view.tool}
+							palette={view.palette}
+							activeTool={view.currentTool}
+							onTool={view.selectTool}
 							dirty={view.dirty}
 							editCount={editCount(view.edits)}
 							saveNote={view.saveNote}
@@ -263,12 +290,10 @@
 							onUndo={() => view.undoLabel(false)}
 							onRedo={() => view.undoLabel(true)}
 							onLabel={view.editSelected}
-							onInsert={view.insertHere}
 							onMerge={view.mergeSelected}
 							onCut={view.cutSelected}
 							onCopy={view.copySelected}
 							onPaste={view.pasteHere}
-							onDelete={view.deleteSelected}
 							onFind={() => (view.searchOpen ? view.closeSearch() : view.openSearch())}
 							onNesting={() => (view.nestingOpen ? view.closeNesting() : view.openNesting())}
 							onSave={() => void view.saveEdits()}
@@ -333,6 +358,17 @@
 									onStep={(d) => view.stepTier(tier.name, d)}
 									onMenu={view.editMode ? (x, y) => view.openLaneMenu(tier.name, x, y) : null}
 									onContext={(iv) => view.labelIntervalByMouse(tier, iv)}
+									onInsertAt={view.insertClicks && view.editLane === tier.item ? view.insertAtClick : null}
+									onDeleteClick={view.deleteClicks && view.editLane === tier.item ? view.deleteAfterClick : null}
+									onProperties={view.adjustClicks && view.editLane === tier.item
+										? (iv) => {
+												// the one double-clicked, whatever else the first click left selected
+												view.selectedRef = { item: tier.item, id: iv.id };
+												view.selectedPoint = null;
+												view.openProperties();
+											}
+										: null}
+									onBoundaryClick={view.deleteClicks && view.editLane === tier.item ? (bd) => view.askBoundary(tier.item, bd.sample) : null}
 									onSelect={(iv) => {
 										view.activeTier = tier.name;
 										view.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
@@ -394,8 +430,19 @@
 										view.activeTier = tier.name;
 										view.selectLandmark(tier, sample);
 										view.seek(sample);
+										// the Delete tool: a click on a landmark of the lane being edited asks (a no-op in any other tool)
+										if (view.editLane === tier.item) view.deleteAfterClick();
 									}}
-									onZoom={(sample) => (view.timeline = zoomAroundPoint(view.timeline, sample, view.laneWidth))}
+									onZoom={(sample) => !(view.deleteClicks && view.editLane === tier.item) && (view.timeline = zoomAroundPoint(view.timeline, sample, view.laneWidth))}
+									dragLocked={view.deleteClicks}
+									handles={view.adjustClicks && view.editLane === tier.item ? view.landmarkHandles(tier) : null}
+									onPointMoveAt={(index, sample) => view.moveLandmark(tier.item, index, sample)}
+									onDouble={view.adjustClicks && view.editLane === tier.item
+										? (sample) => {
+												view.selectLandmark(tier, sample);
+												view.openProperties();
+											}
+										: null}
 									editState={!view.editMode ? 'off' : view.editLane === tier.item ? 'editing' : 'choose'}
 									onChooseEdit={() => view.chooseEditLane(tier.item)}
 									selection={view.editLane === tier.item ? view.landmarkSelection(tier) : null}
@@ -594,6 +641,15 @@
 {#if view.laneMenu && view.laneCommands}
 	<LaneMenu lane={view.laneMenu.name} x={view.laneMenu.x} y={view.laneMenu.y} tools={view.laneCommands} onChoose={view.chooseLaneCommand} onClose={() => (view.laneMenu = null)} />
 {/if}
+<PropertiesDialog
+	open={view.properties !== null}
+	subject={view.properties?.subject ?? null}
+	waiting={view.saving ? 'Wait: the edits are being saved' : null}
+	error={view.propertiesError}
+	onEdit={() => (view.propertiesError = null)}
+	onSubmit={view.commitProperties}
+	onClose={view.closeProperties}
+/>
 <AnnotateDialog
 	open={view.annotate !== null}
 	gesture={view.annotate?.kind ?? 'span'}
@@ -670,9 +726,11 @@
 />
 <ChoiceDialog
 	open={view.askMerge !== null}
-	title="Merge: which label is kept?"
-	body={view.askMerge ? `The two intervals have different labels: "${view.askMerge.first}" and "${view.askMerge.second}".` : ''}
-	choices={view.askMerge
+	title={view.askMerge?.confirm ? `Merge "${shownLabel(view.askMerge.first)}" and "${shownLabel(view.askMerge.second)}"?` : 'Merge: which label is kept?'}
+	body={view.askMerge?.confirm ? 'The boundary between them goes, and they are one interval.' : view.askMerge ? `The two intervals have different labels: "${view.askMerge.first}" and "${view.askMerge.second}".` : ''}
+	choices={view.askMerge?.confirm
+		? [{ value: 'first', label: 'Merge', hint: `One interval${view.askMerge.first || view.askMerge.second ? `, labelled "${view.askMerge.first || view.askMerge.second}"` : ', with no label'}. One step: Undo puts both back.` }]
+		: view.askMerge
 		? [
 				{ value: 'first', label: `Keep "${view.askMerge.first}"`, hint: 'The label of the first interval.' },
 				{ value: 'second', label: `Keep "${view.askMerge.second}"`, hint: 'The label of the second interval.' },
@@ -724,19 +782,14 @@
 	open={view.askDelete !== null}
 	title={view.askDelete ? promptFor(view.askDelete.plan, view.askDelete.otherLanes).title : ''}
 	body={view.askDelete ? promptFor(view.askDelete.plan, view.askDelete.otherLanes).body : ''}
-	choices={view.askDelete
-		? view.askDelete.plan.linked.length > 0
-			? [
-					{ value: 'linked', label: linkedChoices(view.askDelete.plan).withLinked.label, hint: linkedChoices(view.askDelete.plan).withLinked.hint },
-					{ value: 'here', label: linkedChoices(view.askDelete.plan).here.label, hint: linkedChoices(view.askDelete.plan).here.hint }
-				]
-			: [{ value: 'here', label: 'Delete', hint: 'One step: Undo puts it back.' }]
-		: []}
+	choices={deleteChoices()}
 	cancelPrimary
 	note="Cancel changes nothing."
 	onChoose={(v) => {
 		if (v === 'linked') view.doDelete(true);
 		else if (v === 'here') view.doDelete(false);
+		else if (v === 'mergeBefore') view.mergeFromDelete('before');
+		else if (v === 'mergeAfter') view.mergeFromDelete('after');
 		else view.askDelete = null;
 	}}
 	onClose={() => (view.askDelete = null)}

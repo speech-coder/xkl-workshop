@@ -23,6 +23,20 @@ export function pairAfter(e: Edits, source: string, tier: FileTier, index: numbe
 	return j >= 0 && j < live.length - 1 ? { first: live[j], second: live[j + 1] } : null;
 }
 
+/** The interval and the one BEFORE it, as a pair to merge (the first of the pair is the one before); null when it is the first, or not there. */
+export function pairBefore(e: Edits, source: string, tier: FileTier, index: number): MergePair | null {
+	const live = liveIntervals(e, source, tier);
+	const j = live.findIndex((iv) => iv.index === index);
+	return j > 0 ? { first: live[j - 1], second: live[j] } : null;
+}
+
+/** The pair that has a boundary at `sample` between its two intervals, where a boundary is drawn (its time rounded to a sample, as the lane does); null when there is none. */
+export function pairAt(e: Edits, source: string, tier: FileTier, sample: number, sampleRate: number): MergePair | null {
+	const live = liveIntervals(e, source, tier);
+	const j = live.findIndex((iv, k) => k < live.length - 1 && Math.round(iv.t1 * sampleRate) === sample);
+	return j >= 0 ? { first: live[j], second: live[j + 1] } : null;
+}
+
 const blank = (s: string) => s.trim() === '';
 
 /** Whether the reader has to say which label is kept: both are labelled and they differ. */
