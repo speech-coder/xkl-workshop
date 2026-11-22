@@ -446,18 +446,41 @@ func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "wrong kind of item", fmt.Sprintf("tier %d (%q) is an interval tier", t.Item, tr.Name))
 				return
 			}
+			// what the page does not edit (the free attributes) stays with the item that has the same id; one with no id, or one the
+			// annotation does not have, is new and has none. An id is used once: a second item that claims it gets none (and the
+			// document check then refuses the repeated id).
+			had := make(map[string][]document.Attribute, len(tr.Intervals))
+			for _, old := range tr.Intervals {
+				if old.ID != "" {
+					had[old.ID] = old.Attributes
+				}
+			}
 			tr.Intervals = make([]document.IntervalItem, len(t.Intervals))
 			for i, iv := range t.Intervals {
 				tr.Intervals[i] = document.IntervalItem{ID: iv.ID, Start: iv.Start, End: iv.End, Label: iv.Label}
+				if iv.ID != "" {
+					tr.Intervals[i].Attributes = had[iv.ID]
+					delete(had, iv.ID)
+				}
 			}
 		case document.Point:
 			if len(t.Intervals) > 0 {
 				writeError(w, http.StatusBadRequest, "wrong kind of item", fmt.Sprintf("tier %d (%q) is a point tier", t.Item, tr.Name))
 				return
 			}
+			had := make(map[string][]document.Attribute, len(tr.Points))
+			for _, old := range tr.Points {
+				if old.ID != "" {
+					had[old.ID] = old.Attributes
+				}
+			}
 			tr.Points = make([]document.PointItem, len(t.Points))
 			for i, p := range t.Points {
 				tr.Points[i] = document.PointItem{ID: p.ID, Sample: p.Sample, Label: p.Label}
+				if p.ID != "" {
+					tr.Points[i].Attributes = had[p.ID]
+					delete(had, p.ID)
+				}
 			}
 		}
 	}

@@ -21,8 +21,8 @@ describe('the table is complete and written down once', () => {
 	it('carries where it happened into the intent, as it was', () => {
 		expect(gesture('insert', 'click', hit('interval'))).toEqual({ do: 'insertAt', hit: hit('interval') });
 	});
-	it('has the four tools in the order of design 18, Select first and the default', () => {
-		expect([...TOOL_IDS]).toEqual(['select', 'insert', 'adjust', 'delete']);
+	it('has the three tools in the order of design 18 (amended), Select first and the default', () => {
+		expect([...TOOL_IDS]).toEqual(['select', 'insert', 'delete']);
 		expect(DEFAULT_TOOL).toBe('select');
 	});
 });
@@ -32,9 +32,8 @@ describe('the table is complete and written down once', () => {
 const ab: Record<string, string> = { n: 'none', m: 'moveCursor', s: 'select', r: 'selectRun', c: 'clearSelection', g: 'setRegion', i: 'insertAt', I: 'insertSpan', a: 'annotateSpan', l: 'annotateLandmark', v: 'moveItem', e: 'editLabel', p: 'openProperties', d: 'askDelete' };
 const MATRIX: Record<string, Record<Exclude<GestureKind, 'escape'>, string>> = {
 	view: { click: 'sssmmm', drag: 'nnnngn', doubleClick: 'nnnnnn', enter: 'sssmnn' },
-	select: { click: 'sssmmm', drag: 'rrrrgn', doubleClick: 'eennnn', enter: 'sssmnn' },
-	insert: { click: 'immimm', drag: 'InnIan', doubleClick: 'nnnnln', enter: 'imminn' },
-	adjust: { click: 'sssmmm', drag: 'nvvngn', doubleClick: 'ppnnnn', enter: 'ppnnnn' },
+	select: { click: 'sssmmm', drag: 'rvvrgn', doubleClick: 'ppnnnn', enter: 'ppsmnn' },
+	insert: { click: 'immiim', drag: 'InnIan', doubleClick: 'nnnnnn', enter: 'imminn' },
 	delete: { click: 'dddmmm', drag: 'nnnngn', doubleClick: 'nnnnnn', enter: 'dddnnn' }
 };
 describe('the whole table, cell by cell', () => {
@@ -46,22 +45,18 @@ describe('the whole table, cell by cell', () => {
 });
 
 describe('the gestures of each tool (design 18 E4)', () => {
-	it('Select: a click selects an item and moves the cursor elsewhere; a drag selects a run in the lane, or sets the region on the waveform', () => {
+	it('Select: a click selects an item and moves the cursor elsewhere; a drag moves a boundary or a landmark, selects a run over an interval or empty space, or sets the region on the waveform; a double-click opens the properties', () => {
 		expect(names('select', 'click')).toEqual({ interval: 'select', landmark: 'select', boundary: 'select', gap: 'moveCursor', waveform: 'moveCursor', otherLane: 'moveCursor' });
-		expect(names('select', 'drag')).toEqual({ interval: 'selectRun', landmark: 'selectRun', boundary: 'selectRun', gap: 'selectRun', waveform: 'setRegion', otherLane: 'none' });
-		expect(names('select', 'doubleClick')).toMatchObject({ interval: 'editLabel', landmark: 'editLabel', boundary: 'none', waveform: 'none' });
+		expect(names('select', 'drag')).toEqual({ interval: 'selectRun', landmark: 'moveItem', boundary: 'moveItem', gap: 'selectRun', waveform: 'setRegion', otherLane: 'none' });
+		expect(names('select', 'doubleClick')).toMatchObject({ interval: 'openProperties', landmark: 'openProperties', boundary: 'none', waveform: 'none' }); // a boundary has no label of its own
 	});
-	it('Insert: a click in the lane inserts, on the waveform it only moves the cursor; a drag on the waveform is the Annotate dialog (W117)', () => {
-		expect(names('insert', 'click')).toEqual({ interval: 'insertAt', landmark: 'moveCursor', boundary: 'moveCursor', gap: 'insertAt', waveform: 'moveCursor', otherLane: 'moveCursor' });
+	it('Insert: a click in the lane or on the signal inserts; a drag on the waveform is the Annotate dialog (W117)', () => {
+		expect(names('insert', 'click')).toEqual({ interval: 'insertAt', landmark: 'moveCursor', boundary: 'moveCursor', gap: 'insertAt', waveform: 'insertAt', otherLane: 'moveCursor' });
 		expect(names('insert', 'drag')).toMatchObject({ interval: 'insertSpan', gap: 'insertSpan', waveform: 'annotateSpan', boundary: 'none' });
-		expect(names('insert', 'doubleClick')).toMatchObject({ waveform: 'annotateLandmark', interval: 'none', gap: 'none' });
+		expect(names('insert', 'doubleClick')).toMatchObject({ waveform: 'none', interval: 'none', gap: 'none' });
 	});
 	it('Insert: a double-click in the lane means nothing more, because its first click already inserted', () => {
 		for (const t of TARGETS.filter((t) => t !== 'waveform')) expect(gesture('insert', 'doubleClick', hit(t)).do).toBe('none');
-	});
-	it('Adjust: drag moves a boundary or a landmark, and only those; double-click opens the properties', () => {
-		expect(names('adjust', 'drag')).toEqual({ interval: 'none', landmark: 'moveItem', boundary: 'moveItem', gap: 'none', waveform: 'setRegion', otherLane: 'none' });
-		expect(names('adjust', 'doubleClick')).toMatchObject({ interval: 'openProperties', landmark: 'openProperties', boundary: 'none' }); // a boundary has no label of its own
 	});
 	it('Delete: a click asks, a double-click does not ask a second time, and nothing is dragged', () => {
 		expect(names('delete', 'click')).toMatchObject({ interval: 'askDelete', landmark: 'askDelete', boundary: 'askDelete', waveform: 'moveCursor' });
@@ -69,14 +64,14 @@ describe('the gestures of each tool (design 18 E4)', () => {
 		expect(names('delete', 'drag')).toMatchObject({ interval: 'none', boundary: 'none', waveform: 'setRegion' });
 	});
 	it('Enter is the click of the keyboard: the tool applied at the cursor', () => {
-		expect(gesture('select', 'enter', hit('interval')).do).toBe('select');
+		expect(gesture('select', 'enter', hit('interval')).do).toBe('openProperties');
+		expect(gesture('select', 'enter', hit('boundary')).do).toBe('select');
 		expect(gesture('insert', 'enter', hit('interval')).do).toBe('insertAt');
-		expect(gesture('adjust', 'enter', hit('interval')).do).toBe('openProperties');
 		expect(gesture('delete', 'enter', hit('landmark')).do).toBe('askDelete');
 	});
 	it('Escape clears the selection in Select, goes back to Select from any other tool, and does nothing in View mode', () => {
 		expect(gesture('select', 'escape', null)).toEqual({ do: 'clearSelection', hit: null });
-		for (const t of ['insert', 'adjust', 'delete'] as ToolId[]) expect(gesture(t, 'escape', null)).toEqual({ do: 'setTool', hit: null, tool: 'select' });
+		for (const t of ['insert', 'delete'] as ToolId[]) expect(gesture(t, 'escape', null)).toEqual({ do: 'setTool', hit: null, tool: 'select' });
 		expect(gesture(null, 'escape', null).do).toBe('none');
 	});
 	it('does nothing for a gesture with no place to apply to', () => {
@@ -85,9 +80,10 @@ describe('the gestures of each tool (design 18 E4)', () => {
 });
 
 describe('the rules that hold in every tool', () => {
-	it('a click on the waveform, or on a lane that is not being edited, never changes anything and always moves the cursor (so the spectrum can be looked at)', () => {
+	it('a click on a lane that is not being edited never changes anything and always moves the cursor; so does one on the signal, except in Insert', () => {
 		for (const tool of ALL)
 			for (const target of ['waveform', 'otherLane'] as Target[]) {
+				if (tool === 'insert' && target === 'waveform') continue;
 				const i = gesture(tool, 'click', hit(target));
 				expect(i.do, `${tool} ${target}`).toBe('moveCursor');
 				expect(changesAnnotation(i)).toBe(false);
@@ -96,16 +92,15 @@ describe('the rules that hold in every tool', () => {
 	it('nothing in View mode can change the annotation', () => {
 		for (const kind of GESTURES) for (const target of TARGETS) expect(changesAnnotation(gesture(null, kind, hit(target))), `${kind} ${target}`).toBe(false);
 	});
-	it('only the tools that edit make an intent that changes something, and Select makes only the label dialog', () => {
+	it('only the tools that edit make an intent that changes something, and Select moves things and opens the properties dialog', () => {
 		const changing = (tool: ToolId): Set<string> => {
 			const out = new Set<string>();
 			for (const kind of GESTURES) for (const target of TARGETS) { const i: Intent = gesture(tool, kind, hit(target)); if (changesAnnotation(i)) out.add(i.do); }
 			return out;
 		};
-		expect([...changing('select')]).toEqual(['editLabel']);
+		expect([...changing('select')].sort()).toEqual(['moveItem', 'openProperties']);
 		expect([...changing('delete')]).toEqual(['askDelete']);
-		expect([...changing('adjust')].sort()).toEqual(['moveItem', 'openProperties']);
-		expect([...changing('insert')].sort()).toEqual(['annotateLandmark', 'annotateSpan', 'insertAt', 'insertSpan']);
+		expect([...changing('insert')].sort()).toEqual(['annotateSpan', 'insertAt', 'insertSpan']);
 	});
 	it('a drag in a lane other than the edited one does nothing', () => {
 		for (const tool of ALL) expect(gesture(tool, 'drag', hit('otherLane')).do).toBe('none');
@@ -132,11 +127,11 @@ describe('an intent that lacks its place is refused with the reason', () => {
 });
 
 describe('choosing a tool', () => {
-	it('is allowed in Edit mode, and Insert, Adjust and Delete need a lane being edited', () => {
+	it('is allowed in Edit mode, and Insert and Delete need a lane being edited', () => {
 		expect(TOOL_IDS.every((t) => toolButton(state(), t).enabled)).toBe(true);
 		const none = state({ editKind: null, editLane: null, editLaneName: null });
 		expect(toolButton(none, 'select').enabled).toBe(true);
-		for (const t of ['insert', 'adjust', 'delete'] as ToolId[]) expect(toolButton(none, t)).toEqual({ enabled: false, title: 'Click the name of a lane to edit it first' });
+		for (const t of ['insert', 'delete'] as ToolId[]) expect(toolButton(none, t)).toEqual({ enabled: false, title: 'Click the name of a lane to edit it first' });
 	});
 	it('is refused in View mode with the reason, for every tool', () => {
 		for (const t of TOOL_IDS) {
@@ -161,7 +156,7 @@ describe('resets', () => {
 		const none = state({ editKind: null, editLane: null, editLaneName: null });
 		expect(settleTool(none, 'delete')).toBe('select');
 		expect(settleTool(state({ editMode: false }), 'insert')).toBe('select');
-		expect(settleTool(state(), 'adjust')).toBe('adjust');
+		expect(settleTool(state(), 'insert')).toBe('insert');
 		expect(settleTool(none, 'select')).toBe('select');
 	});
 });

@@ -3,7 +3,7 @@ import type { AppContext, CardLike } from './app.svelte';
 import type WaveformLane from '$lib/components/WaveformLane.svelte';
 import type { Boundary } from '$lib/components/TierLane.svelte';
 import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
-import { checkContain, unreadableRules, type CLane, type Violation } from '$lib/tiers/contain';
+import { checkContain, parentOf, unreadableRules, type CLane, type Violation } from '$lib/tiers/contain';
 import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
 import { autosaveTarget } from '$lib/tiers/autosave';
 import { tiersToSave } from '$lib/tiers/document';
@@ -31,7 +31,7 @@ import { noEdits, setLabel, setLabels, undo as undoEdit, redo as redoEdit, label
 import { mergedLabel, mergeIntervals, needsChoice, pairAfter, pairAt, pairBefore, type MergeHow } from '$lib/tiers/merge';
 import { copyInterval, copyPoint, cutInterval, cutPoint, pasteInterval, type Clip } from '$lib/tiers/clipboard';
 import { zoomAroundPoint, zoomToInterval } from '$lib/timeline/focus';
-import { annotateLabelProblem, gestureOf, planAnnotate, planLandmark, spanOf, SPAN_CLICK_PX } from '$lib/tiers/span';
+import { annotateLabelProblem, cutSpan, gestureOf, planAnnotate, planLandmark, spanOf, SPAN_CLICK_PX } from '$lib/tiers/span';
 import { laneChoices } from '$lib/tiers/annotatechoices';
 import { endMarkAfterMove, followInterval, type EndMark } from '$lib/tiers/endmark';
 import { envelopeFlags, type EnvelopeMode } from '$lib/spectrum/plot';
@@ -73,6 +73,9 @@ import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictEr
  * Every function is a field (an arrow function) so that it can be handed to a component as it stands, and every reactive value is a
  * field with its rune. The effects are in the constructor, in the order they had, and need the component context it is made in.
  */
+/** A cut asked of the properties dialog that cannot be made; its message is the reason. */
+class CutError extends Error {}
+
 export class ViewController implements CardLike {
 	/** What the views share: the theme, the preferences, the recordings, the shell (view/app.svelte.ts). */
 	app: AppContext;
@@ -467,9 +470,10 @@ export class ViewController implements CardLike {
 		this.editingId = null;
 		const meta = id ? this.labelMeta[id] : undefined;
 		const fresh = meta !== undefined && this.isJustAdded('interval', meta.ref);
+		const before = this.justAdded?.before && this.edits.undone.length === this.justAdded.before.undone.length + 1 ? this.justAdded.before : undefined; // a drag made two cuts: all of them are undone, if nothing else has changed since
 		this.justAdded = null;
 		if (meta && fresh && !this.saving) {
-			this.edits = cancelInserted(this.edits, meta.ref);
+			this.edits = before ?? cancelInserted(this.edits, meta.ref);
 			this.selectedRef = null;
 			this.intervalEnd = null;
 		}
@@ -610,7 +614,7 @@ export class ViewController implements CardLike {
 		return at >= 0 ? this.landmarkAt(tier, at) : null;
 	};
 
-	/** Every landmark of a tier with its handle's room, for the Adjust tool (not only the selected one). */
+	/** Every landmark of a tier with its handle's room, for the Select tool (not only the selected one). */
 	landmarkHandles = (tier: { name: string; points: { index: number; t_s: number; text: string }[] }) =>
 		tier.points.flatMap((p, at) => {
 			const h = this.landmarkAt(tier, at);
@@ -1118,9 +1122,9 @@ export class ViewController implements CardLike {
 			}
 			return;
 		}
-		// the tools (design 18): Alt+S, I, A, D. By `code`: with Alt held, `key` is a different character on some keyboards.
+		// the tools (design 18): Alt+S, I, D. By `code`: with Alt held, `key` is a different character on some keyboards.
 		if (event.altKey && !event.shiftKey && this.editMode && this.selected) {
-			const id = ({ KeyS: 'select', KeyI: 'insert', KeyA: 'adjust', KeyD: 'delete' } as Record<string, ToolId>)[event.code];
+			const id = ({ KeyS: 'select', KeyI: 'insert', KeyD: 'delete' } as Record<string, ToolId>)[event.code];
 			if (id) {
 				event.preventDefault();
 				this.selectTool(id);
@@ -1145,10 +1149,10 @@ export class ViewController implements CardLike {
 			this.annotateRegion();
 			return;
 		}
-		// Enter is the click of the keyboard (design 18 E4): in the Insert tool it inserts at the cursor. Not on a control, whose Enter is its own.
-		if (event.key === 'Enter' && !event.shiftKey && this.selected && (this.insertClicks || this.adjustClicks) && !event.repeat && !el?.closest('button, a, summary, [role=slider], [role=menuitem], [role=radio], [role=tab], [role=option]')) {
+		// Enter is the click of the keyboard (design 18 E4): in the Insert tool it inserts at the cursor, in Select it opens the properties of what is selected. Not on a control, whose Enter is its own.
+		if (event.key === 'Enter' && !event.shiftKey && this.selected && (this.insertClicks || (this.selectEdits && (this.selectedRef || this.selectedPoint))) && !event.repeat && !el?.closest('button, a, summary, [role=slider], [role=menuitem], [role=radio], [role=tab], [role=option]')) {
 			event.preventDefault();
-			if (this.adjustClicks) this.openProperties();
+			if (this.selectEdits) this.openProperties();
 			else this.insertHere();
 			return;
 		}
@@ -1367,7 +1371,16 @@ export class ViewController implements CardLike {
 	 *   readout, not a time axis, and a click there would otherwise seek to
 	 *   wherever a dB label happened to sit.
 	 */
+	/** Where the pointer last went down, to tell a click from the end of a drag. */
+	private pressX: number | null = null;
+	notePress = (e: PointerEvent) => {
+		this.pressX = e.clientX;
+	};
+
 	onLaneClick = (event: MouseEvent) => {
+		// the press belongs to this click only: a click made some other way (the keyboard, a script) has none
+		const pressX = this.pressX;
+		this.pressX = null;
 		const el = event.target as HTMLElement | null;
 		if (!el) return;
 		// A control is its own affordance: an interval button seeks to the
@@ -1383,13 +1396,21 @@ export class ViewController implements CardLike {
 			return;
 		}
 		const rect = track.getBoundingClientRect();
-		this.seek(xToSample(this.timeline, event.clientX - rect.left));
-		// the Insert tool, on the edited landmark lane's own space (on an interval lane the interval's button takes the click, and a
-		// landmark takes its own); the waveform, the spectrogram and every other lane only move the cursor
+		const sample = xToSample(this.timeline, event.clientX - rect.left);
+		this.seek(sample);
+		// the Insert tool: the edited landmark lane's own space (on an interval lane the interval's button takes the click, and a
+		// landmark takes its own), and the signal (waveform, spectrogram, energy, pitch), where a boundary is judged: there it
+		// works on the lane being edited, whatever kind it is. Every other lane only moves the cursor.
 		if (this.insertClicks && event.detail <= 1) {
-			const lane = el.closest('[data-tier]')?.getAttribute('data-tier');
-			// a landmark lane only: an interval lane's space is its intervals', and their buttons take the click
-			if (lane && lane === this.laneName(this.editLane) && this.pointTiers.some((t) => t.item === this.editLane)) this.insertHere();
+			// not the click that ends a drag across the spectrogram, the energy or the pitch (the waveform's own drag is a span, guarded above)
+			if (track.hasAttribute('data-signal')) {
+				if (!(pressX !== null && Math.abs(event.clientX - pressX) > 4)) this.insertAtClick(sample);
+			}
+			else {
+				const lane = el.closest('[data-tier]')?.getAttribute('data-tier');
+				// a landmark lane only: an interval lane's space is its intervals', and their buttons take the click
+				if (lane && lane === this.laneName(this.editLane) && this.pointTiers.some((t) => t.item === this.editLane)) this.insertHere();
+			}
 		}
 	};
 
@@ -1519,7 +1540,8 @@ export class ViewController implements CardLike {
 		const to = this.sampleAt(e.clientX - press.left);
 		const sp = spanOf(d.from, to, this.timeline.totalSamples);
 		const gesture = gestureOf(press.x0, e.clientX, sp, press.raw0 === Math.round(xToSample(this.timeline, e.clientX - press.left)));
-		if (gesture === 'click') {
+		// a one-sample drag is a landmark: with no landmark lane to put one in (and none the schema could add) it is a click, not a dialog that cannot be filled in
+		if (gesture === 'click' || (gesture === 'point' && !this.landmarkPlaceable)) {
 			this.endSpan(true);
 			return;
 		}
@@ -1542,6 +1564,11 @@ export class ViewController implements CardLike {
 	annotateBusy = $state(false);
 	/** What the page refused with, shown in the dialog. */
 	annotateError = $state<string | null>(null);
+
+	/** A landmark can go somewhere: a landmark lane of the annotation, or one its schema can add. */
+	get landmarkPlaceable(): boolean {
+		return laneChoices('point', this.allLanes, laneSuggestions(this.currentSchema, this.allLanes.map((l) => l.name)), this.editLane).length > 0;
+	}
 
 	/** The lanes the dialog offers for what was asked: the annotation's own, then the schema's that it lacks. */
 	annotateChoices = $derived.by(() => {
@@ -1698,6 +1725,10 @@ export class ViewController implements CardLike {
 	/** A double-click on the waveform, in Edit mode: a landmark at that sample. */
 	doubleClickWave = (e: MouseEvent, track: HTMLElement) => {
 		if (!this.spanEnabled || !this.canAnnotateNow()) return;
+		// the Insert tool's click has already cut or added in the lane being edited; a landmark dialog is not for an interval lane
+		if (this.insertClicks) return;
+		// no landmark lane, and none to add (an interval-only annotation, such as one with words and phones): there is nothing to ask
+		if (!this.landmarkPlaceable) return;
 		if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea')) return;
 		const sample = this.sampleAt(e.clientX - track.getBoundingClientRect().left);
 		this.spanClickGuard = false;
@@ -2034,6 +2065,41 @@ export class ViewController implements CardLike {
 		this.editInterval(id, true);
 	};
 
+	/**
+	 * Insert, a drag in the lane being edited (design 18 E4): the span from `from` to `to` becomes an interval of its own, cut at both ends
+	 * (as one step to undo), and its label is typed at once (Escape makes nothing). Refused, with the reason, if the span is not inside one
+	 * stretch of the lane that has no label.
+	 */
+	insertSpan = (from: number, to: number) => {
+		if (!this.insertClicks || !this.canChangeNow()) return;
+		const set = this.tierSets[this.tierSetIndex];
+		const lane = this.labelTiers.find((t) => t.item === this.editLane);
+		const file = set?.tiers.find((t) => t.item === this.editLane);
+		const rate = this.timeline.sampleRate;
+		if (!set || !lane || !file || !rate) return;
+		// a drag that ends beyond the lane's start or end stops at it
+		const begin = Math.max(0, Math.min(from, to));
+		const end = Math.max(from, to);
+		const cut = cutSpan(this.edits, set.source, file, begin / rate, end / rate, minPieceSeconds(rate));
+		if (!cut.ok) {
+			this.saveNote = { text: cut.problem.startsWith('Not made') ? cut.problem.replace('Not made', 'Not cut') : `Not cut: ${cut.problem}`, failed: true };
+			return;
+		}
+		this.saveNote = null;
+		const before = this.edits;
+		this.edits = cut.edits;
+		const id = `${set.source}:${file.item}:${cut.ref.index}`;
+		const piece = liveIntervals(cut.edits, set.source, file).find((x) => x.index === cut.ref.index);
+		this.activeTier = lane.name;
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.selectedRef = { item: file.item, id };
+		this.intervalEnd = piece ? { start: Math.round(piece.t0 * rate), end: Math.round(piece.t1 * rate) } : null;
+		this.seek(begin);
+		this.justAdded = { kind: 'interval', item: file.item, index: cut.ref.index, before };
+		this.editInterval(id, true);
+	};
+
 	canChangeNow = (): boolean => {
 		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askConflict === null;
 	};
@@ -2115,9 +2181,9 @@ export class ViewController implements CardLike {
 		this.startMerge(item, pair.first.index, true);
 	};
 
-	// The Adjust tool (design 18): every boundary and landmark of the lane being edited has a handle; a double-click on a label or a
+	// The Select tool (design 18, with what Adjust was): every boundary and landmark of the lane being edited has a handle; a double-click on a label or a
 	// landmark, or Enter on the selected one, opens its properties, which are its label and its time or times (tiers/properties.ts).
-	adjustClicks = $derived(this.editMode && this.currentTool === 'adjust');
+	selectEdits = $derived(this.editMode && this.currentTool === 'select');
 	properties = $state<{ subject: PropertiesSubject; item: number; id: string | null; index: number } | null>(null);
 	propertiesError = $state<string | null>(null);
 
@@ -2138,7 +2204,14 @@ export class ViewController implements CardLike {
 			const bd = b === null ? undefined : lane.boundaries.find((x) => x.bound === b);
 			return bd ? { lo: bd.lo, hi: bd.hi } : null;
 		};
-		return { kind: 'interval', lane: lane.name, label: iv.label, begin: iv.start_sample, end: iv.end_sample, beginRoom: room(iv.startBound), endRoom: room(iv.endBound), sampleRate: rate };
+		// the edge of the lane (the start of the lane, the end of the recording) cannot move, but the inside of the interval can be cut:
+		// then the edge has all of the inside to go to, and what it leaves over is a new interval with no label
+		const inside = iv.end_sample - iv.start_sample > 1 ? { lo: iv.start_sample + 1, hi: iv.end_sample - 1 } : null;
+		const beginCuts = iv.startBound === null && inside !== null;
+		const endCuts = iv.endBound === null && inside !== null;
+		const held = this.linkRules ? parentOf(this.linkRules, this.containLanes, lane.name, iv.start_sample / rate, iv.end_sample / rate, iv.label) : null;
+		const parent = held ? { lane: held.lane, label: held.label, begin: Math.round(held.start * rate), end: Math.round(held.end * rate) } : null;
+		return { kind: 'interval', lane: lane.name, label: iv.label, begin: iv.start_sample, end: iv.end_sample, parent, beginRoom: beginCuts ? inside : room(iv.startBound), endRoom: endCuts ? inside : room(iv.endBound), beginCuts, endCuts, sampleRate: rate };
 	};
 
 	openProperties = () => {
@@ -2197,6 +2270,7 @@ export class ViewController implements CardLike {
 		// everything that is to be done is worked out first, so that it is all done or none of it is
 		type Plan = (e: Edits) => Edits;
 		const plan: Plan[] = [];
+		let cutPiece: Ref | null = null; // the piece a cut at the start of the lane makes: it is the label now, and what is selected
 		if (p.id === null) {
 			const ref = { source: set.source, item: p.item, index: p.index };
 			const file = p.index < 0 ? undefined : set.point_tiers.find((t) => t.item === p.item)?.points[p.index - 1];
@@ -2216,10 +2290,18 @@ export class ViewController implements CardLike {
 				this.propertiesError = 'That label is no longer there.';
 				return;
 			}
-			if (ch.label !== null && meta) plan.push((e) => (meta.ref.index < 0 ? nameInserted(e, meta.ref, ch.label!) : setLabel(e, meta.ref, meta.original, ch.label!)));
+			const file = set.tiers.find((t) => t.item === p.item);
+			const cutBegin = ch.begin !== null && !!now.beginCuts;
+			const cutEnd = ch.end !== null && !!now.endCuts;
+			if ((cutBegin || cutEnd) && !file) {
+				this.propertiesError = 'That label is no longer there.';
+				return;
+			}
+			// the label goes on the interval that has the label's own edges: the one cut off at the start of the lane is not it
+			if (ch.label !== null && meta && !cutBegin) plan.push((e) => (meta.ref.index < 0 ? nameInserted(e, meta.ref, ch.label!) : setLabel(e, meta.ref, meta.original, ch.label!)));
 			// an edge is moved in this lane only: the dialog says so
-			for (const [bound, sample] of [[iv.startBound, ch.begin], [iv.endBound, ch.end]] as const) {
-				if (sample === null) continue;
+			for (const [bound, sample, cuts] of [[iv.startBound, ch.begin, cutBegin], [iv.endBound, ch.end, cutEnd]] as const) {
+				if (sample === null || cuts) continue;
 				const moves = bound === null ? [] : this.boundaryMoves(p.item, bound, sample, true);
 				if (moves.length === 0) {
 					this.propertiesError = 'That edge cannot be moved now.';
@@ -2227,10 +2309,39 @@ export class ViewController implements CardLike {
 				}
 				plan.push((e) => moveBoundaries(e, moves));
 			}
+			// an edge at the edge of the lane cuts instead: the end first (the interval keeps its label and its place), then the begin
+			// (what is before it stays with no label, and the label goes to the piece the cut makes)
+			const piece = minPieceSeconds(rate);
+			if (cutEnd && file) {
+				plan.push((e) => {
+					const cut = splitInterval(e, set.source, file, ch.end! / rate, piece);
+					if (!cut) throw new CutError(splitProblem(e, set.source, file, ch.end! / rate, piece) ?? 'There is nothing to cut there.');
+					return cut.edits;
+				});
+			}
+			if (cutBegin && file) {
+				plan.push((e) => {
+					const cut = splitInterval(e, set.source, file, ch.begin! / rate, piece);
+					if (!cut) throw new CutError(splitProblem(e, set.source, file, ch.begin! / rate, piece) ?? 'There is nothing to cut there.');
+					const edits = meta ? setLabel(cut.edits, meta.ref, meta.original, '') : cut.edits;
+					cutPiece = cut.ref;
+					return nameInserted(edits, cut.ref, (ch.label ?? iv.label).trim());
+				});
+			}
 		}
-		this.edits = inOneStep(this.edits, (e) => plan.reduce((x, step) => step(x), e));
+		try {
+			this.edits = inOneStep(this.edits, (e) => plan.reduce((x, step) => step(x), e));
+		} catch (why) {
+			// a cut that cannot be made: nothing was done (anything else that was thrown is a bug, and is not hidden)
+			if (!(why instanceof CutError)) throw why;
+			this.propertiesError = `Not cut: ${why.message}`;
+			return;
+		}
+		// a cut at the start of the lane leaves the old interval as the part before it: the label, and the selection, are on the new piece
+		const wasSelected = p.id !== null && this.selectedRef?.id === p.id;
+		if (cutPiece && wasSelected) this.selectedRef = { item: p.item, id: `${set.source}:${p.item}:${(cutPiece as Ref).index}` };
 		// the selected interval's end mark follows the edges it now has
-		if (p.id !== null && this.selectedRef?.id === p.id) this.intervalEnd = { start: ch.begin ?? now.begin, end: ch.end ?? (now.end as number) };
+		if (wasSelected) this.intervalEnd = { start: ch.begin ?? now.begin, end: ch.end ?? (now.end as number) };
 		this.closeProperties();
 	};
 
@@ -2645,8 +2756,8 @@ export class ViewController implements CardLike {
 		// of either end there is simply no spectrum - the Motif xkl declined
 		// the same way - so say so quietly instead of spending a round trip to
 		// be told, and instead of dressing an ordinary edge as a red error.
-		// This is how the arrow keys surfaced it: they step by a whole window
-		// and land exactly on the ends.
+		// This is how the arrow keys surfaced it: they stepped a whole window
+		// and landed exactly on the ends (now a quarter, but repeated steps still reach them).
 		if (!sliceWindowFits(sample, this.SLICE_WINDOW_MS, this.timeline.sampleRate, this.timeline.totalSamples)) {
 			if (this.sliceTimer !== null) clearTimeout(this.sliceTimer);
 			this.sliceToken++;
@@ -3053,7 +3164,7 @@ export class ViewController implements CardLike {
 	 * anything else (a rename of one added earlier, named or not) it only closes the field. Set where Insert makes one
 	 * and cleared wherever a name field closes or another one is opened by any other way.
 	 */
-	justAdded = $state<{ kind: 'interval' | 'point'; item: number; index: number } | null>(null);
+	justAdded = $state<{ kind: 'interval' | 'point'; item: number; index: number; before?: Edits } | null>(null);
 
 	isJustAdded = (kind: 'interval' | 'point', ref: { item: number; index: number }) =>
 		this.justAdded !== null && this.justAdded.kind === kind && this.justAdded.item === ref.item && this.justAdded.index === ref.index;

@@ -75,11 +75,11 @@ Targets: **item** (an interval or landmark in the edited lane), **boundary**, **
 |---|---|---|---|---|
 | Click item | selects it (and sets the region to it, so `p` plays it) | nothing on an item; on a **boundary inside the lane's room** nothing (it is already a cut) | selects it | asks (E1 item 6) |
 | Click empty lane space (a gap in a landmark lane, or inside an interval) | moves the cursor | **cuts or adds a landmark there**; an interval is named at once, as `splitIntervalHere` does | moves the cursor | moves the cursor |
-| Click waveform, spectrogram | moves the cursor | moves the cursor (E1 item 4) | moves the cursor | moves the cursor |
+| Click waveform, spectrogram, energy, pitch | moves the cursor | **as a click in the edited lane** (A5 amended, see below) | moves the cursor | moves the cursor |
 | Drag, in the lane | **range-selects** the items it crosses (a contiguous run, E5) | makes an interval of the dragged span, in this lane, with no dialog: the label popup opens on it | moves the boundary or landmark under the press (handles are shown for **all** boundaries of the lane, not only the selected one) | nothing |
 | Drag, on the waveform | sets the region (as W117 does in View) | **W117 as shipped**: the Annotate dialog | sets the region | sets the region |
 | Double-click item | edit label (same as F2) | nothing special (the clicks are Insert's) | opens the properties dialog (name, type, attributes, time) | nothing special |
-| Double-click waveform | nothing | landmark dialog (W117 Q5, as shipped) | nothing | nothing |
+| Double-click waveform | nothing | nothing (its first click has already cut or added) | nothing | nothing |
 | Enter (keyboard "click at the cursor") | selects the item at the cursor | cuts at the cursor | opens the properties dialog of the item at the cursor | asks about the item at the cursor |
 | Escape | clears the selection (the mode switch, not Escape, leaves Edit mode) | back to Select | back to Select | back to Select |
 
@@ -173,7 +173,7 @@ A2: as recommended
 
 A3: as recommended
 
-4. **Q4. Order of the tools.** The note's order is Insert, Delete, Select, Edit. *Recommended: **Select, Insert, Adjust, Delete***: the safe default first, the destructive one last and apart. Undo, Redo and Save follow in their own groups.
+4. **Q4. Order of the tools.** The note's order is Insert, Delete, Select, Edit. *Recommended: **Select, Insert, Adjust, Delete*** (Adjust was later folded into Select, see the amendment at the end): the safe default first, the destructive one last and apart. Undo, Redo and Save follow in their own groups.
 
 A4: as recommended
 
@@ -207,3 +207,55 @@ A10: as recommended
 11. **Q11. Tool keys:** `Alt`+letter (E7 risk d). *Recommended: yes.*
 
 A11: as recommended
+
+### Amendment (2026-12-06): Insert acts on the signal (A5 changed)
+
+Found in use, on a TIMIT sentence, in an interval lane (Words): a boundary is placed where the change is seen, in the
+waveform, the spectrogram, the energy or the pitch, so a click there did nothing while a double-click opened a landmark
+dialog that said "no landmark lane". The owner's decision: **with Insert on, a click on any of those works on the lane being
+edited, as a click in that lane does** (an interval lane cuts and asks the name; a landmark lane adds a landmark). The
+double-click on the waveform means nothing more in Insert, since its first click has acted. Other tools are unchanged: a click
+on the signal only moves the cursor (Select, Adjust, Delete), and so does one on a lane that is not being edited. To look at
+the spectrum at a point with Insert on, move the cursor with the keys, or choose Select (Alt+S). The drag on the waveform is
+still W117's.
+
+### Amendment (2026-12-06): one tool, Select, where there were Select and Adjust (Q4 changed)
+
+The owner, after using both: two tools that both select, and differ only in whether a drag moves things, is a distinction nobody
+should have to make. **Select now has what Adjust had.** The palette is Select, Insert, Delete; Alt+A is gone.
+
+- A click selects. A drag that starts on a boundary or a landmark of the lane being edited moves it (every landmark has a handle,
+  not only the selected one). A drag over an interval or empty lane space is the range of T5, when it is built.
+- A double-click on a label or a landmark of the lane being edited, or Enter on the selected one, opens **Properties**: the label
+  and the time or the begin and the end. It replaces the double-click that zoomed to an interval in that lane; in other lanes the
+  double-click still zooms. Enter with nothing selected does nothing.
+- Undo reverses a move; a drag is one step. Escape from Insert or Delete goes back to Select, which is now the one tool that edits
+  things in place.
+
+The next step, asked for in the same message, is in Properties: snapping the begin or the end to the boundary of the label that
+contains it in another lane (the parent lane of the schema's containment rules).
+
+### Amendment (2026-12-06): both edges in Properties, relative times, and an edge at the edge of the lane
+
+Found in use: on a phone that runs to the end of the recording, the End could not be typed (it is not a boundary, so it had no
+room). And a duration is easier to say than a place.
+
+- **Both edges are always there.** An edge at the edge of the lane (the start of the lane, the end of the recording) cannot move, but
+  it can be *cut*: typing an End inside the last interval cuts it there, the interval keeps its label and its begin, and what is left
+  over is a new interval with no label. Typing a Begin inside the first interval does the same at the start, and the label goes to the
+  piece after the cut. In a lane that is all one stretch (a new lane, or one silence) both edges can be typed: it makes the interval
+  with the two cuts. All of it is one step to undo.
+- **A signed number is an interval from the other edge.** In End, `+10` is 10 ms after the begin; in Begin, `-10` is 10 ms before the
+  end; the unit may be written (`+10.00 ms`). A plain number is a place, as before. The dialog shows the time it resolves to. Only one
+  edge can be relative at a time, and a time that lands outside what the edge may be is refused by the same rules as any other.
+
+## Amendment (2026-12-06): Insert, a drag in the lane makes an interval (T3b), and Properties can snap to the parent
+
+- **Insert, drag across the lane being edited** makes an interval of the span: it is cut at both ends (an end already on a boundary needs
+  no cut), as one step to undo, and its label is typed at once; Escape gives up both cuts. It is made inside one stretch of the lane that
+  has no label: a span that crosses a boundary or lies on a labelled stretch is refused with the reason, and nothing changes. The drag
+  starts on an interval or on empty space, not on a boundary handle; the click that ends a drag cuts nothing. (A drag on the waveform is
+  still the W117 Annotate dialog.)
+- **Properties: snap to the parent.** Under Begin and End a button fills the field with the start or end of the interval that holds this one
+  in the parent lane (the lane the schema's containment rule names; the one it overlaps most, by the rule's label patterns). It only
+  fills the field: the room and the containment rules judge it like any typed time.

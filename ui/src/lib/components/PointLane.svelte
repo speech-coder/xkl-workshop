@@ -84,12 +84,12 @@
 		canStepForward?: boolean;
 		onStep?: (direction: number) => void;
 		/**
-		 * The Adjust tool (design 18): every landmark of the lane being edited has a handle, not only the selected one. Pressing one selects
+		 * The Select tool (design 18): every landmark of the lane being edited has a handle, not only the selected one. Pressing one selects
 		 * it (`onSelect`), dragging or nudging it asks the page to move that landmark (`onPointMoveAt`). Null: the selected landmark's alone.
 		 */
 		handles?: (PointSel & { index: number })[] | null;
 		onPointMoveAt?: (index: number, sample: number) => void;
-		/** A double-click on a landmark, instead of zooming to it (the Adjust tool opens its properties). */
+		/** A double-click on a landmark, instead of zooming to it (the Select tool opens its properties). */
 		onDouble?: ((sample: number) => void) | null;
 		/** The selected landmark's handle is shown but cannot be dragged or nudged (the Delete tool: a landmark is clicked, not taken hold of). */
 		dragLocked?: boolean;
@@ -255,12 +255,13 @@
 	// a boundary (TierLane.svelte); the room it may go in is the page's (tiers/landmarks.ts).
 	let trackEl = $state<HTMLDivElement | null>(null);
 	let drag = $state<number | null>(null);
-	// the Adjust tool's handle being held: which landmark, and where it would go
+	// the Select tool's handle being held: which landmark, and where it would go
 	let hold = $state<{ index: number; sample: number } | null>(null);
 	/** Where the cursor was when the handle was taken: the drag snaps to that, not to the cursor that then follows it. */
 	let snapTo: number | null = null;
 	$effect(() => {
-		onPointDrag(drag);
+		// the cursor and the readout go with whichever handle is held (the selected one's, or any of the lane's)
+		onPointDrag(hold ? hold.sample : drag);
 	});
 
 	function pressHandle(event: PointerEvent) {

@@ -1,5 +1,5 @@
 /**
- * The properties of an interval or a landmark (design 18, the Adjust tool): its label and its time or times, in a dialog. What may be
+ * The properties of an interval or a landmark (design 18, the Select tool): its label and its time or times, in a dialog. What may be
  * edited is what the annotation holds: a label and a place. (The file format has free attributes, but nothing in the page reads or
  * writes them, so they are not offered here.) Pure: what is wrong with the values typed, and what they change.
  */
@@ -19,9 +19,17 @@ export interface Subject {
 	begin: number;
 	/** An interval's end; null for a landmark. */
 	end: number | null;
-	/** The room each edge has; null where the edge is not movable (the start of the lane, the end of the recording). */
+	/** The room each edge has; null where the edge is not movable. An edge at the edge of the lane has the whole inside of the interval, see `beginCuts`. */
 	beginRoom: EdgeRoom | null;
 	endRoom: EdgeRoom | null;
+	/**
+	 * The begin (or the end) is the start of the lane (the end of the recording): it cannot move, but a begin put later (an end put
+	 * earlier) cuts the interval there, and what is left over at the edge is a new interval with no label.
+	 */
+	beginCuts?: boolean;
+	endCuts?: boolean;
+	/** The interval that holds this one in its parent lane (the schema's containment rule), in samples: the edges an edge may snap to. */
+	parent?: { lane: string; label: string; begin: number; end: number } | null;
 	sampleRate: number;
 }
 
@@ -42,7 +50,7 @@ export const sampleOf = (typedMs: number, rate: number) => Math.round((typedMs *
 function edgeProblem(name: string, typedMs: number, at: number, room: EdgeRoom | null, rate: number): string | null {
 	if (!Number.isFinite(typedMs)) return `${name} is not a time.`;
 	if (same(typedMs, at, rate)) return null;
-	if (room === null) return `${name} cannot be moved: it is the edge of the ${name === 'End' ? 'recording' : 'lane'}.`;
+	if (room === null) return `${name} cannot be moved here.`;
 	const s = sampleOf(typedMs, rate);
 	if (s < room.lo || s > room.hi) return `${name} must be between ${fmt(ms(room.lo, rate))} and ${fmt(ms(room.hi, rate))} ms.`;
 	return null;
@@ -80,4 +88,28 @@ export function propertiesChange(s: Subject, v: Values): Change {
 		begin: same(v.beginMs, s.begin, s.sampleRate) ? null : sampleOf(v.beginMs, s.sampleRate),
 		end: s.end === null || same(v.endMs, s.end, s.sampleRate) ? null : sampleOf(v.endMs, s.sampleRate)
 	};
+}
+
+/**
+ * What was typed in the two time fields, as times in ms. A plain number is a place. A number with a sign is an interval from the
+ * OTHER edge: in End, "+10" is 10 ms after the begin; in Begin, "-10" is 10 ms before the end ("+10.00 ms" and "-10" both read; the unit
+ * may be written). Only one of them can be relative, since each would be counted from the other. For a landmark there is the one time.
+ * `problem` is why the text is not a time, or null; whether the time is allowed is `propertiesProblem`'s.
+ */
+export function resolveTimes(s: Subject, beginText: string, endText: string): { beginMs: number; endMs: number; relative: { begin: boolean; end: boolean }; problem: string | null } {
+	// a space may follow the sign ("- 10"), and the unit may be written; a space inside a number is not one
+	const clean = (t: string) => t.trim().replace(/\s*ms$/i, '').replace(/^([+-])\s+/, '$1');
+	const b = clean(beginText);
+	const e = clean(endText);
+	const rel = (t: string) => /^[+-]/.test(t);
+	const num = (t: string) => (t === '' ? NaN : Number(t));
+	if (s.kind !== 'interval' || s.end === null) return { beginMs: rel(b) ? Number(b.slice(1)) * (b[0] === '-' ? -1 : 1) : num(b), endMs: 0, relative: { begin: false, end: false }, problem: null };
+	const relative = { begin: rel(b), end: rel(e) };
+	if (relative.begin && relative.end) return { beginMs: NaN, endMs: NaN, relative, problem: 'Only one edge can be typed relative to the other.' };
+	let beginMs = relative.begin ? NaN : num(b);
+	let endMs = relative.end ? NaN : num(e);
+	// at most one is relative, so the other is a number typed: the relative one is counted from it
+	if (relative.end) endMs = beginMs + num(e.slice(1)) * (e[0] === '-' ? -1 : 1);
+	if (relative.begin) beginMs = endMs + num(b.slice(1)) * (b[0] === '-' ? -1 : 1);
+	return { beginMs, endMs, relative, problem: null };
 }

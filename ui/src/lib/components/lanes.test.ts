@@ -524,3 +524,10 @@ describe('the toolbar and the find bar are there for a level of landmark lanes a
 		expect(route.slice(at, bar)).not.toMatch(/\{\/if\}\s*\n\s*<!-- One scroller/);
 	});
 });
+
+describe('the signal lanes are marked for the Insert tool', () => {
+	it('the waveform, the spectrogram and the traces carry data-signal, and the time ruler and the label lanes do not', () => {
+		for (const f of ['WaveformLane.svelte', 'SpectrogramLane.svelte', 'TraceLane.svelte']) expect(read(f), f).toMatch(/data-signal/);
+		for (const f of ['TimeLane.svelte', 'TierLane.svelte', 'PointLane.svelte']) expect(read(f), f).not.toMatch(/data-signal/);
+	});
+});

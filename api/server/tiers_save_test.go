@@ -14,6 +14,7 @@ import (
 
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
+	"github.com/speech-coder/xkl-workshop/api/document"
 	"github.com/speech-coder/xkl-workshop/api/logging"
 	"github.com/speech-coder/xkl-workshop/api/registry"
 )
@@ -447,5 +448,66 @@ func TestTwoTextGridsWithTheSameVariantNameAreBothImported(t *testing.T) {
 	again := get(t, h)
 	if len(again.Sets) != 2 || strings.Join(files(t, root), ",") != strings.Join(before, ",") {
 		t.Fatalf("%+v", again.Sets)
+	}
+}
+
+// The page edits a label and a place, not the free attributes: a save must not drop what it never saw.
+func TestASaveKeepsTheAttributesOfWhatItKeeps(t *testing.T) {
+	root, srv := saveSetup(t)
+	h := srv.Routes()
+	first := get(t, h).Sets[0]
+	ds, err := document.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := document.Key("a.wav", "LEXI")
+	rd, err := ds.Get(ctx(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := rd.Doc.Clone()
+	doc.Tiers[0].Intervals[0].Attributes = []document.Attribute{{Key: "stress", Value: "primary"}}
+	doc.Tiers[0].Intervals[1].Attributes = []document.Attribute{{Key: "note", Value: "breathy"}}
+	res, err := ds.Write(ctx(), key, doc, rd.Rev, local, localClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the page: the first label edited, the second cut in two (the first part keeps its id, the new part has none)
+	id0, id1 := first.Tiers[0].Intervals[0].ID, first.Tiers[0].Intervals[1].ID
+	body := fmt.Sprintf(`{"source":"a.LEXI.annot.json","base_revision":%d,"tiers":[{"item":1,"intervals":[{"id":"%s","start_sample":0,"end_sample":16000,"label":"hullo"},{"id":"%s","start_sample":16000,"end_sample":24000,"label":"wor"},{"start_sample":24000,"end_sample":32000,"label":"ld"}]}]}`, res.Rev, id0, id1)
+	if w := postSave(h, "/api/tiers/a", body); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	after, err := ds.Get(ctx(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iv := after.Doc.Tiers[0].Intervals
+	if len(iv) != 3 || len(iv[0].Attributes) != 1 || iv[0].Attributes[0].Value != "primary" || len(iv[1].Attributes) != 1 || iv[1].Attributes[0].Value != "breathy" || len(iv[2].Attributes) != 0 {
+		t.Fatalf("attributes after the save: %+v", iv)
+	}
+}
+
+func TestASaveWithOneIdTwiceIsRefusedAndKeepsTheAttributesWhereTheyWere(t *testing.T) {
+	root, srv := saveSetup(t)
+	h := srv.Routes()
+	first := get(t, h).Sets[0]
+	ds, _ := document.Open(root)
+	key, _ := document.Key("a.wav", "LEXI")
+	rd, _ := ds.Get(ctx(), key)
+	doc := rd.Doc.Clone()
+	doc.Tiers[0].Intervals[0].Attributes = []document.Attribute{{Key: "stress", Value: "primary"}}
+	res, err := ds.Write(ctx(), key, doc, rd.Rev, local, localClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id0 := first.Tiers[0].Intervals[0].ID
+	body := fmt.Sprintf(`{"source":"a.LEXI.annot.json","base_revision":%d,"tiers":[{"item":1,"intervals":[{"id":"%s","start_sample":0,"end_sample":8000,"label":"a"},{"id":"%s","start_sample":8000,"end_sample":32000,"label":"b"}]}]}`, res.Rev, id0, id0)
+	if w := postSave(h, "/api/tiers/a", body); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	after, _ := ds.Get(ctx(), key)
+	if after.Rev != res.Rev || len(after.Doc.Tiers[0].Intervals[0].Attributes) != 1 {
+		t.Fatalf("a refused save changed the annotation: rev %d, %+v", after.Rev, after.Doc.Tiers[0].Intervals)
 	}
 }

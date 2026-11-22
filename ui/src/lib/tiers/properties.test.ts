@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { propertiesChange, propertiesProblem, sampleOf, type Subject } from './properties';
+import { propertiesChange, propertiesProblem, resolveTimes, sampleOf, type Subject } from './properties';
 
 const RATE = 16000;
 // an interval of 1 s to 2 s in a lane; its begin may go 1 sample after the one before it began (0.5 s), its end up to 1 sample before the next ends (3 s)
@@ -29,9 +29,9 @@ describe('what is wrong with the properties typed', () => {
 	it('refuses a move of an edge that cannot move, but not the same time typed again', () => {
 		const first = { ...iv, begin: 0, beginRoom: null };
 		expect(propertiesProblem(first, { label: 'she', beginMs: 0, endMs: 2000 })).toBeNull();
-		expect(propertiesProblem(first, { label: 'she', beginMs: 10, endMs: 2000 })).toBe('Begin cannot be moved: it is the edge of the lane.');
+		expect(propertiesProblem(first, { label: 'she', beginMs: 10, endMs: 2000 })).toBe('Begin cannot be moved here.');
 		const last = { ...iv, endRoom: null };
-		expect(propertiesProblem(last, { ...same, endMs: 2100 })).toBe('End cannot be moved: it is the edge of the recording.');
+		expect(propertiesProblem(last, { ...same, endMs: 2100 })).toBe('End cannot be moved here.');
 	});
 	it('refuses an end that is not after the begin, though each is in its own room', () => {
 		const wide = { ...iv, beginRoom: { lo: 1, hi: 47999 }, endRoom: { lo: 1, hi: 47999 } };
@@ -63,5 +63,40 @@ describe('what the properties change', () => {
 	it('sampleOf rounds a time to the nearest sample', () => {
 		expect(sampleOf(1000.03, RATE)).toBe(16000);
 		expect(sampleOf(1000.04, RATE)).toBe(16001);
+	});
+});
+
+describe('times typed relative to the other edge', () => {
+	it('reads a plain number as a place, with or without the unit', () => {
+		expect(resolveTimes(iv, '1000', '2000')).toMatchObject({ beginMs: 1000, endMs: 2000, problem: null, relative: { begin: false, end: false } });
+		expect(resolveTimes(iv, ' 1000.5 ms', '2000 MS')).toMatchObject({ beginMs: 1000.5, endMs: 2000 });
+	});
+	it('reads a signed End as an interval from the begin: +10 is 10 ms after it, -10 before', () => {
+		expect(resolveTimes(iv, '1000', '+10.00 ms')).toMatchObject({ beginMs: 1000, endMs: 1010, relative: { begin: false, end: true } });
+		expect(resolveTimes(iv, '1000', '- 10')).toMatchObject({ endMs: 990 });
+	});
+	it('reads a signed Begin as an interval from the end: -10 is 10 ms before it, +10 after', () => {
+		expect(resolveTimes(iv, '-10', '2000')).toMatchObject({ beginMs: 1990, endMs: 2000, relative: { begin: true, end: false } });
+		expect(resolveTimes(iv, '+10 ms', '2000')).toMatchObject({ beginMs: 2010 });
+	});
+	it('counts from the other edge as typed, not as it was', () => {
+		expect(resolveTimes(iv, '1500', '+20')).toMatchObject({ beginMs: 1500, endMs: 1520 });
+	});
+	it('refuses both relative, and a signed text that is not a number', () => {
+		expect(resolveTimes(iv, '-10', '+10').problem).toBe('Only one edge can be typed relative to the other.');
+		expect(Number.isNaN(resolveTimes(iv, '1000', '+abc').endMs)).toBe(true);
+		expect(Number.isNaN(resolveTimes(iv, '1000', '+').endMs)).toBe(true);
+	});
+	it('does not read a space inside a number as part of it', () => {
+		expect(Number.isNaN(resolveTimes(iv, '1000', '1 5').endMs)).toBe(true);
+		expect(Number.isNaN(resolveTimes(iv, '1000', '+1 5').endMs)).toBe(true);
+	});
+	it('gives a landmark its one time, and a sign there is not relative', () => {
+		expect(resolveTimes(pt, '1200', '')).toMatchObject({ beginMs: 1200, endMs: 0 });
+		expect(resolveTimes(pt, '+5', '').beginMs).toBe(5);
+	});
+	it('a relative End that lands outside the interval is refused by the rules that refuse any time', () => {
+		const r = resolveTimes(iv, '1000', '-10');
+		expect(propertiesProblem(iv, { label: 'she', beginMs: r.beginMs, endMs: r.endMs })).toBe('End must be between 1000.06 and 2999.94 ms.');
 	});
 });

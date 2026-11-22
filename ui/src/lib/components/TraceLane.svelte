@@ -205,7 +205,7 @@
 		</div>
 		<div class="range" title="the range the y axis spans">{axisLabel ?? '—'}</div>
 	</div>
-	<div class="track" data-timeline>
+	<div class="track" data-timeline data-signal>
 		<canvas bind:this={canvas} style="width: {width}px; height: {height}px"></canvas>
 		{#if note}<div class="placeholder">{note}</div>{/if}
 	</div>

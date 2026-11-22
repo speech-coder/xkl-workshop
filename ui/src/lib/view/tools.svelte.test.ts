@@ -60,9 +60,9 @@ const build = (...ids: ToolId[]) => {
 };
 
 describe('the keys of the tools are the ones the list and the tooltips name', () => {
-	const KEYS: Record<ToolId, keyof typeof TOOL_KEYS> = { select: 'toolSelect', insert: 'toolInsert', adjust: 'toolAdjust', delete: 'toolDelete' };
+	const KEYS: Record<ToolId, keyof typeof TOOL_KEYS> = { select: 'toolSelect', insert: 'toolInsert', delete: 'toolDelete' };
 	it('is each key in TOOL_KEYS and in the `?` list, doing what it says in the dispatcher (the list of keys has no dispatch of its own for these)', () => {
-		build('insert', 'adjust', 'delete');
+		build('insert', 'delete');
 		view.setEditMode(true);
 		const shown = BINDINGS.map((b) => b.display).join(' | ');
 		for (const id of [...TOOL_IDS].reverse()) {
@@ -77,38 +77,38 @@ describe('the keys of the tools are the ones the list and the tooltips name', ()
 });
 
 describe('the tool of a card', () => {
-	it('is Select, and the palette has the four tools, only the built ones choosable', () => {
+	it('is Select, and the palette has the three tools, only the built ones choosable', () => {
 		view.setEditMode(true);
 		flushSync();
 		expect(view.currentTool).toBe('select');
-		expect(Object.keys(view.palette)).toEqual(['select', 'insert', 'adjust', 'delete']);
+		expect(Object.keys(view.palette)).toEqual(['select', 'insert', 'delete']);
 		expect(view.palette.select.enabled).toBe(true);
 		expect(view.palette.insert.enabled).toBe(true);
-		for (const id of ['adjust', 'delete'] as ToolId[]) expect(view.palette[id].enabled).toBe(true);
+		expect(view.palette.delete.enabled).toBe(true);
 	});
 
 	it('refuses a tool that is not built, says why in the status line, and stays where it was', () => {
 		view.setEditMode(true);
-		built.splice(built.indexOf('adjust'), 1); // every tool is built now: take one away to see what a tool that is not does
+		built.splice(built.indexOf('delete'), 1); // every tool is built now: take one away to see what a tool that is not does
 		flushSync();
-		view.selectTool('adjust');
+		view.selectTool('delete');
 		expect(view.currentTool).toBe('select');
-		expect(view.saveNote?.text).toMatch(/Adjust: not built yet/);
+		expect(view.saveNote?.text).toMatch(/Delete: not built yet/);
 	});
 
 	it('changes with a click or the Alt keys, by the key and not the character it types', () => {
-		build('insert', 'adjust', 'delete');
+		build('insert', 'delete');
 		view.setEditMode(true);
-		view.selectTool('adjust');
-		expect(view.currentTool).toBe('adjust');
+		view.selectTool('delete');
+		expect(view.currentTool).toBe('delete');
 		expect(key('KeyI', { altKey: true, key: 'ˆ' }).defaultPrevented).toBe(true);
 		expect(view.currentTool).toBe('insert');
 		key('KeyD', { altKey: true });
 		expect(view.currentTool).toBe('delete');
 		key('KeyS', { altKey: true });
 		expect(view.currentTool).toBe('select');
-		key('KeyA', { altKey: true });
-		expect(view.currentTool).toBe('adjust');
+		key('KeyA', { altKey: true }); // Adjust is gone: its key does nothing
+		expect(view.currentTool).toBe('select');
 	});
 
 	it('is changed by no Alt key when viewing, and not by Alt with Shift or Ctrl', () => {
@@ -141,14 +141,14 @@ describe('the tool of a card', () => {
 	});
 
 	it('goes back to Select when another lane is chosen, whichever way, and stays when the same one is', () => {
-		build('insert', 'adjust');
+		build('insert');
 		view.setEditMode(true);
 		flushSync();
 		const here = view.editLane!;
 		const other = here === 1 ? 2 : 1;
-		view.selectTool('adjust');
+		view.selectTool('insert');
 		view.chooseEditLane(here);
-		expect(view.currentTool).toBe('adjust');
+		expect(view.currentTool).toBe('insert');
 		view.chooseEditLane(other);
 		expect(view.currentTool).toBe('select');
 		view.selectTool('insert');
@@ -157,12 +157,12 @@ describe('the tool of a card', () => {
 	});
 
 	it('is not changed by a save', async () => {
-		build('adjust');
+		build('insert');
 		view.setEditMode(true);
-		view.selectTool('adjust');
+		view.selectTool('insert');
 		await view.loadTiers('r.wav');
 		flushSync();
-		expect(view.currentTool).toBe('adjust');
+		expect(view.currentTool).toBe('insert');
 	});
 
 	it('does not replace a failure that is being shown, with the reason a tool is dimmed', () => {
@@ -196,11 +196,12 @@ describe('the Insert tool (design 18)', () => {
 	const intervals = () => liveIntervals(view.edits, 'r.annot.json', SET_FILE).length;
 	const SET_FILE = { item: 1, name: 'word', intervals: [{ t0_s: 0, t1_s: 1, text: '' }, { t0_s: 1, t1_s: 10, text: 'she' }] } as never;
 	/** A click on a lane's track: the stack's own handler, with a track that is 1000 px wide at 160 samples a pixel. */
-	const laneClick = (tier: string | null, x: number, detail = 1) => {
+	const laneClick = (tier: string | null, x: number, detail = 1, signal = false) => {
 		const root = document.createElement('div');
 		if (tier) root.setAttribute('data-tier', tier);
 		const track = document.createElement('div');
 		track.setAttribute('data-timeline', '');
+		if (signal) track.setAttribute('data-signal', '');
 		track.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
 		root.append(track);
 		document.body.append(root);
@@ -225,6 +226,52 @@ describe('the Insert tool (design 18)', () => {
 		expect(intervals()).toBe(3);
 		expect(view.dirty).toBe(true);
 		expect(view.editingId).not.toBeNull(); // the new piece is named at once
+	});
+
+	it('makes an interval of a span dragged in an unlabelled stretch: two cuts, one step, named at once', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.insertSpan(0.7 * rate, 0.2 * rate); // dragged right to left: the same span
+		const mid = liveIntervals(view.edits, 'r.annot.json', word).find((x) => Math.abs(x.t0 - 0.2) < 1e-6);
+		expect(mid && Math.abs(mid.t1 - 0.7) < 1e-6).toBe(true);
+		expect(liveIntervals(view.edits, 'r.annot.json', word)).toHaveLength(4);
+		expect(view.editingId).not.toBeNull();
+		expect(view.edits.undone).toHaveLength(1);
+	});
+
+	it('gives the whole span up, both cuts, when its name is not typed (Escape)', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.insertSpan(0.2 * rate, 0.7 * rate);
+		view.cancelIntervalName();
+		expect(liveIntervals(view.edits, 'r.annot.json', word)).toHaveLength(2);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('gives up a span that starts at the start of its stretch, whose first piece is not a new one', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.insertSpan(0, 0.5 * rate);
+		expect(liveIntervals(view.edits, 'r.annot.json', word)).toHaveLength(3);
+		view.cancelIntervalName();
+		expect(liveIntervals(view.edits, 'r.annot.json', word)).toHaveLength(2);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('refuses a span over a label or across a boundary, and says why, changing nothing', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.insertSpan(2 * rate, 3 * rate);
+		expect(view.saveNote?.text).toMatch(/^Not cut: .*already labelled "she"/);
+		view.insertSpan(0.5 * rate, 3 * rate);
+		expect(view.saveNote?.text).toMatch(/^Not cut: .*crosses the boundary/);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('makes no span unless the tool is Insert', () => {
+		toLane(1);
+		view.insertSpan(0.2 * rate, 0.7 * rate);
+		expect(view.dirty).toBe(false);
 	});
 
 	it('does nothing when the tool is not Insert', () => {
@@ -294,6 +341,62 @@ describe('the Insert tool (design 18)', () => {
 		expect(view.cursorSample).toBe(400 * 160);
 		expect(view.dirty).toBe(false);
 		expect(insertedPoints(view.edits, 'r.annot.json', 2)).toEqual([]);
+	});
+
+	it('works on the signal (waveform, spectrogram, energy, pitch) as a click in the interval lane being edited does: it cuts there', () => {
+		toLane(1);
+		view.selectTool('insert');
+		laneClick(null, 200, 1, true);
+		expect(view.cursorSample).toBe(2 * rate);
+		expect(intervals()).toBe(3);
+		expect(view.selectedRef).toEqual({ item: 1, id: 'r.annot.json:1:-1' }); // the new piece is the one selected (its name box needs a page)
+	});
+
+	it('works on the signal as a click in the landmark lane being edited does: it adds a landmark there', () => {
+		toLane(2);
+		view.selectTool('insert');
+		laneClick(null, 200, 1, true);
+		expect(insertedPoints(view.edits, 'r.annot.json', 2).map((p) => p.t)).toEqual([2]);
+	});
+
+	it('does not insert on the second click of a double-click on the signal, and the double-click opens no landmark dialog in an interval lane', () => {
+		toLane(1);
+		view.selectTool('insert');
+		laneClick(null, 200, 1, true);
+		laneClick(null, 200, 2, true);
+		expect(intervals()).toBe(3);
+		view.editingId = null;
+		const track = document.createElement('div');
+		view.doubleClickWave({ clientX: 250, target: document.createElement('canvas') } as unknown as MouseEvent, track);
+		expect(view.annotate).toBeNull();
+	});
+
+	it('does not insert on the click that ends a drag across the signal', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.notePress({ clientX: 100 } as PointerEvent);
+		laneClick(null, 200, 1, true);
+		expect(view.cursorSample).toBe(2 * rate);
+		expect(intervals()).toBe(2);
+		view.notePress({ clientX: 198 } as PointerEvent); // a press and release within a few pixels is a click
+		laneClick(null, 200, 1, true);
+		expect(intervals()).toBe(3);
+		view.editingId = null;
+		view.notePress({ clientX: 10 } as PointerEvent);
+		laneClick(null, 5, 1, true); // that press has been used: a click with none of its own is a click
+		laneClick(null, 700, 1, true);
+		expect(intervals()).toBe(4);
+	});
+
+	it('only moves the cursor on the signal in the other tools', () => {
+		toLane(1);
+		for (const t of ['select', 'delete'] as const) {
+			view.selectTool(t);
+			laneClick(null, 200, 1, true);
+			expect(view.cursorSample).toBe(2 * rate);
+			expect(intervals()).toBe(2);
+			expect(view.dirty).toBe(false);
+		}
 	});
 
 	it('only moves the cursor when the tool is Select, in the landmark lane too', () => {

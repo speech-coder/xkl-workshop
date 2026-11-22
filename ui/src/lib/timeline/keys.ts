@@ -138,7 +138,7 @@ export const WHEEL_MAX_MS = 200;
  * Bound a wheel movement to [WHEEL_MIN_MS, WHEEL_MAX_MS], keeping direction.
  *
  * Deliberately NOT applied inside moveCursorSamples: the arrow keys step by a
- * whole window on purpose - stepleft/stepright in the original - and bounding
+ * window fraction and bounding
  * those would break a binding taken from the Motif application. This is the
  * wheel's policy alone.
  */
@@ -177,15 +177,18 @@ export function moveCursorMs(s: NavState, deltaMs: number, widthPx: number): Nav
 	return moveCursor(s, (deltaMs * s.timeline.sampleRate) / 1000, widthPx);
 }
 
+/** How much of the window an arrow key moves it: a quarter, so what was in the middle of the window is still in view. */
+export const WINDOW_STEP = 0.25;
+
 /**
- * Left/right arrow: step the cursor by the width of the window, or by exactly
- * 1 ms once the window is down to a millisecond (stepleft/stepright).
+ * Left/right arrow: move the window back or forward by a quarter of its width. The window keeps its size (4 s stays 4 s, and moves
+ * by 1 s) and the cursor stays where it is; the view stops at the start and at the end of the recording. (The original stepped the
+ * cursor a whole window, so the view jumped by a whole window.)
  */
 export function stepByWindow(s: NavState, direction: -1 | 1, widthPx: number): NavState {
-	const oneMs = s.timeline.sampleRate / 1000;
-	const span = visibleSamples(s.timeline, widthPx);
-	const step = span <= oneMs ? oneMs : span;
-	return moveCursor(s, direction * step, widthPx);
+	const t = s.timeline;
+	const span = visibleSamples(t, widthPx);
+	return { ...s, timeline: clampScroll({ ...t, viewStartSample: Math.round(t.viewStartSample + direction * span * WINDOW_STEP) }, widthPx) };
 }
 
 /** Up arrow: halve the window and re-centre it on the cursor. */
@@ -372,7 +375,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Move',
 		keys: ['ArrowLeft', 'ArrowRight'],
 		display: '\u2190 / \u2192',
-		action: 'Cursor back / forward one window'
+		action: 'Move the window back / forward by a quarter of its width'
 	},
 	{ group: 'Move', keys: ['t'], display: 't', action: 'Move cursor to a time in seconds' },
 	{ group: 'Zoom', keys: ['ArrowUp'], display: '\u2191', action: 'Zoom in, centred on the cursor' },
@@ -491,8 +494,8 @@ export const BINDINGS: Binding[] = [
 	{
 		group: 'Annotation',
 		keys: [],
-		display: 'Alt+S / Alt+I / Alt+A / Alt+D',
-		action: 'Choose the Select / Insert / Adjust / Delete tool (Edit mode); Esc goes back to Select'
+		display: 'Alt+S / Alt+I / Alt+D',
+		action: 'Choose the Select / Insert / Delete tool (Edit mode); Esc goes back to Select'
 	},
 	{
 		group: 'Annotation',

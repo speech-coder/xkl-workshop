@@ -87,4 +87,91 @@ describe('PropertiesDialog', () => {
 		e.type('input.label', 'x');
 		expect(e.calls.edits).toBe(1);
 	});
+
+	it('reads +10 in End as 10 ms after the begin and says where that is; OK sends the time, not the text', async () => {
+		const { q, type, submit, calls, ok } = await show(iv);
+		type('input.end', '+10.00 ms');
+		expect(q('[data-resolved=end]').textContent).toBe('= 1010 ms');
+		expect(ok().disabled).toBe(false);
+		submit();
+		expect(calls.submit).toEqual([{ label: 'she', beginMs: 1000, endMs: 1010 }]);
+	});
+	it('reads -10 in Begin as 10 ms before the end', async () => {
+		const { q, type, submit, calls } = await show(iv);
+		type('input.begin', '-10');
+		expect(q('[data-resolved=begin]').textContent).toBe('= 1990 ms');
+		submit();
+		expect(calls.submit).toEqual([{ label: 'she', beginMs: 1990, endMs: 2000 }]);
+	});
+	it('counts from the other edge as typed, shows nothing for a plain number, and refuses both signed', async () => {
+		const { q, type, ok } = await show(iv);
+		type('input.begin', '1500');
+		type('input.end', '+20');
+		expect(q('[data-resolved=end]').textContent).toBe('= 1520 ms');
+		expect(q('[data-resolved=begin]')).toBeNull();
+		type('input.begin', '-5');
+		expect(q('.message').textContent).toBe('Only one edge can be typed relative to the other.');
+		expect(ok().disabled).toBe(true);
+	});
+	it('refuses a signed time that lands outside what the edge may be, with the rule', async () => {
+		const { q, type, ok } = await show(iv);
+		type('input.end', '-10'); // 990, before the begin
+		expect(q('.message').textContent).toMatch(/End must be between/);
+		expect(ok().disabled).toBe(true);
+	});
+	it('lets an edge at the edge of the lane be typed, and says that it cuts', async () => {
+		const last: Subject = { ...iv, begin: 64000, end: 160000, endRoom: { lo: 64001, hi: 159999 }, endCuts: true };
+		const { q, type, submit, calls } = await show(last);
+		expect(q<HTMLInputElement>('input.end').readOnly).toBe(false);
+		expect(q('.note').textContent).toMatch(/cuts the interval there/);
+		type('input.end', '+500');
+		submit();
+		expect(calls.submit).toEqual([{ label: 'she', beginMs: 4000, endMs: 4500 }]);
+	});
+	it('does not offer a cut, or a note about one, where an edge moves as a boundary', async () => {
+		const { q } = await show(iv);
+		expect(q('.note').textContent).not.toMatch(/cuts/);
+	});
+
+	describe('snap to the parent', () => {
+		const parent = { lane: 'words', label: 'she', begin: 12000, end: 40000 };
+		const ph: Subject = { kind: 'interval', lane: 'phones', label: 'sh', begin: 16000, end: 32000, beginRoom: { lo: 12000, hi: 31999 }, endRoom: { lo: 16001, hi: 40000 }, parent, sampleRate: RATE };
+		it('fills an edge with the parent edge, and the usual rules still apply to it', async () => {
+			const { q, ok, submit, calls } = await show(ph);
+			q<HTMLButtonElement>('button[data-snap="begin"]').click();
+			flushSync();
+			expect(q<HTMLInputElement>('input.begin').value).toBe('750');
+			expect(calls.edits).toBe(1);
+			q<HTMLButtonElement>('button[data-snap="end"]').click();
+			flushSync();
+			expect(q<HTMLInputElement>('input.end').value).toBe('2500');
+			expect(ok().disabled).toBe(false);
+			submit();
+			expect(calls.submit).toEqual([{ label: 'sh', beginMs: 750, endMs: 2500 }]);
+		});
+		it('is refused where the room does not reach the parent edge', async () => {
+			const { q, ok } = await show({ ...ph, beginRoom: { lo: 14000, hi: 31999 } });
+			q<HTMLButtonElement>('button[data-snap="begin"]').click();
+			flushSync();
+			expect(ok().disabled).toBe(true);
+		});
+		it('is not offered without a parent, for a landmark, or where the edge is already there', async () => {
+			expect((await show(iv)).q('button.snap')).toBeNull();
+			document.body.innerHTML = '';
+			const { q } = await show({ ...ph, begin: 12000, beginRoom: { lo: 12000, hi: 31999 } });
+			expect(q('button[data-snap="begin"]')).toBeNull();
+			expect(q('button[data-snap="end"]')).not.toBeNull();
+		});
+		it('is not offered for an edge that cannot be typed in', async () => {
+			const { q } = await show({ ...ph, beginRoom: null });
+			expect(q('button[data-snap="begin"]')).toBeNull();
+		});
+		it('goes once the edge is the parent edge, and is back when it is not', async () => {
+			const { q, type } = await show(ph);
+			type('input.begin', '750');
+			expect(q('button[data-snap="begin"]')).toBeNull();
+			type('input.begin', '800');
+			expect(q('button[data-snap="begin"]')).not.toBeNull();
+		});
+	});
 });

@@ -60,10 +60,22 @@ const fmt = (t: number) => `${(t * 1000).toFixed(1)} ms`;
  * recording, or when the label is not one.
  */
 export function planAnnotate(e: Edits, source: string, tier: FileTier, begin: number, end: number, text: string, minSeconds: number): Plan {
-	const no = (problem: string): Plan => ({ ok: false, problem });
 	text = text.trim(); // a name with a space at either end would not be found by its own letters
 	const bad = annotateLabelProblem(text);
-	if (bad) return no(bad);
+	if (bad) return { ok: false, problem: bad };
+	const cut = cutSpan(e, source, tier, begin, end, minSeconds);
+	if (!cut.ok) return cut;
+	const original = cut.ref.index > 0 ? (tier.intervals[cut.ref.index - 1]?.text ?? '') : '';
+	return { ok: true, edits: joinSteps(e, setLabel(cut.edits, cut.ref, original, text)), ref: cut.ref };
+}
+
+/**
+ * The edits that make an interval of the span `begin`..`end` (seconds) inside one unlabelled stretch of a lane: a cut at each end that is
+ * not already a boundary. The interval has no label yet (the Insert tool's drag names it afterwards). As one step to undo; refused, with
+ * the reason, if the span crosses a boundary, is already labelled, or a piece would be shorter than a sample.
+ */
+export function cutSpan(e: Edits, source: string, tier: FileTier, begin: number, end: number, minSeconds: number): Plan {
+	const no = (problem: string): Plan => ({ ok: false, problem });
 	if (!(Number.isFinite(begin) && Number.isFinite(end)) || !(end > begin)) return no('There is no span: the end must be after the start.');
 	const tol = Math.max(minSeconds, 1e-9);
 	const live = liveIntervals(e, source, tier);
@@ -90,8 +102,6 @@ export function planAnnotate(e: Edits, source: string, tier: FileTier, begin: nu
 		if (!cut) return no(`Not made: ${splitProblem(cur, source, tier, end, minSeconds) ?? 'it cannot be cut there.'}`);
 		cur = cut.edits;
 	}
-	const original = middle.index > 0 ? (tier.intervals[middle.index - 1]?.text ?? '') : '';
-	cur = setLabel(cur, middle, original, text);
 	return { ok: true, edits: joinSteps(e, cur), ref: middle };
 }
 

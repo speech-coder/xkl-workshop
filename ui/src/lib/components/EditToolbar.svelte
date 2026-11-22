@@ -109,9 +109,9 @@
 	} = $props();
 
 	const K = TOOL_KEYS;
-	const TOOL_NAMES: Record<ToolId, string> = { select: 'Select', insert: 'Insert', adjust: 'Adjust', delete: 'Delete' };
-	const TOOL_ICON: Record<ToolId, IconName> = { select: 'pointer', insert: 'plus', adjust: 'adjust', delete: 'trash' };
-	const TOOL_KEY: Record<ToolId, ToolKey> = { select: 'toolSelect', insert: 'toolInsert', adjust: 'toolAdjust', delete: 'toolDelete' };
+	const TOOL_NAMES: Record<ToolId, string> = { select: 'Select', insert: 'Insert', delete: 'Delete' };
+	const TOOL_ICON: Record<ToolId, IconName> = { select: 'pointer', insert: 'plus', delete: 'trash' };
+	const TOOL_KEY: Record<ToolId, ToolKey> = { select: 'toolSelect', insert: 'toolInsert', delete: 'toolDelete' };
 	// what a command that waits for a save says: one sentence, so the commands cannot drift apart
 	const WAIT_SAVING = 'Wait: the edits are being saved';
 	const MAX_LISTED = 8;

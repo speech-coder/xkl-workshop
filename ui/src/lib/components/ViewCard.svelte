@@ -153,6 +153,7 @@
 			class="workspace"
 			class:single={!hasFrequencyColumn(view.shown)}
 			onwheel={(e) => !inactive && view.onWheel(e)}
+			onpointerdown={(e) => view.notePress(e)}
 			onpointerdowncapture={(e) => {
 				if (!pressedInactive) return;
 				swallowed = true;
@@ -359,8 +360,9 @@
 									onMenu={view.editMode ? (x, y) => view.openLaneMenu(tier.name, x, y) : null}
 									onContext={(iv) => view.labelIntervalByMouse(tier, iv)}
 									onInsertAt={view.insertClicks && view.editLane === tier.item ? view.insertAtClick : null}
+									onInsertSpan={view.insertClicks && view.editLane === tier.item ? view.insertSpan : null}
 									onDeleteClick={view.deleteClicks && view.editLane === tier.item ? view.deleteAfterClick : null}
-									onProperties={view.adjustClicks && view.editLane === tier.item
+									onProperties={view.selectEdits && view.editLane === tier.item
 										? (iv) => {
 												// the one double-clicked, whatever else the first click left selected
 												view.selectedRef = { item: tier.item, id: iv.id };
@@ -435,9 +437,9 @@
 									}}
 									onZoom={(sample) => !(view.deleteClicks && view.editLane === tier.item) && (view.timeline = zoomAroundPoint(view.timeline, sample, view.laneWidth))}
 									dragLocked={view.deleteClicks}
-									handles={view.adjustClicks && view.editLane === tier.item ? view.landmarkHandles(tier) : null}
+									handles={view.selectEdits && view.editLane === tier.item ? view.landmarkHandles(tier) : null}
 									onPointMoveAt={(index, sample) => view.moveLandmark(tier.item, index, sample)}
-									onDouble={view.adjustClicks && view.editLane === tier.item
+									onDouble={view.selectEdits && view.editLane === tier.item
 										? (sample) => {
 												view.selectLandmark(tier, sample);
 												view.openProperties();

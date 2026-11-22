@@ -391,7 +391,7 @@ describe('PointLane right-click', () => {
 	});
 });
 
-describe('PointLane with the Adjust tool (design 18)', () => {
+describe('PointLane with the Select tool handles (design 18)', () => {
 	// every landmark has a handle: 0.25 s (x = 200) may go between x = 100 and 350, 0.75 s (x = 600) between 400 and 700 (20 samples a pixel)
 	const hs = [
 		{ index: 1, sample: 4000, text: 'V', lo: 2000, hi: 7000 },

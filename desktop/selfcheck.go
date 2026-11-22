@@ -945,7 +945,7 @@ const selfCheckScript = `
       const lmLane = document.querySelector('.pointlane[data-tier=LM]');
       lmLane.querySelector('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: xAt(1.4) }));
       await sleep(500);
-      const lh = lmLane.querySelector('.handle');
+      const lh = (lmLane.querySelector('.handle.picked') || lmLane.querySelector('.handle'));
       res.lm_lane_marked = lmLane.classList.contains('editing') && !ipa().classList.contains('editing');
       res.lm_handle = !!lh && Math.abs(parseFloat(lh.getAttribute('aria-valuetext')) - 1400) < 1.5;
       if (lh) {
@@ -984,7 +984,7 @@ const selfCheckScript = `
       await setting('autosave: {enabled: true, seconds: 1}\n');
       await until('autosave_on', () => /autosave on/i.test(stat()), 6000);
       res.autosave_shown = /autosave on/i.test(stat());
-      const lh2 = document.querySelector('.pointlane[data-tier=LM] .handle'); lh2.focus();
+      const lh2 = (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle')); lh2.focus();
       lh2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
       await sleep(300);
       res.autosave_edit_pending = /1 unsaved edit/.test(stat());
@@ -995,7 +995,7 @@ const selfCheckScript = `
       res.autosave_point = lm3.points[1] ? lm3.points[1].t_s : null;
       await setting('autosave: {enabled: false, seconds: 1}\n');
       await until('autosave_off', () => !/autosave on/i.test(stat()), 6000);
-      const lh3 = document.querySelector('.pointlane[data-tier=LM] .handle'); lh3.focus();
+      const lh3 = (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle')); lh3.focus();
       lh3.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
       await sleep(2500);
       res.autosave_off_holds = /unsaved/.test(stat()) && !/No changes/.test(stat());
@@ -1072,7 +1072,7 @@ const selfCheckScript = `
       inLane('LM'); toggle('whole').click(); toggle('regular').click(); typeIn('.');
       await sleep(150);
       enter(); await sleep(400);
-      res.search_landmark = !!document.querySelector('.pointlane[data-tier=LM] .handle') && /\d+ of \d+/.test(summary());
+      res.search_landmark = !!(document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle')) && /\d+ of \d+/.test(summary());
       document.querySelector('[role=search] input[type=checkbox]').click();
       await sleep(100);
       enter(); await sleep(500);
@@ -1516,7 +1516,7 @@ const selfCheckScript = `
       fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
-      const h = () => q('.pointlane[data-tier=LM] .handle');
+      const h = () => (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       const at0 = parseFloat(h().getAttribute('aria-valuetext')), name0 = h().getAttribute('aria-label');
       key('c', { ctrlKey: true }); await sleep(300);
       key('v', { ctrlKey: true }); await sleep(300);
@@ -1581,10 +1581,12 @@ const selfCheckScript = `
       fb.value = 'V'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
-      const h = () => q('.pointlane[data-tier=LM] .handle');
+      const h = () => (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       const at0 = h() && h().getAttribute('aria-valuetext');
+      const hn = () => document.querySelectorAll('.pointlane[data-tier=LM] .handle').length; // every landmark has a handle in the Select tool
+      const hn0 = hn();
       key('x', { ctrlKey: true }); await sleep(500);
-      res.cx_point = !!at0 && /Cut the landmark/.test(stat()) && unsaved() === base + 1 && !h();
+      res.cx_point = !!at0 && /Cut the landmark/.test(stat()) && unsaved() === base + 1 && hn() === hn0 - 1;
       key('z', { ctrlKey: true }); await sleep(300);
       res.cx_point_undone = unsaved() === base;
       // leave a landmark selected and the bar and mode as they were found
@@ -1615,14 +1617,14 @@ const selfCheckScript = `
       res.tb_groups = groups.join(' | ');
       const order = Array.from(document.querySelectorAll('.toolbar .bar button')).map(b => tbName(b).replace(/ ?\d+$/, '').replace(/ Ctrl S$/, '').replace(/^Saved$/, 'Save'));
       res.tb_order = order.join(',');
-      // the tool palette (design 18): four tools in order, Select chosen and the status line saying so; the others dimmed with the step that builds them
+      // the tool palette (design 18): three tools in order, Select chosen and the status line saying so; the others dimmed with the step that builds them
       const radios = Array.from(document.querySelectorAll('.toolbar .bar [role=radiogroup][aria-label="Editing tool"] [role=radio]'));
       res.tb_palette = radios.map(r => r.getAttribute('aria-label') + ':' + r.getAttribute('aria-checked') + ':' + (r.getAttribute('aria-disabled') === 'true' ? 'dim' : 'on')).join(',');
       res.tb_palette_chip = !!q('.toolbar .status [data-tool-chip=select]');
       // in the landmark lane being edited, with the landmark the cut check above left selected (a handle on it says so)
-      res.tb_landmark_selected = !!q('.pointlane[data-tier=LM] .handle');
+      res.tb_landmark_selected = !!(document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       if (!(isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''))) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
-      res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM to add a landmark there/.test(btn('Insert tool').title);
+      res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM, or on the waveform or spectrogram, to add a landmark there/.test(btn('Insert tool').title);
       res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lanes/.test(btn('Merge').title);
       res.tb_lm_delete = !isOff(btn('Delete tool')) && /click a label, a boundary or a landmark/.test(btn('Delete tool').title);
       // the Delete key asks for the selected landmark, naming it and its lane (the Delete tool is checked below)
@@ -1632,7 +1634,7 @@ const selfCheckScript = `
       q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
       // in the interval lane being edited, the selection still in the landmark lane
       lane('ipa').querySelector('.name').click(); await sleep3(300);
-      res.tb_iv_insert = /click in ipa to cut the interval there in two/.test(btn('Insert tool').title);
+      res.tb_iv_insert = /click in ipa, or on the waveform or spectrogram, to cut the interval there in two/.test(btn('Insert tool').title);
       // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
       res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval first/.test(btn('Merge').title);
       res.tb_other_lane_off = isOff(btn('Cut')) && /click that lane's name/.test(btn('Cut').title);
@@ -1667,12 +1669,17 @@ const selfCheckScript = `
         const c0 = (document.querySelector('.cursor') || {}).style ? (document.querySelector('.cursor') || {}).style.left : '';
         wf.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: wr.left + wr.width * 0.3, clientY: wr.top + 5, detail: 1 }));
         await sleep3(300);
-        res.tb_insert_waveform_click_no_cut = boxes() === n0;
+        // the signal is where a boundary is judged: a click on the waveform cuts in the lane being edited, as a click in the lane does
+        const dlg2 = q('[role=dialog][aria-label^="New"]');
+        res.tb_insert_waveform_click_cuts = boxes() === n0 + 1 && !!dlg2;
+        if (dlg2) dlg2.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await sleep3(400);
+        res.tb_insert_waveform_escape_cuts_nothing = boxes() === n0;
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep3(200);
         res.tb_insert_escape_to_select = radios[0].getAttribute('aria-checked') === 'true';
         // the Delete tool: a click on a labelled interval asks, with the merges as other answers and Cancel changing nothing; a click on a
         // boundary asks about the two intervals; the tool stays on until another is chosen
-        radios[3].click(); await sleep3(200);
+        radios[2].click(); await sleep3(200);
         const unsaved0 = (q('.toolbar .status') || {}).textContent;
         const lab = Array.from(ipa().querySelectorAll('button.interval:not(.empty)')).filter(b => b.getBoundingClientRect().width > 40 && b.textContent.trim() !== '')[2]; // one with a neighbour on each side
         const lr = lab.getBoundingClientRect();
@@ -1687,16 +1694,14 @@ const selfCheckScript = `
         res.tb_delete_tool_boundary = /^Merge/.test((q('dialog[open] h2') || {}).textContent || '');
         q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
         res.tb_delete_tool_nothing_changed = (q('.toolbar .status') || {}).textContent === unsaved0 && boxes() === n0;
-        res.tb_delete_tool_stays = radios[3].getAttribute('aria-checked') === 'true';
-        // the Adjust tool: every landmark of the landmark lane has a handle; a double-click on an interval opens its properties (label and times),
-        // OK changes the label as one step and Undo puts it back; Cancel changes nothing; the tool stays until another is chosen
-        // choosing a lane puts the tool back on Select, so the lane first and then the tool
+        res.tb_delete_tool_stays = radios[2].getAttribute('aria-checked') === 'true';
+        // the Select tool, which is what Adjust was: every landmark of the landmark lane has a handle; a double-click on an interval opens its properties (label and times),
+        // OK changes the label as one step and Undo puts it back; Cancel changes nothing; Select is the tool a lane starts with, and stays
+        // choosing a lane puts the tool back on Select, which is the tool wanted
         q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
-        radios[2].click(); await sleep3(200);
-        res.tb_adjust_all_handles = document.querySelectorAll('.pointlane[data-tier=LM] .handle').length >= 2;
+        res.tb_select_all_handles = document.querySelectorAll('.pointlane[data-tier=LM] .handle').length >= 2;
         ipa().querySelector('.name').click(); await sleep3(300);
-        radios[2].click(); await sleep3(200);
-        res.tb_adjust_chosen = radios[2].getAttribute('aria-checked') === 'true' && !!q('.toolbar .status [data-tool-chip=adjust]');
+        res.tb_select_chosen = radios[0].getAttribute('aria-checked') === 'true' && !!q('.toolbar .status [data-tool-chip=select]');
         const adj0 = (q('.toolbar .status') || {}).textContent;
         const ivs = Array.from(ipa().querySelectorAll('button.interval:not(.empty)')).filter(b => b.getBoundingClientRect().width > 40 && b.textContent.trim() !== '');
         const target = ivs[2];
@@ -1706,18 +1711,17 @@ const selfCheckScript = `
         await sleep3(200);
         target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
         await until('props_dialog', () => !!q('dialog[open] form.properties'), 3000);
-        res.tb_adjust_dialog = /^Label in ipa/.test((q('dialog[open] h2') || {}).textContent || '') && q('dialog[open] input.label').value === before;
+        res.tb_select_dialog = /^Label in ipa/.test((q('dialog[open] h2') || {}).textContent || '') && q('dialog[open] input.label').value === before;
         q('dialog[open] button.cancel').click(); await sleep3(300);
-        res.tb_adjust_cancel_nothing = (q('.toolbar .status') || {}).textContent === adj0;
+        res.tb_select_cancel_nothing = (q('.toolbar .status') || {}).textContent === adj0;
         target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
         await until('props_dialog2', () => !!q('dialog[open] form.properties'), 3000);
         const lf = q('dialog[open] input.label'); lf.value = 'ZZ'; lf.dispatchEvent(new Event('input', { bubbles: true })); await sleep3(100);
         q('dialog[open] button.ok').click(); await sleep3(400);
-        res.tb_adjust_ok_changes = !q('dialog[open]') && Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ') && (q('.toolbar .status') || {}).textContent !== adj0;
+        res.tb_select_ok_changes = !q('dialog[open]') && Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ') && (q('.toolbar .status') || {}).textContent !== adj0;
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); await sleep3(400);
-        res.tb_adjust_one_undo = (q('.toolbar .status') || {}).textContent === adj0 && !Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ');
-        res.tb_adjust_stays = radios[2].getAttribute('aria-checked') === 'true';
-        radios[0].click(); await sleep3(200);
+        res.tb_select_one_undo = (q('.toolbar .status') || {}).textContent === adj0 && !Array.from(ipa().querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'ZZ');
+        res.tb_select_stays = radios[0].getAttribute('aria-checked') === 'true';
       }
       if (!wasEditing) { toggleMode(); await sleep3(300); }
     }
@@ -1878,7 +1882,7 @@ const selfCheckScript = `
       fb.value = '.'; fb.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(500);
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(200);
-      const lmH = q('.pointlane[data-tier=LM] .handle');
+      const lmH = (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       const lmMs = parseFloat(lmH.getAttribute('aria-valuetext'));
       const lmX = rectOf(lmH).left + rectOf(lmH).width / 2;
       const holder = () => ivs().find(b => rectOf(b).left <= lmX && lmX < rectOf(b).right);
@@ -2200,7 +2204,7 @@ const selfCheckScript = `
     // Closing the window with an edit not saved: the shell refuses, the page asks; Cancel leaves the
     // window and the edit as they are; and, after the report is sent, "Close without saving" closes the window
     // (the shell notes that it did, in the report).
-    const edited = document.querySelector('.pointlane[data-tier=LM] .handle'); edited.focus();
+    const edited = (document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle')); edited.focus();
     edited.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     await sleep(400);
     res.close_dirty = /unsaved/.test((document.querySelector('.toolbar .status') || {}).textContent || '');

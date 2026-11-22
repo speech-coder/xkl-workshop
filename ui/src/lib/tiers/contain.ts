@@ -201,3 +201,51 @@ export function allowedRange(
 	}
 	return range;
 }
+
+/**
+ * The interval that holds an interval, in the lane its schema rule names as the parent: the one (not empty) in a lane
+ * that a rule for this lane gives as parent whose stretch holds the middle of the interval. Seconds. Null when no rule
+ * covers the lane or nothing holds it. Used to offer "snap to the parent's edge" (design 18, Properties).
+ */
+export function parentOf(
+	rules: Pick<LinkRules, 'bases'> & { contain?: ContainRule[] },
+	lanes: CLane[],
+	laneName: string,
+	start: number,
+	end: number,
+	label = ''
+): { lane: string; label: string; start: number; end: number } | null {
+	const base = (n: string) => rules.bases[n] ?? n;
+	const names = (re: RegExp, n: string) => re.test(n) || re.test(base(n));
+	let best: { lane: string; label: string; start: number; end: number } | null = null;
+	let most = 0;
+	for (const c of rules.contain ?? []) {
+		if (!names(globToRegExp(c.child), laneName)) continue;
+		// a rule that goes by the label covers this interval only if its label matches, and the parent must then have the label it asks for
+		let want: string | null = null;
+		if (c.child_label !== null) {
+			let m: RegExpExecArray | null;
+			try {
+				m = new RegExp(c.child_label, 'u').exec(label);
+			} catch {
+				continue;
+			}
+			if (!m) continue;
+			want = expand(c.parent_label ?? '', [...m]);
+		}
+		const parentPat = globToRegExp(c.parent);
+		for (const p of lanes) {
+			if (p.name === laneName || !names(parentPat, p.name)) continue;
+			for (const pi of p.items) {
+				if (pi.point || pi.label.trim() === '' || (want !== null && pi.label !== want)) continue;
+				// the parent is the one this interval overlaps most (an interval across two words belongs to the one it is more in)
+				const overlap = Math.min(end, pi.end) - Math.max(start, pi.start);
+				if (overlap > most) {
+					most = overlap;
+					best = { lane: p.name, label: pi.label, start: pi.start, end: pi.end };
+				}
+			}
+		}
+	}
+	return best;
+}

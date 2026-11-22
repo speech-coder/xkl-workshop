@@ -269,7 +269,7 @@
 			{levels ? `${levels} levels` : 'smooth'}{gamma !== 1 ? ` · γ ${gamma}` : ''}
 		</span>
 	</div>
-	<div class="track" data-timeline>
+	<div class="track" data-timeline data-signal>
 		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>

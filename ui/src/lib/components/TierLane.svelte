@@ -78,6 +78,7 @@
 		onStep = (_direction: number) => {},
 		onSelect = (_interval: Interval) => {},
 		onInsertAt = null,
+		onInsertSpan = null,
 		onDeleteClick = null,
 		onProperties = null,
 		onBoundaryClick = null,
@@ -126,9 +127,11 @@
 		onSelect?: (interval: Interval) => void;
 		/** The Insert tool is on in this lane (design 18): a click on an interval cuts it at the pointer, instead of selecting it, and a double-click does nothing more. */
 		onInsertAt?: ((sample: number) => void) | null;
+		/** The Insert tool: a drag across the lane made this span (its two samples, in the order they were pressed and released). */
+		onInsertSpan?: ((from: number, to: number) => void) | null;
 		/** The Delete tool is on in this lane: a click on an interval asks to delete it (after selecting it), and a double-click does nothing more. */
 		onDeleteClick?: ((interval: Interval) => void) | null;
-		/** The Adjust tool is on in this lane: a double-click on an interval opens its properties instead of zooming to it. */
+		/** The Select tool is on in this lane: a double-click on an interval opens its properties instead of zooming to it. */
 		onProperties?: ((interval: Interval) => void) | null;
 		/** The Delete tool is on in this lane: a click on a boundary asks about it, and a boundary is not dragged or nudged. */
 		onBoundaryClick?: ((boundary: Boundary) => void) | null;
@@ -453,8 +456,32 @@
 	// Insert tool: the click cuts where the pointer is. The second click of a double-click is not another cut.
 	// A click that is not a pointer's (Enter or Space on the focused interval: detail 0, no place) selects, as without the tool. The
 	// interval clicked is the selected one first, so that Cut, Delete and Merge act on what was last clicked, whether or not the cut is made.
+	// A drag across the lane makes an interval of the span (Insert); the click that ends it is not a cut.
+	let pressedAt: number | null = null;
+	let draggedAway = false;
+	let draggedTimer: ReturnType<typeof setTimeout> | undefined;
+	function pressLane(e: PointerEvent) {
+		pressedAt = null;
+		if (!onInsertSpan || !trackEl || e.button !== 0 || (e.target as Element).closest('.boundary')) return;
+		pressedAt = e.clientX;
+	}
+	function releaseLane(e: PointerEvent) {
+		const x0 = pressedAt;
+		pressedAt = null;
+		if (x0 === null || !onInsertSpan || !trackEl || Math.abs(e.clientX - x0) <= 4) return;
+		draggedAway = true;
+		clearTimeout(draggedTimer);
+		draggedTimer = setTimeout(() => (draggedAway = false), 50);
+		const left = trackEl.getBoundingClientRect().left;
+		onInsertSpan(xToSample(timeline, x0 - left), xToSample(timeline, e.clientX - left));
+	}
+
 	function insertClick(e: MouseEvent, iv: Interval) {
 		if (!trackEl || !onInsertAt) return;
+		if (draggedAway) {
+			draggedAway = false;
+			return;
+		}
 		if (e.detail === 0) return onSelect(iv);
 		if (e.detail > 1) return;
 		onSelect(iv);
@@ -535,7 +562,9 @@
 		/>
 		<span class="tier-value">{readout ?? '—'}</span>
 	</div>
-	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW}>
+	<!-- A drag across the lane (Insert) has its keyboard form in Enter at the cursor. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW} onpointerdown={pressLane} onpointerup={releaseLane}>
 		{#each intervals as iv (iv.id)}
 			<!-- Cut to the lane: one that ended before it began is not drawn, and one that began before it
 			     starts at its left edge, so its label is there and no two boxes overlap (tiers/visible.ts). -->

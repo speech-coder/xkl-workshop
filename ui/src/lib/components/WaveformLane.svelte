@@ -348,6 +348,7 @@
 	<div
 		class="track"
 		data-timeline
+		data-signal
 		bind:clientWidth={trackWidth}
 		onpointerdown={(e) => onPress?.(e, e.currentTarget)}
 		onpointermove={(e) => onDrag?.(e, e.currentTarget)}

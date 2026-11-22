@@ -18,7 +18,7 @@ describe('sliceWindowFits', () => {
 	});
 
 	it('is what makes the ends of a file quiet rather than noisy', () => {
-		// The arrow keys step by a whole window and land exactly on the ends,
+		// The arrow keys used to step a whole window and land exactly on the ends,
 		// which is how this surfaced: every such step produced a red 400.
 		expect(sliceWindowFits(0, WIN, RATE, TOTAL)).toBe(false);
 		expect(sliceWindowFits(TOTAL - 1, WIN, RATE, TOTAL)).toBe(false);

@@ -928,6 +928,32 @@ describe('TierLane with the Insert tool (design 18)', () => {
 		expect(at).toEqual([20000 + 130 * 10]);
 		expect(sel).toEqual(['w']); // what was clicked is the selection, cut or not, so Cut, Delete and Merge act on it
 	});
+	const ptr = (el: Element, type: string, x: number, button = 0) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button }));
+	it('makes a span of a drag across the lane, and the click that ends it cuts nothing', () => {
+		const at: number[] = [];
+		const spans: number[][] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: (n: number) => at.push(n), onInsertSpan: (a: number, c: number) => spans.push([a, c]) });
+		ptr(b, 'pointerdown', 110);
+		ptr(b, 'pointerup', 150);
+		click(b, 150);
+		expect(spans).toEqual([[20000 + 110 * 10, 20000 + 150 * 10]]);
+		expect(at).toEqual([]);
+		click(b, 150); // the next click is a cut again
+		expect(at).toEqual([21500]);
+	});
+	it('does not make a span of a click, or of a drag that began on a boundary handle', () => {
+		const spans: number[][] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onInsertSpan: (a: number, c: number) => spans.push([a, c]) });
+		ptr(b, 'pointerdown', 110);
+		ptr(b, 'pointerup', 112);
+		expect(spans).toEqual([]);
+		const handle = document.createElement('div');
+		handle.className = 'boundary';
+		b.parentElement!.append(handle);
+		ptr(handle, 'pointerdown', 110);
+		ptr(handle, 'pointerup', 200);
+		expect(spans).toEqual([]);
+	});
 	it('selects, and does not cut, on a click that is not a pointer\'s (Enter or Space on the focused interval)', () => {
 		const at: number[] = [];
 		const sel: string[] = [];
@@ -1000,7 +1026,7 @@ describe('TierLane with the Delete tool (design 18)', () => {
 	});
 });
 
-describe('TierLane with the Adjust tool (design 18)', () => {
+describe('TierLane with the Select tool properties (design 18)', () => {
 	const ivs = [{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' }];
 	it('opens the properties of the interval on a double-click instead of zooming to it', () => {
 		const calls: string[] = [];

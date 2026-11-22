@@ -188,11 +188,23 @@ describe('a span dragged on the waveform', () => {
 
 describe('a double-click on the waveform', () => {
 	const dbl = (x: number) => ({ clientX: x, target: document.createElement('canvas') }) as unknown as MouseEvent;
+	// a landmark lane to put it in (the fixture's annotation has words only)
+	const withLandmarkLane = () => {
+		view.tierSets = [{ ...SET, point_tiers: [{ item: 2, name: 'burst', points: [] }] }] as never;
+		flushSync();
+	};
 	it('in Edit mode asks for a landmark there, with the cursor on it', () => {
 		view.editMode = true;
+		withLandmarkLane();
 		view.doubleClickWave(dbl(250), track());
 		expect(view.annotate).toEqual({ kind: 'point', begin: 40000, end: 40000 });
 		expect(view.cursorSample).toBe(40000);
+	});
+	it('with no landmark lane, and none the schema could add, does nothing (there is nowhere to put it)', () => {
+		view.editMode = true;
+		view.doubleClickWave(dbl(250), track());
+		expect(view.annotate).toBeNull();
+		expect(view.cursorSample).toBeNull();
 	});
 	it('in View mode, or with no annotation, does nothing', () => {
 		view.doubleClickWave(dbl(250), track());
@@ -216,8 +228,16 @@ describe('a drag out past the edge from the edge sample', () => {
 describe('a drag zoomed in so far that a pixel is less than a sample', () => {
 	it('with both ends on one sample is a landmark', () => {
 		view.editMode = true;
+		view.tierSets = [{ ...SET, point_tiers: [{ item: 2, name: 'burst', points: [] }] }] as never;
+		flushSync();
 		view.timeline = { ...createTimeline(RATE, 160000, 1000), samplesPerPixel: 1 / 32, viewStartSample: 5000 };
 		drag(100, 104);
 		expect(view.annotate?.kind).toBe('point');
+	});
+	it('is only a click when there is no landmark lane to put it in', () => {
+		view.editMode = true;
+		view.timeline = { ...createTimeline(RATE, 160000, 1000), samplesPerPixel: 1 / 32, viewStartSample: 5000 };
+		drag(100, 104);
+		expect(view.annotate).toBeNull();
 	});
 });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { checkContain, globToRegExp, unreadableRules, type CLane } from './contain';
+import { checkContain, globToRegExp, parentOf, unreadableRules, type CLane } from './contain';
 
 const here = dirname(fileURLToPath(import.meta.url));
 interface Case {
@@ -75,5 +75,29 @@ describe('unreadableRules', () => {
 		const r = (child_label: string | null) => ({ child: 'a', parent: 'b', slack_ms: 0, child_label, parent_label: child_label === null ? null : '$1' });
 		expect(unreadableRules({ contain: [r(null), r('^(.)$'), r('\\pL'), r('(')] })).toEqual([2, 3]);
 		expect(unreadableRules({})).toEqual([]);
+	});
+});
+
+describe('the parent of an interval', () => {
+	const rules = { bases: {}, contain: [{ child: 'phones', parent: 'words', slack_ms: 0, child_label: null, parent_label: null }] };
+	const lanes = [
+		{ name: 'words', items: [{ start: 0, end: 1, label: '' }, { start: 1, end: 2, label: 'she' }, { start: 2, end: 3, label: 'had' }] },
+		{ name: 'phones', items: [{ start: 1.2, end: 1.5, label: 'sh' }] }
+	];
+	it('is the labelled interval of the parent lane that holds its middle', () => {
+		expect(parentOf(rules, lanes, 'phones', 1.2, 1.5)).toEqual({ lane: 'words', label: 'she', start: 1, end: 2 });
+	});
+	it('is the one it overlaps most when it lies across two', () => {
+		expect(parentOf(rules, lanes, 'phones', 1.9, 2.4)?.label).toBe('had');
+	});
+	it('goes by the label a rule asks for', () => {
+		const r = { bases: {}, contain: [{ child: 'phones', parent: 'words', slack_ms: 0, child_label: '^s(h)$', parent_label: 'had' }] };
+		expect(parentOf(r, lanes, 'phones', 1.2, 1.5, 'sh')).toBeNull();
+		expect(parentOf(r, lanes, 'phones', 2.2, 2.5, 'sh')?.label).toBe('had');
+		expect(parentOf(r, lanes, 'phones', 2.2, 2.5, 'x')).toBeNull();
+	});
+	it('is none for a lane no rule covers, or when nothing holds it', () => {
+		expect(parentOf(rules, lanes, 'words', 1.2, 1.5)).toBeNull();
+		expect(parentOf(rules, lanes, 'phones', 0.2, 0.5)).toBeNull();
 	});
 });

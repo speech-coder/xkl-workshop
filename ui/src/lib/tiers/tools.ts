@@ -6,12 +6,12 @@
  * INTENT. An intent is plain serializable data (a name and where), not an event and not a call: the page applies it, and so can
  * anything else that can build one (design 18 E7a: a script or an agent goes through the same function a pointer does).
  *
- * Nothing here is wired yet. Step T2 puts the palette in the toolbar, T3 and T4 give Insert, Delete and Adjust their gestures.
+ * Nothing here is wired yet. Step T2 puts the palette in the toolbar, T3 and T4 give Insert, Delete and Select their gestures.
  */
 import type { Tool, ToolbarState } from './toolbar';
 
-/** The four tools, in the order the palette shows them (design 18 Q4): the safe one first, the destructive one last. */
-export const TOOL_IDS = ['select', 'insert', 'adjust', 'delete'] as const;
+/** The three tools, in the order the palette shows them (design 18 Q4, amended: Adjust was folded into Select): the safe one first, the destructive one last. */
+export const TOOL_IDS = ['select', 'insert', 'delete'] as const;
 export type ToolId = (typeof TOOL_IDS)[number];
 
 /** What a new card in Edit mode starts with, and what every reset returns to: it changes nothing by itself. */
@@ -26,7 +26,8 @@ export type ToolOrView = ToolId | null;
  *  - `landmark`: on a landmark of the edited lane.
  *  - `boundary`: on the boundary between two intervals of the edited lane.
  *  - `gap`: in a landmark lane, where there is no landmark.
- *  - `waveform`: the waveform or the spectrogram.
+ *  - `waveform`: the signal: the waveform, the spectrogram, the energy and the pitch. That is where a boundary is judged, so in the
+ *    Insert tool a click there works on the lane being edited, as a click in that lane does.
  *  - `otherLane`: any lane that is not the one being edited (W60: a tool never edits another lane).
  */
 export const TARGETS = ['interval', 'landmark', 'boundary', 'gap', 'waveform', 'otherLane'] as const;
@@ -105,7 +106,8 @@ const row = (targets: Target[], name: IntentName, rest: Row = {}): Row => {
 
 /**
  * What each gesture means, per tool (design 18 E4). A cell that is not here means `none`. The one rule that holds in every tool is
- * checked by a test: a click on the waveform or on another lane only moves the cursor, so the spectrum can always be looked at.
+ * checked by a test: a click on another lane only moves the cursor, and so does one on the signal, except in Insert, which cuts or adds
+ * in the lane being edited there (the cursor goes there too), so the spectrum can always be looked at.
  */
 const TABLE: Record<ToolId | 'view', Table> = {
 	// View mode: what a reader can do. Nothing here changes the annotation (a test holds that).
@@ -118,28 +120,21 @@ const TABLE: Record<ToolId | 'view', Table> = {
 	},
 	select: {
 		click: { ...row(ITEMS, 'select'), gap: 'moveCursor', waveform: 'moveCursor', otherLane: 'moveCursor' },
-		drag: { ...row(LANE, 'selectRun'), waveform: 'setRegion' },
-		// A boundary has no label of its own: the double-click is for an interval or a landmark.
-		doubleClick: { interval: 'editLabel', landmark: 'editLabel' },
-		enter: row(ITEMS, 'select', { gap: 'moveCursor' }),
+		// Handles are on every boundary and landmark of the lane: pressing on one and dragging moves it. A drag over an interval or empty
+		// lane space is the range (T5).
+		drag: { ...row(LANE, 'selectRun'), boundary: 'moveItem', landmark: 'moveItem', waveform: 'setRegion' },
+		// a boundary has no label of its own: the properties are an interval's or a landmark's
+		doubleClick: { interval: 'openProperties', landmark: 'openProperties' },
+		enter: { interval: 'openProperties', landmark: 'openProperties', boundary: 'select', gap: 'moveCursor' },
 		escape: {} // clearSelection, set below
 	},
 	insert: {
 		// On a boundary or a landmark there is already something: the cursor goes there, nothing is made.
-		click: { interval: 'insertAt', gap: 'insertAt', boundary: 'moveCursor', landmark: 'moveCursor', waveform: 'moveCursor', otherLane: 'moveCursor' },
+		click: { interval: 'insertAt', gap: 'insertAt', boundary: 'moveCursor', landmark: 'moveCursor', waveform: 'insertAt', otherLane: 'moveCursor' },
 		drag: { interval: 'insertSpan', gap: 'insertSpan', waveform: 'annotateSpan' },
-		// The first click of a double-click has already inserted, so a double-click means nothing more here, except on the waveform.
-		doubleClick: { waveform: 'annotateLandmark' },
+		// The first click of a double-click has already inserted (on the lane or on the signal), so a double-click means nothing more.
+		doubleClick: {},
 		enter: { interval: 'insertAt', gap: 'insertAt', boundary: 'moveCursor', landmark: 'moveCursor' },
-		escape: {}
-	},
-	adjust: {
-		click: { ...row(ITEMS, 'select'), gap: 'moveCursor', waveform: 'moveCursor', otherLane: 'moveCursor' },
-		// Handles are on every boundary and landmark of the lane: pressing on one and dragging moves it.
-		drag: { boundary: 'moveItem', landmark: 'moveItem', waveform: 'setRegion' },
-		// a boundary has no label of its own: the properties are an interval's or a landmark's
-		doubleClick: { interval: 'openProperties', landmark: 'openProperties' },
-		enter: { interval: 'openProperties', landmark: 'openProperties' },
 		escape: {}
 	},
 	delete: {
@@ -211,9 +206,8 @@ export function toolProblem(s: ToolbarState, tool: ToolId): string | null {
 }
 
 const WHAT: Record<ToolId, string> = {
-	select: 'Select: click a label or landmark, or drag over several',
-	insert: 'Insert: click in the lane to cut an interval or add a landmark',
-	adjust: 'Adjust: drag a boundary or landmark; double-click a label or a landmark, or press Enter on the selected one, to change its label and times',
+	select: 'Select: click a label or landmark; drag a boundary or landmark to move it; double-click a label or a landmark, or press Enter on the selected one, to change its label and times',
+	insert: 'Insert: click in the lane or on the signal to cut an interval or add a landmark; drag across an unlabelled stretch of the lane to make an interval',
 	delete: 'Delete: click a label, a boundary or a landmark in the lane being edited; you are asked first, and Undo puts it back'
 };
 
@@ -223,17 +217,17 @@ export function toolButton(s: ToolbarState, tool: ToolId): Tool {
 	if (why !== null) return { enabled: false, title: why };
 	// Insert says what a click will do in the lane being edited, which is the one thing a newcomer cannot guess
 	if (tool === 'insert' && s.editLaneName !== null)
-		return { enabled: true, title: `Insert: click in ${s.editLaneName} to ${s.editKind === 'point' ? 'add a landmark there' : 'cut the interval there in two'}; the Insert key does it at the cursor` };
+		return { enabled: true, title: `Insert: click in ${s.editLaneName}, or on the waveform or spectrogram, to ${s.editKind === 'point' ? 'add a landmark there' : 'cut the interval there in two'}; the Insert key does it at the cursor` };
 	return { enabled: true, title: WHAT[tool] };
 }
 
 /**
- * The tools whose gestures are built. The palette shows all four, so that the order and the keys are settled, but a tool that has no
+ * The tools whose gestures are built. The palette shows all of them, so that the order and the keys are settled, but a tool that has no
  * gestures yet is dimmed with the step that gives it some (design 18 E7), rather than offered and doing nothing. Each of T3, T4 and T5
  * adds its tool here.
  */
-export const BUILT_TOOLS: readonly ToolId[] = ['select', 'insert', 'adjust', 'delete'];
-const ARRIVES: Record<ToolId, string> = { select: '', insert: '', adjust: '', delete: '' };
+export const BUILT_TOOLS: readonly ToolId[] = ['select', 'insert', 'delete'];
+const ARRIVES: Record<ToolId, string> = { select: '', insert: '', delete: '' };
 
 /** The button of the palette: `toolButton`, and for a tool not built yet, dimmed with the reason. */
 export function paletteButton(s: ToolbarState, tool: ToolId): Tool {

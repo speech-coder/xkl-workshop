@@ -305,19 +305,18 @@ describe('the folded menu of a narrow bar', () => {
 const palette = (over: Record<string, { enabled: boolean; title: string }> = {}) => ({
 	select: ok('Select: click a label'),
 	insert: no('Insert: Switch to Edit mode first'),
-	adjust: no('Adjust: not built yet (design 18, step T4)'),
 	delete: no('Delete: not built yet (design 18, step T4)'),
 	...over
 });
 
 describe('the tool palette (design 18)', () => {
-	it('is a radio group of the four tools in the order Select, Insert, Adjust, Delete, the chosen one checked, after the history and before the commands', () => {
+	it('is a radio group of the three tools in the order Select, Insert, Delete, the chosen one checked, after the history and before the commands', () => {
 		const v = show({ palette: palette(), activeTool: 'select' });
 		const group = v.q('[role=radiogroup]');
 		expect(group.getAttribute('aria-label')).toBe('Editing tool');
 		const radios = Array.from(group.querySelectorAll<HTMLElement>('[role=radio]'));
-		expect(radios.map((r) => r.getAttribute('aria-label'))).toEqual(['Select tool', 'Insert tool', 'Adjust tool', 'Delete tool']);
-		expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false']);
+		expect(radios.map((r) => r.getAttribute('aria-label'))).toEqual(['Select tool', 'Insert tool', 'Delete tool']);
+		expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
 		const order = v.qa('.bar [role=group], .bar [role=radiogroup]').map((g) => g.getAttribute('aria-label'));
 		expect(order.slice(0, 3)).toEqual(['Mode', 'History', 'Editing tool']);
 		expect(order.indexOf('Editing tool')).toBeLessThan(order.indexOf('Create'));
@@ -330,12 +329,12 @@ describe('the tool palette (design 18)', () => {
 		expect(v.q('[data-palette=select]').getAttribute('aria-disabled')).toBeNull();
 	});
 	it('reports a click on a tool that can be chosen, not on one that is dimmed, and not on the one already chosen', () => {
-		const v = show({ palette: palette({ adjust: ok('Adjust: drag') }), activeTool: 'select', onTool: (id: string) => v0.push(id) });
+		const v = show({ palette: palette({ delete: ok('Delete: click') }), activeTool: 'select', onTool: (id: string) => v0.push(id) });
 		const v0: string[] = [];
-		v.click(v.q('[data-palette=adjust]'));
+		v.click(v.q('[data-palette=delete]'));
 		v.click(v.q('[data-palette=insert]'));
 		v.click(v.q('[data-palette=select]'));
-		expect(v0).toEqual(['adjust']);
+		expect(v0).toEqual(['delete']);
 	});
 	it('shows the chosen tool beside the lane in the status line, and each tool when it is chosen', () => {
 		const v = show({ palette: palette({ delete: ok('Delete') }), activeTool: 'delete', laneName: 'words' });

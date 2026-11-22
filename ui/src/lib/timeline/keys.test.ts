@@ -66,32 +66,38 @@ describe('the keys move the cursor, not the view', () => {
 });
 
 describe('the view follows only when it must, and then re-centres', () => {
-	it('a step past the edge brings the cursor back into view', () => {
-		// Zoomed in, so a window-width step lands well outside.
-		let s = nav({ cursorSample: RATE * 3 });
-		s = press(s, 'ArrowUp');
-		s = press(s, 'ArrowUp');
-		s = press(s, 'ArrowUp');
-		const moved = press(s, 'ArrowRight');
-		const lo = moved.timeline.viewStartSample;
-		expect(moved.cursorSample).toBeGreaterThanOrEqual(lo);
-		expect(moved.cursorSample).toBeLessThanOrEqual(lo + span(moved.timeline));
-	});
-
-	it('re-centres rather than scrolling by a step', () => {
-		let s = nav({ cursorSample: RATE * 3 });
-		for (let i = 0; i < 4; i++) s = press(s, 'ArrowUp');
-		const moved = press(s, 'ArrowRight');
-		const centre = moved.timeline.viewStartSample + span(moved.timeline) / 2;
-		expect(Math.abs(centre - moved.cursorSample)).toBeLessThan(span(moved.timeline) * 0.02);
-	});
-
 	it('pins to zero near the start instead of centring on a negative sample', () => {
 		let s = nav({ cursorSample: RATE * 3 });
 		for (let i = 0; i < 5; i++) s = press(s, 'ArrowUp');
 		s = { ...s, cursorSample: 10 };
 		const revealed = press(s, 'b');
 		expect(revealed.timeline.viewStartSample).toBe(0);
+	});
+});
+
+describe('the arrow keys move the window a quarter of its width', () => {
+	const zoomed = () => {
+		let s = nav({ cursorSample: RATE * 3 });
+		for (let i = 0; i < 2; i++) s = press(s, 'ArrowUp');
+		return s;
+	};
+	it('keeps the window as wide as it was and moves it by 25% of it, the cursor staying where it is', () => {
+		const s = zoomed();
+		const w = span(s.timeline);
+		const right = press(s, 'ArrowRight');
+		expect(span(right.timeline)).toBeCloseTo(w, 3);
+		expect(right.timeline.viewStartSample - s.timeline.viewStartSample).toBe(Math.round(w * 0.25));
+		expect(right.cursorSample).toBe(s.cursorSample);
+		const back = press(right, 'ArrowLeft');
+		expect(back.timeline.viewStartSample).toBe(s.timeline.viewStartSample);
+	});
+	it('stops at the start and at the end of the recording', () => {
+		let s = zoomed();
+		for (let i = 0; i < 100; i++) s = press(s, 'ArrowLeft');
+		expect(s.timeline.viewStartSample).toBe(0);
+		for (let i = 0; i < 400; i++) s = press(s, 'ArrowRight');
+		expect(s.timeline.viewStartSample + span(s.timeline)).toBeLessThanOrEqual(TOTAL);
+		expect(s.timeline.viewStartSample).toBeGreaterThan(0);
 	});
 });
 
