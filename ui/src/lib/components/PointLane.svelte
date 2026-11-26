@@ -89,13 +89,13 @@
 		 */
 		handles?: (PointSel & { index: number })[] | null;
 		onPointMoveAt?: (index: number, sample: number) => void;
-		/** A double-click on a landmark, instead of zooming to it (the Select tool opens its properties). */
+		/** A double-click on a landmark: the page opens it, as a right click does (not with Insert or Delete on). */
 		onDouble?: ((sample: number) => void) | null;
 		/** The selected landmark's handle is shown but cannot be dragged or nudged (the Delete tool: a landmark is clicked, not taken hold of). */
 		dragLocked?: boolean;
 		/** A click on a landmark; `detail` is the browser's click count. */
 		onSelect?: (sample: number, detail?: number) => void;
-		/** A double-click on a landmark: zoom to it, half a second either side (timeline/focus.ts). */
+		/** A double-click on a landmark when the page does not open it: nothing by default. */
 		onZoom?: (sample: number) => void;
 		/** 'off' in View mode; 'choose' in Edit mode for a lane that is not the one edited; 'editing' for the one that is. */
 		editState?: 'off' | 'choose' | 'editing';

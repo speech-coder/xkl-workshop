@@ -28,8 +28,11 @@ export interface Subject {
 	 */
 	beginCuts?: boolean;
 	endCuts?: boolean;
-	/** The interval that holds this one in its parent lane (the schema's containment rule), in samples: the edges an edge may snap to. */
-	parent?: { lane: string; label: string; begin: number; end: number } | null;
+	/**
+	 * The lane that holds this one (the schema's containment rule) and its labelled intervals around this one's place (the one that holds it
+	 * and the ones just before and after), in samples, in time order: the places an edge may snap to.
+	 */
+	parent?: { lane: string; intervals: { label: string; begin: number; end: number }[] } | null;
 	sampleRate: number;
 }
 

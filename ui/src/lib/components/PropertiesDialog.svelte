@@ -50,24 +50,29 @@
 	let times = $derived(subject ? resolveTimes(subject, begin, end) : null);
 	const shown = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100) / 100} ms` : '');
 	let why = $derived(subject && times ? (waiting ?? times.problem ?? propertiesProblem(subject, { label, beginMs: times.beginMs, endMs: times.endMs })) : 'Nothing is selected.');
-	let cuts = $derived(!!subject && ((subject.beginCuts ?? false) || (subject.endCuts ?? false)));
-	let title = $derived(subject ? `${subject.kind === 'interval' ? 'Label' : 'Landmark'} in ${subject.lane}` : 'Properties');
+	let title = $derived(subject ? subject.lane : 'Properties');
 
-	/** The parent's edge an edge can snap to: only for an interval that has a parent, an edge that can be typed in, and not where the edge is now (as typed). */
-	function snapTo(edge: 'begin' | 'end'): number | null {
+	/** The places an edge can snap to: the start and the end of each labelled interval around this one in the parent lane. Only for an edge that can be typed in. */
+	function snapChoices(edge: 'begin' | 'end') {
 		const p = subject?.parent;
-		if (!subject || subject.kind !== 'interval' || !p || (edge === 'begin' ? subject.beginRoom : subject.endRoom) === null) return null;
-		const at = edge === 'begin' ? p.begin : p.end;
-		const typed = edge === 'begin' ? times?.beginMs : times?.endMs;
-		return typed !== undefined && Number.isFinite(typed) && Math.abs(typed - (at / subject.sampleRate) * 1000) < 0.005 ? null : at;
+		if (!subject || subject.kind !== 'interval' || !p || (edge === 'begin' ? subject.beginRoom : subject.endRoom) === null) return [];
+		const room = edge === 'begin' ? subject.beginRoom : subject.endRoom;
+		const reach = (at: number) => room !== null && at >= room.lo && at <= room.hi;
+		// only the places the edge can go to
+		return p.intervals.map((iv, i) => ({ i, label: iv.label, begin: iv.begin, end: iv.end, canStart: reach(iv.begin), canEnd: reach(iv.end) })).filter((c) => c.canStart || c.canEnd);
 	}
-	function snap(edge: 'begin' | 'end') {
-		const at = snapTo(edge);
-		if (at === null) return;
+	function snap(edge: 'begin' | 'end', e: Event) {
+		const select = e.currentTarget as HTMLSelectElement;
+		const [i, side] = select.value.split(':');
+		select.value = '';
+		const iv = subject?.parent?.intervals[Number(i)];
+		if (!iv || (side !== 'start' && side !== 'end')) return;
+		const at = side === 'start' ? iv.begin : iv.end;
 		if (edge === 'begin') begin = fmt(at);
 		else end = fmt(at);
 		onEdit();
 	}
+	let duration = $derived(isInterval && times && Number.isFinite(times.beginMs) && Number.isFinite(times.endMs) ? times.endMs - times.beginMs : null);
 
 	function submit(event: Event) {
 		event.preventDefault();
@@ -88,22 +93,42 @@
 				<span>{isInterval ? 'Begin (ms)' : 'Time (ms)'}</span>
 				<input bind:value={begin} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="begin" readonly={isInterval && subject?.beginRoom === null} />
 				{#if times?.relative.begin}<small class="resolved" data-resolved="begin">= {shown(times.beginMs)}</small>{/if}
-				{#if snapTo('begin')}<button type="button" class="snap" data-snap="begin" onclick={() => snap('begin')}>Snap to start of “{subject?.parent?.label}”</button>{/if}
+				{#if snapChoices('begin').length > 0}
+					<select class="snap" data-snap="begin" aria-label="Snap begin to" onchange={(e) => snap('begin', e)}>
+						<option value="">Snap to…</option>
+						{#each snapChoices('begin') as c (c.i)}
+							<optgroup label="“{c.label}”">
+								<option value="{c.i}:start" disabled={!c.canStart}>start of “{c.label}” ({fmt(c.begin)} ms)</option>
+								<option value="{c.i}:end" disabled={!c.canEnd}>end of “{c.label}” ({fmt(c.end)} ms)</option>
+							</optgroup>
+						{/each}
+					</select>
+				{/if}
 			</label>
 			{#if isInterval}
 				<label>
 					<span>End (ms)</span>
 					<input bind:value={end} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="end" readonly={subject?.endRoom === null} />
 					{#if times?.relative.end}<small class="resolved" data-resolved="end">= {shown(times.endMs)}</small>{/if}
-					{#if snapTo('end')}<button type="button" class="snap" data-snap="end" onclick={() => snap('end')}>Snap to end of “{subject?.parent?.label}”</button>{/if}
+					{#if snapChoices('end').length > 0}
+						<select class="snap" data-snap="end" aria-label="Snap end to" onchange={(e) => snap('end', e)}>
+							<option value="">Snap to…</option>
+							{#each snapChoices('end') as c (c.i)}
+								<optgroup label="“{c.label}”">
+									<option value="{c.i}:start" disabled={!c.canStart}>start of “{c.label}” ({fmt(c.begin)} ms)</option>
+									<option value="{c.i}:end" disabled={!c.canEnd}>end of “{c.label}” ({fmt(c.end)} ms)</option>
+								</optgroup>
+							{/each}
+						</select>
+					{/if}
 				</label>
 			{/if}
 		</div>
+		{#if duration !== null}<p class="duration" data-duration>Duration: {shown(duration)}</p>{/if}
 		{#if error}<p class="message" role="alert">{error}</p>{:else if why}<p class="message" role="status">{why}</p>{/if}
 		{#if isInterval}
 			<p class="note">
 				Moving an edge moves it in this lane only. Type +10 or -10 to put an edge 10 ms from the other one.
-				{#if cuts}<br />An edge at the edge of the lane cuts the interval there: what is left over is a new interval with no label.{/if}
 			</p>
 		{/if}
 		<DialogActions>
@@ -149,9 +174,16 @@
 	.end {
 		font-family: var(--font-code);
 	}
+	.duration {
+		margin: 0 0 0.5rem;
+		font-size: 0.85rem;
+		font-family: var(--font-code);
+	}
 	.snap {
 		align-self: flex-start;
-		padding: 0.15rem 0.4rem;
+		max-width: 100%;
+		text-overflow: ellipsis;
+		padding: 0.15rem 0.3rem;
 		border: 1px solid var(--border);
 		border-radius: 5px;
 		background: var(--surface);

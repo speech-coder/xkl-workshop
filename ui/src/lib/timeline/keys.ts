@@ -422,7 +422,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'F2 / Enter',
-		action: 'Change the label of the selected item in a popup'
+		action: 'Change the selected item (label, edges) in the Properties dialog'
 	},
 	{
 		group: 'Annotation',
@@ -558,7 +558,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Mouse',
 		keys: [],
 		display: 'Right-click a label or a landmark',
-		action: 'Change its label in a popup (Shift: the browser\'s menu)'
+		action: 'Change its label and edges in the Properties dialog (Shift: the browser\'s menu)'
 	},
 	{
 		group: 'Mouse',

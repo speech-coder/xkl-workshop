@@ -174,6 +174,13 @@
 		if (open === 'more') open = null; // the menu's button is gone, or has come back, and the menu goes with it
 		queueMicrotask(() => rove());
 	}
+	// A button pressed with the mouse does not keep the keyboard: the arrows then move the page's window and cursor, as they do before the
+	// bar was touched, and not along the bar. (Pressed with the keyboard, a button keeps it: the arrows then do move along the bar.)
+	function releaseFocus(e: MouseEvent) {
+		if (e.detail === 0) return;
+		const b = (e.target as Element | null)?.closest('button');
+		if (b && bar?.contains(b)) queueMicrotask(() => b.blur());
+	}
 	function barKey(e: KeyboardEvent) {
 		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
 		const all = stops();
@@ -233,7 +240,7 @@
 {/snippet}
 
 <div class="toolbar" class:edit={editMode} bind:this={root} onkeydown={popupKey} role="presentation">
-	<div class="bar" role="toolbar" aria-label="Editing annotations" tabindex="-1" bind:this={bar} onkeydown={barKey} onfocusin={(e) => rove(e.target as HTMLElement)}>
+	<div class="bar" role="toolbar" aria-label="Editing annotations" tabindex="-1" bind:this={bar} onkeydown={barKey} onclick={releaseFocus} onfocusin={(e) => rove(e.target as HTMLElement)}>
 		<span class="switch" role="group" aria-label="Mode">
 			<button type="button" class="mode" data-mode="view" aria-pressed={!editMode} title="Viewing: nothing can be changed by accident" onclick={() => editMode && onMode(false)}>View</button>
 			<button

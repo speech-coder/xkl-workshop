@@ -1732,6 +1732,8 @@ The toolbar button that cut an interval in two (W78) is now called **Split**: it
 
 #### W99 — The label popup is also for a label that is already there, and has a Time field
 
+*Superseded in part (2026-12-07, design 18, "one editor for what is already there"): a label that is already there is changed in the Properties dialog, and the popup, which names only what Insert just made, has no Time field; More… opens Properties.*
+
 **Decided 2026-11-29 (a request), built on top of W98.**
 
 - **Changing a label without the cursor on it.** F2, Enter on a focused label and a toolbar button **Label** (in the Create group) open the popup of W98 for the selected interval or landmark: *Label of the interval in ipa*. It points at the item's own start, with a heavy mark drawn there in the lane (the lanes' `cursorHot` became `hotSample`), and **the cursor stays where it is**. Escape leaves the label as it was. F2 used to find the interval through the end mark that selecting draws, which goes as soon as the cursor moves, so it worked only while the cursor was on the item; it now uses the selection, which stays.

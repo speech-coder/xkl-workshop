@@ -13,6 +13,8 @@ desktop/xkl-workshop-desktop -data D -ui ../ui/build     # another folder; the S
 desktop/check.sh                        # the real SPA in the real window, checked (below)
 ```
 
+**Trouble on Linux** (the window freezes when audio plays, missing GStreamer plugins): see [docs/troubleshooting-linux.md](../docs/troubleshooting-linux.md).
+
 **Title-bar buttons.** On Linux the title bar is GTK's, and what it shows comes from its `gtk-decoration-layout`
 setting, which GNOME defaults to `appmenu:close`: a window with only a x (WSLg, a bare compositor). At start the
 shell changes that setting for its own windows to `appmenu:minimize,maximize,close` (`windowbuttons*.go`), but only

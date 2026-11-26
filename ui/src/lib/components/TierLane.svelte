@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { sampleToX, spanToWidth, xToSample, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
@@ -80,9 +81,8 @@
 		onInsertAt = null,
 		onInsertSpan = null,
 		onDeleteClick = null,
-		onProperties = null,
+		onBoundaryOpen = null,
 		onBoundaryClick = null,
-		onZoom = (_interval: Interval) => {},
 		boundaries = [],
 		locked = false,
 		editState = 'off',
@@ -131,12 +131,10 @@
 		onInsertSpan?: ((from: number, to: number) => void) | null;
 		/** The Delete tool is on in this lane: a click on an interval asks to delete it (after selecting it), and a double-click does nothing more. */
 		onDeleteClick?: ((interval: Interval) => void) | null;
-		/** The Select tool is on in this lane: a double-click on an interval opens its properties instead of zooming to it. */
-		onProperties?: ((interval: Interval) => void) | null;
+		/** A double click or a right click on a boundary: the page opens the interval it starts, in Properties. */
+		onBoundaryOpen?: ((boundary: { sample: number }) => void) | null;
 		/** The Delete tool is on in this lane: a click on a boundary asks about it, and a boundary is not dragged or nudged. */
 		onBoundaryClick?: ((boundary: Boundary) => void) | null;
-		/** A double-click on a label: zoom to that interval (timeline/focus.ts). */
-		onZoom?: (interval: Interval) => void;
 		/** The tier's boundaries that can be moved, by dragging or with the arrow keys (tiers/bounds.ts). */
 		boundaries?: Boundary[];
 		/** Nothing is moved or edited now: a save is under way. */
@@ -464,17 +462,29 @@
 		pressedAt = null;
 		if (!onInsertSpan || !trackEl || e.button !== 0 || (e.target as Element).closest('.boundary')) return;
 		pressedAt = e.clientX;
+		// The release is looked for on the window: a drag that ends below the lane, above it or off the side is still a drag, and
+		// makes its interval up to where the pointer left (the lane's edge, if that is beyond it).
+		window.addEventListener('pointerup', releaseLane, { once: true });
+		window.addEventListener('pointercancel', cancelLane, { once: true });
+	}
+	function cancelLane() {
+		pressedAt = null;
+		window.removeEventListener('pointerup', releaseLane);
+		window.removeEventListener('pointercancel', cancelLane);
 	}
 	function releaseLane(e: PointerEvent) {
+		window.removeEventListener('pointercancel', cancelLane);
 		const x0 = pressedAt;
 		pressedAt = null;
 		if (x0 === null || !onInsertSpan || !trackEl || Math.abs(e.clientX - x0) <= 4) return;
 		draggedAway = true;
 		clearTimeout(draggedTimer);
 		draggedTimer = setTimeout(() => (draggedAway = false), 50);
-		const left = trackEl.getBoundingClientRect().left;
-		onInsertSpan(xToSample(timeline, x0 - left), xToSample(timeline, e.clientX - left));
+		const r = trackEl.getBoundingClientRect();
+		const at = (x: number) => Math.min(timeline.totalSamples, Math.max(0, xToSample(timeline, x - r.left)));
+		onInsertSpan(at(x0), at(e.clientX));
 	}
+	onDestroy(cancelLane);
 
 	function insertClick(e: MouseEvent, iv: Interval) {
 		if (!trackEl || !onInsertAt) return;
@@ -564,7 +574,7 @@
 	</div>
 	<!-- A drag across the lane (Insert) has its keyboard form in Enter at the cursor. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW} onpointerdown={pressLane} onpointerup={releaseLane}>
+	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW} onpointerdown={pressLane}>
 		{#each intervals as iv (iv.id)}
 			<!-- Cut to the lane: one that ended before it began is not drawn, and one that began before it
 			     starts at its left edge, so its label is there and no two boxes overlap (tiers/visible.ts). -->
@@ -582,7 +592,7 @@
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
 					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : onSelect(iv))}
-					ondblclick={() => (onProperties ? onProperties(iv) : !onInsertAt && !onDeleteClick && onZoom(iv))}
+					ondblclick={() => !onInsertAt && !onDeleteClick && onContext?.(iv)}
 					oncontextmenu={(e) => {
 						if (!onContext) return;
 						e.preventDefault();
@@ -633,7 +643,16 @@
 					e.stopPropagation();
 					if (onBoundaryClick) onBoundaryClick(bd);
 				}}
-				ondblclick={(e) => e.stopPropagation()}
+				ondblclick={(e) => {
+					e.stopPropagation();
+					if (!onBoundaryClick && !onInsertAt) onBoundaryOpen?.(bd); // not with Delete or Insert on: a double click is two clicks of the tool
+				}}
+				oncontextmenu={(e) => {
+					if (!onBoundaryOpen) return;
+					e.preventDefault();
+					e.stopPropagation();
+					onBoundaryOpen(bd);
+				}}
 			>
 				{#if drag?.bd.id === bd.id}
 					<span class="drag-time">{((at / timeline.sampleRate) * 1000).toFixed(0)} ms</span>

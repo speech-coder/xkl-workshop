@@ -206,7 +206,7 @@ export function toolProblem(s: ToolbarState, tool: ToolId): string | null {
 }
 
 const WHAT: Record<ToolId, string> = {
-	select: 'Select: click a label or landmark; drag a boundary or landmark to move it; double-click a label or a landmark, or press Enter on the selected one, to change its label and times',
+	select: 'Select: click a label or landmark; drag a boundary or landmark to move it; double-click or right-click a label, a boundary or a landmark, or press Enter on the selected one, to change its label and times',
 	insert: 'Insert: click in the lane or on the signal to cut an interval or add a landmark; drag across an unlabelled stretch of the lane to make an interval',
 	delete: 'Delete: click a label, a boundary or a landmark in the lane being edited; you are asked first, and Undo puts it back'
 };

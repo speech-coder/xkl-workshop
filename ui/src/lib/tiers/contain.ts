@@ -202,10 +202,19 @@ export function allowedRange(
 	return range;
 }
 
+/** The interval that holds another, and (`near`) it with the labelled ones just before and after it in its lane, in time order. */
+export interface ParentOf {
+	lane: string;
+	label: string;
+	start: number;
+	end: number;
+	near: { label: string; start: number; end: number }[];
+}
+
 /**
  * The interval that holds an interval, in the lane its schema rule names as the parent: the one (not empty) in a lane
  * that a rule for this lane gives as parent whose stretch holds the middle of the interval. Seconds. Null when no rule
- * covers the lane or nothing holds it. Used to offer "snap to the parent's edge" (design 18, Properties).
+ * covers the lane or nothing holds it. Used to offer the edges of it and of the labelled intervals next to it to snap to (design 18, Properties).
  */
 export function parentOf(
 	rules: Pick<LinkRules, 'bases'> & { contain?: ContainRule[] },
@@ -214,10 +223,10 @@ export function parentOf(
 	start: number,
 	end: number,
 	label = ''
-): { lane: string; label: string; start: number; end: number } | null {
+): ParentOf | null {
 	const base = (n: string) => rules.bases[n] ?? n;
 	const names = (re: RegExp, n: string) => re.test(n) || re.test(base(n));
-	let best: { lane: string; label: string; start: number; end: number } | null = null;
+	let best: ParentOf | null = null;
 	let most = 0;
 	for (const c of rules.contain ?? []) {
 		if (!names(globToRegExp(c.child), laneName)) continue;
@@ -242,7 +251,13 @@ export function parentOf(
 				const overlap = Math.min(end, pi.end) - Math.max(start, pi.start);
 				if (overlap > most) {
 					most = overlap;
-					best = { lane: p.name, label: pi.label, start: pi.start, end: pi.end };
+					const at = p.items.indexOf(pi);
+					// the nearest labelled one before and after it in its lane (a stretch with no label is not one to snap to)
+					const labelled = (x: CItem) => !x.point && x.label.trim() !== '';
+					const before = p.items.slice(0, at).reverse().find(labelled);
+					const after = p.items.slice(at + 1).find(labelled);
+					const near = [before, pi, after].filter((x): x is CItem => !!x);
+					best = { lane: p.name, label: pi.label, start: pi.start, end: pi.end, near: near.map((x) => ({ label: x.label, start: x.start, end: x.end })) };
 				}
 			}
 		}

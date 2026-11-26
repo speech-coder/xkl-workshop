@@ -41,7 +41,7 @@ export function describeSelection(s: Selection): string {
 
 const needsEdit = (verb: string): Tool => ({ enabled: false, title: `Switch to Edit mode to ${verb}` });
 
-/** Change the label of the selected interval or landmark, in a popup over its lane (F2); the cursor stays where it is. */
+/** Change the label of the selected interval or landmark, in the Properties dialog (F2); the cursor stays where it is. */
 export function labelTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('change a label');
 	if (s.selection === null) return { enabled: false, title: 'Select an interval or a landmark first, then change its label (F2)' };

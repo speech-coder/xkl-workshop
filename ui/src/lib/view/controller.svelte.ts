@@ -47,9 +47,8 @@ import type { LegendData } from '$lib/export/legend';
 import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictError, tiersFor, saveTiers, annotationSchemas, openSchemaFile, changeLanes, editSchema, type SchemaEdit, createAnnotation, type LaneOp, type AnnotationSchema, type NewAnnotation as NewAnnotationRequest, type Layer, type TierSet } from '$lib/api/client';
 
 	/**
-	 * What the popup is the label of, as it was when it opened, with the room the item has. A blur can end the popup after the page has
-	 * moved on (a click on another lane clears the item that was being named), and what was typed must still go where it was typed, and
-	 * be judged by the room it had then.
+	 * What the popup is the label of, as it was when it opened. A blur can end the popup after the page has moved on (a click on another
+	 * lane clears the item that was being named), and what was typed must still go where it was typed.
 	 */
 	export type PopupTarget = {
 		kind: 'interval' | 'point';
@@ -58,9 +57,6 @@ import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictEr
 		index: number;
 		bound: number | null;
 		fresh: boolean;
-		linked: number;
-		room: { lo: number; hi: number };
-		roomLinked: { lo: number; hi: number };
 	};
 
 	export type LaneSubmit = { name: string; kind: 'interval' | 'point'; before: string; role?: string; modifies?: string; relations?: Relations; inSchema?: boolean };
@@ -364,6 +360,16 @@ export class ViewController implements CardLike {
 		this.requestEdit(tier.item, iv.id);
 	};
 
+	/**
+	 * A double click or a right click on a boundary: the interval that starts there, in Properties, as a click inside it would. The last
+	 * boundary of a lane starts nothing, and is the end of the interval before it.
+	 */
+	openBoundary = (tier: (ViewController['labelTiers'])[number], sample: number) => {
+		const all = [...tier.intervals, ...tier.empties];
+		const iv = all.find((x) => x.start_sample === sample) ?? all.find((x) => x.end_sample === sample);
+		if (iv) this.labelIntervalByMouse(tier, iv);
+	};
+
 	/** A right click on a landmark: its label in the popup, the cursor where it was. */
 	labelLandmarkByMouse = (tier: (ViewController['pointTiers'])[number], sample: number) => {
 		if (this.saving || !this.openForEditing()) return;
@@ -392,11 +398,11 @@ export class ViewController implements CardLike {
 			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
 			return;
 		}
-		if (this.saving) return;
+		if (this.saving || !this.canChangeNow()) return;
 		this.editLaneRaw = this.selectedPoint.item;
 		this.saveNote = null;
 		this.justAdded = null; // a name asked for is a rename, not the naming of what was just added
-		this.editingPoint = true;
+		this.openProperties(); // one editor for what is already there: the label and the place, in the Properties dialog
 	};
 
 	/** Edit a label: in Edit mode, and then that lane is the one being edited. */
@@ -405,9 +411,12 @@ export class ViewController implements CardLike {
 			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
 			return;
 		}
-		if (this.saving) return;
+		if (this.saving || !this.canChangeNow()) return;
 		this.editLaneRaw = item;
-		this.editInterval(id);
+		this.justAdded = null;
+		this.selectedRef = { item, id };
+		this.selectedPoint = null;
+		this.openProperties(); // one editor for what is already there (the popup is for what was just inserted)
 	};
 
 	/** The reader chose another annotation of the recording. While editing, not one that another view is editing (design 15, §5.5). */
@@ -671,37 +680,32 @@ export class ViewController implements CardLike {
 		}
 	};
 
-	/** Why a place typed in the popup (ms) is not one the item may have, or null: it stops at its neighbours, as dragging does. */
-	timeProblemFor = (ms: number, alone: boolean, t: PopupTarget): string | null => {
-		const rate = this.timeline.sampleRate;
-		if (!rate) return null;
-		const sample = Math.round((ms * rate) / 1000);
-		const room = alone ? t.room : t.roomLinked;
-		if (sample >= room.lo && sample <= room.hi) return null;
-		const ms2 = (n: number) => ((n / rate) * 1000).toFixed(2);
-		return `It can go from ${ms2(room.lo)} to ${ms2(room.hi)} ms: it stops at its neighbours${!alone && t.linked > 0 ? ' and those of the boundaries that go with it' : ''}`;
-	};
-
 	/**
-	 * The popup's Enter: the label, and where the start goes if it was changed, as ONE step to undo. The cursor stays where it is (a
-	 * drag moves it to the boundary; typing a place in a popup does not). It works from what the popup was opened for, not from the
-	 * page's state now.
+	 * The popup's Enter or OK: the label of what was just inserted, as ONE step with the insertion. It works from what the popup was opened
+	 * for, not from the page's state now. (A place, or the other edge, is for the Properties dialog: `popupMore`.)
 	 */
-	commitPopup = (text: string, move: { ms: number; alone: boolean } | null, t: PopupTarget) => {
-		const rate = this.timeline.sampleRate;
-		if (!rate) return;
+	commitPopup = (text: string, t: PopupTarget) => {
 		const before = this.edits;
 		if (t.kind === 'interval') this.commitLabel(t.id, text);
 		else this.commitLandmarkLabel(t.item, t.index, text);
-		if (move) {
-			const afterLabel = this.edits;
-			const sample = Math.round((move.ms * rate) / 1000);
-			if (t.kind === 'interval' && t.bound !== null) this.moveTierBoundary(t.item, t.bound, sample, move.alone, false);
-			else if (t.kind === 'point') this.moveLandmark(t.item, t.index, sample, false);
-			// asked for and not done (saving, or nothing found to move): say so, rather than close with the old place and no word
-			if (this.edits === afterLabel) this.saveNote = { text: 'The place typed was not changed: nothing could be moved there now.', failed: true };
-		}
 		this.edits = joinSteps(before, this.edits, t.fresh);
+	};
+
+	/** "More…" in the popup: the label typed is kept, and the Properties dialog opens on the item, for its edges, its place and its snaps. */
+	popupMore = (text: string, t: PopupTarget) => {
+		const before = this.edits;
+		if (t.kind === 'interval') this.commitLabel(t.id, text);
+		else this.commitLandmarkLabel(t.item, t.index, text);
+		this.edits = joinSteps(before, this.edits, t.fresh);
+		this.editingId = null;
+		this.editingPoint = false;
+		this.justAdded = null;
+		this.editLaneRaw = t.item;
+		if (t.kind === 'interval') {
+			this.selectedRef = { item: t.item, id: t.id };
+			this.selectedPoint = null;
+		} else this.selectedPoint = { item: t.item, index: t.index };
+		this.openProperties();
 	};
 
 	/** Put the cursor in view, so that what is inserted at it can be seen and named. */
@@ -2181,7 +2185,7 @@ export class ViewController implements CardLike {
 		this.startMerge(item, pair.first.index, true);
 	};
 
-	// The Select tool (design 18, with what Adjust was): every boundary and landmark of the lane being edited has a handle; a double-click on a label or a
+	// The Select tool (design 18, with what Adjust was): every boundary and landmark of the lane being edited has a handle; a double-click or a right click on a label, a boundary or a
 	// landmark, or Enter on the selected one, opens its properties, which are its label and its time or times (tiers/properties.ts).
 	selectEdits = $derived(this.editMode && this.currentTool === 'select');
 	properties = $state<{ subject: PropertiesSubject; item: number; id: string | null; index: number } | null>(null);
@@ -2210,7 +2214,7 @@ export class ViewController implements CardLike {
 		const beginCuts = iv.startBound === null && inside !== null;
 		const endCuts = iv.endBound === null && inside !== null;
 		const held = this.linkRules ? parentOf(this.linkRules, this.containLanes, lane.name, iv.start_sample / rate, iv.end_sample / rate, iv.label) : null;
-		const parent = held ? { lane: held.lane, label: held.label, begin: Math.round(held.start * rate), end: Math.round(held.end * rate) } : null;
+		const parent = held ? { lane: held.lane, intervals: held.near.map((x) => ({ label: x.label, begin: Math.round(x.start * rate), end: Math.round(x.end * rate) })) } : null;
 		return { kind: 'interval', lane: lane.name, label: iv.label, begin: iv.start_sample, end: iv.end_sample, parent, beginRoom: beginCuts ? inside : room(iv.startBound), endRoom: endCuts ? inside : room(iv.endBound), beginCuts, endCuts, sampleRate: rate };
 	};
 
@@ -3186,8 +3190,8 @@ export class ViewController implements CardLike {
 
 	/**
 	 * The label being typed, in a popup above its lane (components/LabelPopup.svelte): of what Insert has just made (a landmark at
-	 * the cursor, the interval that starts at a new boundary), or of an interval or landmark that was already there (F2, Enter on a
-	 * label, the toolbar's Label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
+	 * the cursor, the interval that starts at a new boundary). What was already there is edited in the Properties dialog (F2, Enter
+	 * on a label, the toolbar's Label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
 	 * stays in view. Null when no label is being typed.
 	 */
 	labelPopup = $derived.by(() => {
@@ -3200,20 +3204,12 @@ export class ViewController implements CardLike {
 			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === this.editingId);
 			if (!tier || !iv) return null;
 			const fresh = this.isJustAdded('interval', meta.ref);
-			// the place of its start: the boundary between it and the one before, with the room dragging gives it, and the boundaries of other
-			// lanes at the same instant that go with it. The first interval starts where the recording does.
-			const bd = iv.startBound === null ? undefined : tier.boundaries.find((b) => b.bound === iv.startBound);
-			const links = bd ? this.linksFor(tier.item, bd.bound) : [];
 			return {
 				kind: 'interval' as const, fresh, lane: tier.name, sample: iv.start_sample, end: iv.end_sample, text: iv.label,
-				title: fresh ? `New boundary in ${tier.name}` : `Label of the interval in ${tier.name}`,
-				what: fresh ? 'the interval that starts here' : 'the interval',
+				title: `New boundary in ${tier.name}`,
+				what: 'the interval that starts here',
 				item: tier.item, bound: iv.startBound, index: 0,
-				time: { text: ((iv.start_sample / rate) * 1000).toFixed(2), locked: bd ? null : iv.startBound === null ? 'This is the start of the recording: it cannot move' : 'This boundary cannot be moved here' },
-				linked: links.length,
-				room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample },
-				roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample },
-				target: { kind: 'interval' as const, item: tier.item, id: this.editingId, index: 0, bound: iv.startBound, fresh, linked: links.length, room: bd ? { lo: bd.lo, hi: bd.hi } : { lo: iv.start_sample, hi: iv.start_sample }, roomLinked: bd ? roomOf(bd, links) : { lo: iv.start_sample, hi: iv.start_sample } }
+				target: { kind: 'interval' as const, item: tier.item, id: this.editingId, index: 0, bound: iv.startBound, fresh }
 			};
 		}
 		if (!this.editingPoint || !this.selectedPoint) return null;
@@ -3221,16 +3217,12 @@ export class ViewController implements CardLike {
 		const p = tier?.points.find((x) => x.index === this.selectedPoint!.index);
 		if (!tier || !p) return null;
 		const fresh = this.isJustAdded('point', this.selectedPoint);
-		const sel = this.landmarkSelection(tier);
-		const room = sel ? { lo: sel.lo, hi: sel.hi } : { lo: Math.round(p.t_s * rate), hi: Math.round(p.t_s * rate) };
 		return {
 			kind: 'point' as const, fresh, lane: tier.name, sample: Math.round(p.t_s * rate), end: Math.round(p.t_s * rate), text: p.text,
-			title: fresh ? `New landmark in ${tier.name}` : `Label of the landmark in ${tier.name}`,
+			title: `New landmark in ${tier.name}`,
 			what: 'the landmark',
 			item: tier.item, bound: null as number | null, index: p.index,
-			time: { text: ((p.t_s) * 1000).toFixed(2), locked: sel ? null : 'This landmark cannot move' },
-			linked: 0, room, roomLinked: room,
-			target: { kind: 'point' as const, item: tier.item, id: '', index: p.index, bound: null as number | null, fresh, linked: 0, room, roomLinked: room }
+			target: { kind: 'point' as const, item: tier.item, id: '', index: p.index, bound: null as number | null, fresh }
 		};
 	});
 

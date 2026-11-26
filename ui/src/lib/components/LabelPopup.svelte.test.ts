@@ -22,7 +22,8 @@ function show(over: Record<string, unknown> = {}) {
 				text: '?',
 				anchor: { x: 400, laneTop: 300, laneBottom: 340 },
 				problemOf: (t: string) => (t.includes('|') ? 'A label cannot have a | in it' : null),
-				onCommit: (t: string, m: { ms: number; alone: boolean } | null, target: unknown) => calls.push('commit:' + t + (m ? '@' + m.ms + (m.alone ? ' alone' : ' linked') : '') + (target ? '>' + target : '')),
+				onCommit: (t: string, target: unknown) => calls.push('commit:' + t + (target ? '>' + target : '')),
+				onMore: (t: string, target: unknown) => calls.push('more:' + t + (target ? '>' + target : '')),
 				onCancel: (target: unknown) => calls.push('cancel' + (target ? '>' + target : '')),
 				onKeep: (target: unknown) => calls.push('keep' + (target ? '>' + target : '')),
 				...over
@@ -45,6 +46,63 @@ function show(over: Record<string, unknown> = {}) {
 	};
 	return { calls, q, field, type, press };
 }
+
+describe('LabelPopup buttons', () => {
+	const click = (el: Element) => {
+		el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		flushSync();
+	};
+	it('has Cancel, OK and a close mark, with a press on them not taking the focus from the field', () => {
+		const v = show();
+		expect(v.q('button.cancel').textContent).toBe('Cancel');
+		expect(v.q('button.ok').textContent).toBe('OK');
+		expect(v.q('button.x').getAttribute('aria-label')).toBe('Close');
+		const press = new Event('pointerdown', { bubbles: true, cancelable: true });
+		v.q('button.ok').dispatchEvent(press);
+		expect(press.defaultPrevented).toBe(true);
+	});
+	it('OK keeps what was typed, as Enter does', () => {
+		const v = show();
+		v.type('Sc');
+		click(v.q('button.ok'));
+		expect(v.calls).toEqual(['commit:Sc']);
+	});
+	it('OK on a bad label stays open and says why', () => {
+		const v = show();
+		v.type('a|b');
+		click(v.q('button.ok'));
+		expect(v.calls).toEqual([]);
+		expect(v.q('.problem').textContent).toMatch(/cannot have a \|/);
+	});
+	it('Cancel and the close mark drop what was inserted, as Escape does, once', () => {
+		const v = show();
+		click(v.q('button.cancel'));
+		click(v.q('button.x'));
+		expect(v.calls).toEqual(['cancel']);
+	});
+	it('Cancel on a label that was there is the page\'s cancel, which leaves it as it was', () => {
+		const v = show({ fresh: false });
+		v.type('changed');
+		click(v.q('button.cancel'));
+		expect(v.calls).toEqual(['cancel']);
+	});
+	it('Escape cancels with the focus on a button, and the page behind does not see it', () => {
+		const v = show();
+		const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+		v.q<HTMLButtonElement>('button.ok').dispatchEvent(e);
+		flushSync();
+		expect(v.calls).toEqual(['cancel']);
+		expect(e.defaultPrevented).toBe(true);
+	});
+	it('Escape in the field cancels once, not twice', () => {
+		const v = show();
+		v.press('Escape');
+		expect(v.calls).toEqual(['cancel']);
+	});
+	it('the close mark is not in the tab order (Cancel and Escape do the same)', () => {
+		expect(show().q('button.x').getAttribute('tabindex')).toBe('-1');
+	});
+});
 
 describe('LabelPopup', () => {
 	it('says what was inserted and where, and has one field called Label, with the keyboard in it and the label selected', async () => {
@@ -136,7 +194,7 @@ describe('LabelPopup', () => {
 
 	it('hands back what it was opened for, as it was, whatever the page has since become', () => {
 		const calls: string[] = [];
-		const props = $state({ title: 'New landmark in LM', at: '1250 ms', what: 'the landmark', text: '?', anchor: { x: 400, laneTop: 300, laneBottom: 340 }, target: 'item-1' as unknown, onCommit: (t: string, _m: unknown, target: unknown) => calls.push('commit:' + t + '>' + target), onKeep: (target: unknown) => calls.push('keep>' + target) });
+		const props = $state({ title: 'New landmark in LM', at: '1250 ms', what: 'the landmark', text: '?', anchor: { x: 400, laneTop: 300, laneBottom: 340 }, target: 'item-1' as unknown, onCommit: (t: string, target: unknown) => calls.push('commit:' + t + '>' + target), onKeep: (target: unknown) => calls.push('keep>' + target) });
 		mounted.push(mount(LabelPopup, { target: document.body, props: props as never }));
 		flushSync();
 		props.target = 'item-2'; // the page has moved on
@@ -154,11 +212,9 @@ describe('LabelPopup', () => {
 			if (gone) throw new Error('the page has moved on');
 			return v;
 		};
-		const props: Record<string, unknown> = { title: 'Label of the landmark in LM', at: '1250 ms', what: 'the landmark', anchor: { x: 400, laneTop: 300, laneBottom: 340 }, fresh: false, onCommit: (t: string, m: unknown, target: unknown) => calls.push('commit:' + t + '>' + target), onKeep: (target: unknown) => calls.push('keep>' + target) };
+		const props: Record<string, unknown> = { title: 'Label of the landmark in LM', at: '1250 ms', what: 'the landmark', anchor: { x: 400, laneTop: 300, laneBottom: 340 }, fresh: false, onCommit: (t: string, target: unknown) => calls.push('commit:' + t + '>' + target), onKeep: (target: unknown) => calls.push('keep>' + target) };
 		Object.defineProperty(props, 'text', { get: alive('V'), enumerable: true });
 		Object.defineProperty(props, 'target', { get: alive('item-1'), enumerable: true });
-		Object.defineProperty(props, 'time', { get: alive({ text: '1250.00', locked: null }), enumerable: true });
-		Object.defineProperty(props, 'linked', { get: alive(0), enumerable: true });
 		mounted.push(mount(LabelPopup, { target: document.body, props: props as never }));
 		flushSync();
 		gone = true;
@@ -170,128 +226,40 @@ describe('LabelPopup', () => {
 	});
 });
 
-describe('the Time field', () => {
-	const time = { time: { text: '1250.00', locked: null as string | null }, timeProblemOf: (ms: number) => (ms < 1200 || ms > 1300 ? 'It can go from 1200.00 to 1300.00 ms' : null) };
-	const timeField = () => document.querySelector<HTMLInputElement>('input.time-field')!;
-	const typeTime = (v: string) => {
-		timeField().value = v;
-		timeField().dispatchEvent(new Event('input', { bubbles: true }));
+describe('LabelPopup, More…', () => {
+	const click = (el: Element) => {
+		el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 		flushSync();
 	};
-	const enterOnTime = () => {
-		timeField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-		flushSync();
-	};
-
-	it('is not there without a time, and shows the start in ms with one', () => {
-		const none = show();
-		expect(none.q('input.time-field')).toBeNull();
-		document.body.innerHTML = '';
-		const v = show(time);
-		expect(timeField().value).toBe('1250.00');
-		expect(v.q('.unit').textContent).toBe('ms');
-		expect(timeField().getAttribute('aria-label')).toMatch(/Start of the landmark, in ms/);
+	it('has no Time field and no tick: the place is the Properties dialog\'s', () => {
+		const v = show();
+		expect(v.q('input.time-field')).toBeNull();
+		expect(v.q('input[type=checkbox]')).toBeNull();
 	});
-	it('moves the start on Enter, with the label as it is, and says it was not asked to be alone', () => {
-		const v = show({ ...time, linked: 2 });
-		typeTime('1262.5');
-		enterOnTime();
-		expect(v.calls).toEqual(['commit:?@1262.5 linked']);
-	});
-	it('takes a comma as a decimal point', () => {
-		const v = show(time);
-		typeTime('1262,5');
-		enterOnTime();
-		expect(v.calls).toEqual(['commit:?@1262.5 linked']);
-	});
-	it('goes alone when the tick for the linked boundaries is cleared', () => {
-		const v = show({ ...time, linked: 1 });
-		const tick = document.querySelector<HTMLInputElement>('.check input')!;
-		expect(document.querySelector('.check')!.textContent).toMatch(/with the 1 boundary at the same instant in other lanes/);
-		tick.click();
-		flushSync();
-		typeTime('1270');
-		enterOnTime();
-		expect(v.calls).toEqual(['commit:?@1270 alone']);
-	});
-	it('has no tick when nothing goes with it', () => {
-		show({ ...time, linked: 0 });
-		expect(document.querySelector('.check')).toBeNull();
-	});
-	it('says where it may go, and stays open, when the place is not allowed', () => {
-		const v = show(time);
-		typeTime('1500');
-		enterOnTime();
-		expect(v.calls).toEqual([]);
-		expect(v.q('[role=alert]').textContent).toMatch(/can go from 1200.00 to 1300.00 ms/);
-		typeTime('1280');
-		enterOnTime();
-		expect(v.calls).toEqual(['commit:?@1280 linked']);
-	});
-	it('says a time that is not a number is not, and does not move on an empty one', () => {
-		const v = show(time);
-		typeTime('soon');
-		enterOnTime();
-		expect(v.q('[role=alert]').textContent).toMatch(/not a number/);
-		typeTime('');
-		enterOnTime();
-		expect(v.calls).toEqual([]);
-	});
-	it('keeps the label and the place when both are changed, as one commit', () => {
-		const v = show(time);
+	it('keeps the label typed and asks for the Properties dialog, once', () => {
+		const v = show({ target: 'item-1' });
 		v.type('Sc');
-		typeTime('1210');
-		enterOnTime();
-		expect(v.calls).toEqual(['commit:Sc@1210 linked']);
+		click(v.q('button.more'));
+		click(v.q('button.more'));
+		expect(v.calls).toEqual(['more:Sc>item-1']);
 	});
-	it('leaves the place as it was when only the label is changed', () => {
-		const v = show(time);
-		v.type('Sc');
-		v.press('Enter');
-		expect(v.calls).toEqual(['commit:Sc']);
+	it('hands back the label as it was when nothing was typed', () => {
+		const v = show();
+		click(v.q('button.more'));
+		expect(v.calls).toEqual(['more:?']);
 	});
-	it('cannot be changed at the start of the recording, and says why', () => {
-		const v = show({ ...time, time: { text: '0.00', locked: 'This is the start of the recording: it cannot move' } });
-		expect(timeField().disabled).toBe(true);
-		expect(timeField().title).toMatch(/start of the recording/);
-		v.press('Enter');
-		expect(v.calls).toEqual(['keep']);
-	});
-	it('does not close when the keyboard moves from the label to the time, and does when it leaves the popup', () => {
-		const v = show(time);
-		v.type('Sc');
-		v.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: timeField() }));
+	it('stays open and says why when the label typed is bad', () => {
+		const v = show();
+		v.type('a|b');
+		click(v.q('button.more'));
 		expect(v.calls).toEqual([]);
-		v.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
-		expect(v.calls).toEqual(['commit:Sc']);
+		expect(v.q('.problem').textContent).toMatch(/cannot have a \|/);
 	});
-	it('leaves things as they were on leaving with a place that is not allowed', () => {
-		const v = show(time);
-		typeTime('9999');
-		v.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
-		expect(v.calls).toEqual(['keep']);
-	});
-
-
-
 	it('is not left by a press on its caption or its frame, which are not fields: the popup itself takes the focus', () => {
-		const v = show(time);
+		const v = show();
 		const dialog = v.q<HTMLElement>('[role=dialog]');
 		expect(dialog.tabIndex).toBe(-1);
 		v.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: dialog }));
 		expect(v.calls).toEqual([]);
-	});
-	it('keeps the good one when the other is not: a good label with a place that is not allowed, and a good place with an empty label', () => {
-		const a = show(time);
-		a.type('Sc');
-		typeTime('9999');
-		a.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
-		expect(a.calls).toEqual(['commit:Sc']);
-		document.body.innerHTML = '';
-		const b = show(time);
-		b.type('   ');
-		typeTime('1262.5');
-		b.field().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
-		expect(b.calls).toEqual(['commit:?@1262.5 linked']);
 	});
 });

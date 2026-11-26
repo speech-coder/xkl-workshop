@@ -91,6 +91,20 @@ describe('the Select tool (design 18): the properties of a label', () => {
 		expect(s.endRoom).toEqual({ lo: 1 * RATE + 1, hi: 10 * RATE - 1 });
 	});
 
+	it('a boundary opens the interval that starts there; the last one, the interval that ends there; from View mode too, in any tool', () => {
+		view.setEditMode(false);
+		view.openBoundary(lane(), 1 * RATE);
+		flushSync();
+		expect(view.editMode).toBe(true);
+		expect(view.properties!.subject).toMatchObject({ label: 'she', begin: 1 * RATE, end: 4 * RATE });
+		view.closeProperties();
+		view.openBoundary(lane(), 10 * RATE);
+		expect(view.properties!.subject).toMatchObject({ label: 'ka' });
+		view.closeProperties();
+		view.openBoundary(lane(), 5 * RATE + 3); // not a boundary: nothing opens
+		expect(view.properties).toBeNull();
+	});
+
 	it('has no boundary to move at the start of the lane or the end of the recording: the edge cuts instead, inside the interval', () => {
 		adjust();
 		pick('');

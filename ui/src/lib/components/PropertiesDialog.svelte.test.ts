@@ -39,14 +39,14 @@ async function show(subject: Subject, over: Record<string, unknown> = {}) {
 describe('PropertiesDialog', () => {
 	it('is titled by what it is for and where, and shows the label and the edges in milliseconds', async () => {
 		const { q } = await show(iv);
-		expect(q('h2').textContent).toBe('Label in words');
+		expect(q('h2').textContent).toBe('words');
 		expect(q<HTMLInputElement>('input.label').value).toBe('she');
 		expect(q<HTMLInputElement>('input.begin').value).toBe('1000');
 		expect(q<HTMLInputElement>('input.end').value).toBe('2000');
 	});
 	it('has one time for a landmark, titled for it', async () => {
 		const { q } = await show(pt);
-		expect(q('h2').textContent).toBe('Landmark in LM');
+		expect(q('h2').textContent).toBe('LM');
 		expect(q('input.end')).toBeNull();
 		expect(q<HTMLInputElement>('input.begin').value).toBe('1000');
 	});
@@ -119,59 +119,74 @@ describe('PropertiesDialog', () => {
 		expect(q('.message').textContent).toMatch(/End must be between/);
 		expect(ok().disabled).toBe(true);
 	});
-	it('lets an edge at the edge of the lane be typed, and says that it cuts', async () => {
+	it('lets an edge at the edge of the lane be typed', async () => {
 		const last: Subject = { ...iv, begin: 64000, end: 160000, endRoom: { lo: 64001, hi: 159999 }, endCuts: true };
 		const { q, type, submit, calls } = await show(last);
 		expect(q<HTMLInputElement>('input.end').readOnly).toBe(false);
-		expect(q('.note').textContent).toMatch(/cuts the interval there/);
 		type('input.end', '+500');
 		submit();
 		expect(calls.submit).toEqual([{ label: 'she', beginMs: 4000, endMs: 4500 }]);
 	});
-	it('does not offer a cut, or a note about one, where an edge moves as a boundary', async () => {
-		const { q } = await show(iv);
-		expect(q('.note').textContent).not.toMatch(/cuts/);
-	});
 
-	describe('snap to the parent', () => {
-		const parent = { lane: 'words', label: 'she', begin: 12000, end: 40000 };
-		const ph: Subject = { kind: 'interval', lane: 'phones', label: 'sh', begin: 16000, end: 32000, beginRoom: { lo: 12000, hi: 31999 }, endRoom: { lo: 16001, hi: 40000 }, parent, sampleRate: RATE };
-		it('fills an edge with the parent edge, and the usual rules still apply to it', async () => {
-			const { q, ok, submit, calls } = await show(ph);
-			q<HTMLButtonElement>('button[data-snap="begin"]').click();
+	describe('snap to a neighbouring label in the parent lane', () => {
+		const parent = {
+			lane: 'words',
+			intervals: [
+				{ label: 'she', begin: 12000, end: 40000 },
+				{ label: 'had', begin: 40000, end: 60000 },
+				{ label: 'your', begin: 60000, end: 90000 }
+			]
+		};
+		const ph: Subject = { kind: 'interval', lane: 'phones', label: 'sh', begin: 16000, end: 32000, beginRoom: { lo: 12000, hi: 31999 }, endRoom: { lo: 16001, hi: 90000 }, parent, sampleRate: RATE };
+		const pick = (q: <T extends HTMLElement>(s: string) => T, edge: string, value: string) => {
+			const sel = q<HTMLSelectElement>(`select[data-snap="${edge}"]`);
+			sel.value = value;
+			sel.dispatchEvent(new Event('change', { bubbles: true }));
 			flushSync();
+		};
+		it('lists the start and the end of each neighbouring label, for each edge that can be typed in', async () => {
+			const { q } = await show(ph);
+			const texts = (edge: string) => [...q(`select[data-snap="${edge}"]`).querySelectorAll('option')].map((o) => o.textContent ?? '');
+			expect(texts('end')[0]).toBe('Snap to…');
+			expect(texts('end').filter((t) => /“she”|“had”|“your”/.test(t))).toHaveLength(6); // the end can go to any of them
+			expect(texts('begin').filter((t) => /“had”|“your”/.test(t))).toHaveLength(0); // the begin cannot pass the end
+		});
+		it('fills an edge with the chosen place, and the usual rules still apply to it', async () => {
+			const { q, ok, submit, calls } = await show(ph);
+			pick(q, 'begin', '0:start');
 			expect(q<HTMLInputElement>('input.begin').value).toBe('750');
 			expect(calls.edits).toBe(1);
-			q<HTMLButtonElement>('button[data-snap="end"]').click();
-			flushSync();
-			expect(q<HTMLInputElement>('input.end').value).toBe('2500');
+			expect(q<HTMLSelectElement>('select[data-snap="begin"]').value).toBe(''); // ready to choose again
+			pick(q, 'end', '2:end');
+			expect(q<HTMLInputElement>('input.end').value).toBe('5625');
 			expect(ok().disabled).toBe(false);
 			submit();
-			expect(calls.submit).toEqual([{ label: 'sh', beginMs: 750, endMs: 2500 }]);
+			expect(calls.submit).toEqual([{ label: 'sh', beginMs: 750, endMs: 5625 }]);
 		});
-		it('is refused where the room does not reach the parent edge', async () => {
-			const { q, ok } = await show({ ...ph, beginRoom: { lo: 14000, hi: 31999 } });
-			q<HTMLButtonElement>('button[data-snap="begin"]').click();
-			flushSync();
-			expect(ok().disabled).toBe(true);
+		it('offers only the places the edge can reach', async () => {
+			const { q } = await show({ ...ph, beginRoom: { lo: 14000, hi: 45000 } });
+			const opt = (v: string) => q<HTMLOptionElement>(`select[data-snap="begin"] option[value="${v}"]`);
+			expect(opt('0:start').disabled).toBe(true); // 12000 is before the room
+			expect(opt('0:end').disabled).toBe(false); // 40000 is inside it
+			expect(opt('2:start')).toBeNull(); // nothing of 'your' is in reach: it is not listed
 		});
-		it('is not offered without a parent, for a landmark, or where the edge is already there', async () => {
-			expect((await show(iv)).q('button.snap')).toBeNull();
+		it('is not offered without a parent, for a landmark, or for an edge that cannot be typed in', async () => {
+			expect((await show(iv)).q('select.snap')).toBeNull();
 			document.body.innerHTML = '';
-			const { q } = await show({ ...ph, begin: 12000, beginRoom: { lo: 12000, hi: 31999 } });
-			expect(q('button[data-snap="begin"]')).toBeNull();
-			expect(q('button[data-snap="end"]')).not.toBeNull();
-		});
-		it('is not offered for an edge that cannot be typed in', async () => {
 			const { q } = await show({ ...ph, beginRoom: null });
-			expect(q('button[data-snap="begin"]')).toBeNull();
+			expect(q('select[data-snap="begin"]')).toBeNull();
+			expect(q('select[data-snap="end"]')).not.toBeNull();
 		});
-		it('goes once the edge is the parent edge, and is back when it is not', async () => {
-			const { q, type } = await show(ph);
-			type('input.begin', '750');
-			expect(q('button[data-snap="begin"]')).toBeNull();
-			type('input.begin', '800');
-			expect(q('button[data-snap="begin"]')).not.toBeNull();
-		});
+	});
+
+	it('says how long the interval is, as typed', async () => {
+		const { q, type } = await show(iv);
+		expect(q('[data-duration]').textContent).toMatch(/1000 ms/);
+		type('input.end', '+250');
+		expect(q('[data-duration]').textContent).toMatch(/250 ms/);
+		expect(document.querySelector('dialog')?.querySelector('[data-duration]')).not.toBeNull();
+	});
+	it('has no duration for a landmark', async () => {
+		expect((await show(pt)).q('[data-duration]')).toBeNull();
 	});
 });

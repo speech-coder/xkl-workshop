@@ -85,7 +85,8 @@ describe('the parent of an interval', () => {
 		{ name: 'phones', items: [{ start: 1.2, end: 1.5, label: 'sh' }] }
 	];
 	it('is the labelled interval of the parent lane that holds its middle', () => {
-		expect(parentOf(rules, lanes, 'phones', 1.2, 1.5)).toEqual({ lane: 'words', label: 'she', start: 1, end: 2 });
+		expect(parentOf(rules, lanes, 'phones', 1.2, 1.5)).toEqual({ lane: 'words', label: 'she', start: 1, end: 2, near: [{ label: 'she', start: 1, end: 2 }, { label: 'had', start: 2, end: 3 }] });
+		expect(parentOf(rules, lanes, 'phones', 2.2, 2.5)?.near.map((x) => x.label)).toEqual(['she', 'had']);
 	});
 	it('is the one it overlaps most when it lies across two', () => {
 		expect(parentOf(rules, lanes, 'phones', 1.9, 2.4)?.label).toBe('had');

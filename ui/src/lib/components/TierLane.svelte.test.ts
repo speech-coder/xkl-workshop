@@ -88,25 +88,25 @@ describe('TierLane double-click', () => {
 		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
 	];
 
-	it('asks to zoom to the interval that was double-clicked, and only that one', () => {
-		const zoomed: string[] = [];
-		const [a, b] = lane(zoomed_view(), ivs, { onZoom: (iv: { id: string }) => zoomed.push(iv.id) });
+	it('opens the interval that was double-clicked, as a right click does, and only that one', () => {
+		const opened: string[] = [];
+		const [a, b] = lane(zoomed_view(), ivs, { onContext: (iv: { id: string }) => opened.push(iv.id) });
 		b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-		expect(zoomed).toEqual(['b']);
+		expect(opened).toEqual(['b']);
 		a.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-		expect(zoomed).toEqual(['b', 'a']);
+		expect(opened).toEqual(['b', 'a']);
 	});
 
-	it('leaves a single click to select, not to zoom', () => {
-		const zoomed: string[] = [];
+	it('leaves a single click to select, not to open', () => {
+		const opened: string[] = [];
 		const selected: string[] = [];
 		const [a] = lane(zoomed_view(), ivs, {
-			onZoom: (iv: { id: string }) => zoomed.push(iv.id),
+			onContext: (iv: { id: string }) => opened.push(iv.id),
 			onSelect: (iv: { id: string }) => selected.push(iv.id)
 		});
 		a.click();
 		expect(selected).toEqual(['a']);
-		expect(zoomed).toEqual([]);
+		expect(opened).toEqual([]);
 	});
 });
 
@@ -941,6 +941,27 @@ describe('TierLane with the Insert tool (design 18)', () => {
 		click(b, 150); // the next click is a cut again
 		expect(at).toEqual([21500]);
 	});
+	it('makes the span of a drag that is let go outside the lane, up to where the pointer was, and to the edge of the recording past it', () => {
+		const spans: number[][] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onInsertSpan: (a: number, c: number) => spans.push([a, c]) });
+		ptr(b, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', 150); // below the lane: not the track's own event
+		expect(spans).toEqual([[21100, 21500]]);
+		ptr(b, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', 99999); // far past the end of the recording
+		expect(spans[1]).toEqual([21100, 46797]);
+		ptr(b, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', -5000); // before its start
+		expect(spans[2]).toEqual([21100, 0]);
+	});
+	it('a drag that is cancelled makes nothing, and the next press starts afresh', () => {
+		const spans: number[][] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onInsertSpan: (a: number, c: number) => spans.push([a, c]) });
+		ptr(b, 'pointerdown', 110);
+		ptr(document.body, 'pointercancel', 150);
+		ptr(document.body, 'pointerup', 300); // not part of anything
+		expect(spans).toEqual([]);
+	});
 	it('does not make a span of a click, or of a drag that began on a boundary handle', () => {
 		const spans: number[][] = [];
 		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onInsertSpan: (a: number, c: number) => spans.push([a, c]) });
@@ -962,15 +983,15 @@ describe('TierLane with the Insert tool (design 18)', () => {
 		expect(at).toEqual([]);
 		expect(sel).toEqual(['w']);
 	});
-	it('does not zoom on a double-click, as it does without the tool', () => {
-		const zoomed1: string[] = [];
-		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onZoom: (iv: { id: string }) => zoomed1.push(iv.id) });
+	it('a double-click is not an open with the tool on (it is two cuts), as it is without the tool', () => {
+		const opened: string[] = [];
+		const [b] = lane(zoomed, ivs, { onInsertAt: () => {}, onContext: (iv: { id: string }) => opened.push(iv.id) });
 		b.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-		expect(zoomed1).toEqual([]);
+		expect(opened).toEqual([]);
 		document.body.innerHTML = '';
-		const [c] = lane(zoomed, ivs, { onZoom: (iv: { id: string }) => zoomed1.push(iv.id) });
+		const [c] = lane(zoomed, ivs, { onContext: (iv: { id: string }) => opened.push(iv.id) });
 		c.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-		expect(zoomed1).toEqual(['w']);
+		expect(opened).toEqual(['w']);
 	});
 	it('selects as before when the tool is not on', () => {
 		const sel: string[] = [];
@@ -1027,11 +1048,30 @@ describe('TierLane with the Delete tool (design 18)', () => {
 });
 
 describe('TierLane with the Select tool properties (design 18)', () => {
-	const ivs = [{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' }];
-	it('opens the properties of the interval on a double-click instead of zooming to it', () => {
-		const calls: string[] = [];
-		const [a] = lane(zoomed, ivs, { onProperties: (iv: { id: string }) => calls.push('props ' + iv.id), onZoom: () => calls.push('zoom') });
-		a.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-		expect(calls).toEqual(['props a']);
+	const ivs = [{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' }, { id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }];
+	const bds = [{ id: 'b1', bound: 1, sample: 22000, lo: 21001, hi: 22999, label: 'dark and suit' }];
+	it('a double click and a right click on a boundary open it, and neither moves it', () => {
+		const opened: number[] = [];
+		const moves: number[] = [];
+		lane(zoomed, ivs, { boundaries: bds, onBoundaryOpen: (b: { sample: number }) => opened.push(b.sample), onBoundaryMove: (_: unknown, n: number) => moves.push(n) });
+		const h = document.querySelector<HTMLElement>('.boundary')!;
+		h.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+		h.dispatchEvent(menu);
+		expect(opened).toEqual([22000, 22000]);
+		expect(menu.defaultPrevented).toBe(true);
+		expect(moves).toEqual([]);
+	});
+	it('a double click on a boundary does not open it with the Insert tool on either', () => {
+		const opened: number[] = [];
+		lane(zoomed, ivs, { boundaries: bds, onInsertAt: () => {}, onBoundaryOpen: (b: { sample: number }) => opened.push(b.sample) });
+		document.querySelector<HTMLElement>('.boundary')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(opened).toEqual([]);
+	});
+	it('a double click on a boundary does not open it with the Delete tool on (the click asked)', () => {
+		const opened: number[] = [];
+		lane(zoomed, ivs, { boundaries: bds, onBoundaryClick: () => {}, onBoundaryOpen: (b: { sample: number }) => opened.push(b.sample) });
+		document.querySelector<HTMLElement>('.boundary')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		expect(opened).toEqual([]);
 	});
 });

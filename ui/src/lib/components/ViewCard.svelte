@@ -29,7 +29,6 @@
 	import { linkedChoices, promptFor } from '../tiers/remove';
 	import ChoiceDialog from './ChoiceDialog.svelte';
 	import { noEdits, canUndo, canRedo, editCount, labelProblem, intervalLabelProblem } from '../tiers/edits';
-	import { zoomAroundPoint, zoomToInterval } from '../timeline/focus';
 	import { otherOf } from '../tiers/endmark';
 	import SpectrumLane from './SpectrumLane.svelte';
 	import { envelopeMode } from '../spectrum/plot';
@@ -195,6 +194,14 @@
 					onDouble={view.doubleClickWave}
 				/>
 
+				<TimeLane
+					timeline={view.timeline}
+					width={view.laneWidth}
+					cursorSample={view.cursorSample}
+					endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
+					gutter="{view.GUTTER_PX}px"
+				/>
+
 				{#if view.shown.has('spectrogram')}
 					<!-- Not asked before the manifest has set the timeline: its placeholder has a rate of its own, and a request made with it is refused by the service. -->
 					<SpectrogramLane
@@ -209,14 +216,6 @@
 						windowMs={view.gramWindowMs}
 					/>
 				{/if}
-
-				<TimeLane
-					timeline={view.timeline}
-					width={view.laneWidth}
-					cursorSample={view.cursorSample}
-					endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
-					gutter="{view.GUTTER_PX}px"
-				/>
 
 				{#if view.shown.has('energy')}
 					<TraceLane
@@ -362,14 +361,7 @@
 									onInsertAt={view.insertClicks && view.editLane === tier.item ? view.insertAtClick : null}
 									onInsertSpan={view.insertClicks && view.editLane === tier.item ? view.insertSpan : null}
 									onDeleteClick={view.deleteClicks && view.editLane === tier.item ? view.deleteAfterClick : null}
-									onProperties={view.selectEdits && view.editLane === tier.item
-										? (iv) => {
-												// the one double-clicked, whatever else the first click left selected
-												view.selectedRef = { item: tier.item, id: iv.id };
-												view.selectedPoint = null;
-												view.openProperties();
-											}
-										: null}
+									onBoundaryOpen={(bd) => view.openBoundary(tier, bd.sample)}
 									onBoundaryClick={view.deleteClicks && view.editLane === tier.item ? (bd) => view.askBoundary(tier.item, bd.sample) : null}
 									onSelect={(iv) => {
 										view.activeTier = tier.name;
@@ -380,7 +372,6 @@
 										if (view.editMode) view.chooseEditLane(tier.item);
 										view.seek(iv.start_sample);
 									}}
-									onZoom={(iv) => (view.timeline = zoomToInterval(view.timeline, iv.start_sample, iv.end_sample, view.laneWidth))}
 									hotSample={view.labelPopup?.lane === tier.name ? Math.max(view.labelPopup.sample, Math.ceil(view.timeline.viewStartSample)) : null}
 									onEdit={(iv) => {
 										view.activeTier = tier.name;
@@ -435,16 +426,10 @@
 										// the Delete tool: a click on a landmark of the lane being edited asks (a no-op in any other tool)
 										if (view.editLane === tier.item) view.deleteAfterClick();
 									}}
-									onZoom={(sample) => !(view.deleteClicks && view.editLane === tier.item) && (view.timeline = zoomAroundPoint(view.timeline, sample, view.laneWidth))}
 									dragLocked={view.deleteClicks}
 									handles={view.selectEdits && view.editLane === tier.item ? view.landmarkHandles(tier) : null}
 									onPointMoveAt={(index, sample) => view.moveLandmark(tier.item, index, sample)}
-									onDouble={view.selectEdits && view.editLane === tier.item
-										? (sample) => {
-												view.selectLandmark(tier, sample);
-												view.openProperties();
-											}
-										: null}
+									onDouble={view.insertClicks || view.deleteClicks ? null : (sample) => view.labelLandmarkByMouse(tier, sample)}
 									editState={!view.editMode ? 'off' : view.editLane === tier.item ? 'editing' : 'choose'}
 									onChooseEdit={() => view.chooseEditLane(tier.item)}
 									selection={view.editLane === tier.item ? view.landmarkSelection(tier) : null}
@@ -598,12 +583,10 @@
 				text={view.labelPopup.text}
 				fresh={view.labelPopup.fresh}
 				anchor={view.popupAnchor}
-				time={view.labelPopup.time}
-				linked={view.labelPopup.linked}
 				target={view.labelPopup.target}
-				timeProblemOf={(ms, alone, t) => view.timeProblemFor(ms, alone, t as PopupTarget)}
 				problemOf={(text, t) => ((t as PopupTarget).kind === 'interval' ? intervalLabelProblem(text) : labelProblem(text))}
-				onCommit={(text, move, t) => view.commitPopup(text, move, t as PopupTarget)}
+				onCommit={(text, t) => view.commitPopup(text, t as PopupTarget)}
+				onMore={(text, t) => view.popupMore(text, t as PopupTarget)}
 				onCancel={(t) => ((t as PopupTarget).kind === 'interval' ? view.cancelIntervalName() : view.cancelLandmarkLabel())}
 				onKeep={(t) => ((t as PopupTarget).kind === 'interval' ? view.keepIntervalName() : view.keepLandmarkLabel())}
 			/>

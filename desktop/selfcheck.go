@@ -24,6 +24,11 @@ const selfCheckScript = `
     while (Date.now() < end) { try { const v = fn(); if (v) return v; } catch {} await new Promise(r => setTimeout(r, 100)); }
     res[name + '_timed_out'] = true; return null;
   };
+  // what is already there is changed in the Properties dialog (F2, the toolbar's Label, a double-click): its label field, OK, and Cancel
+  const dlgLabel = () => document.querySelector('dialog[open] input.label');
+  const dlgPause = (ms) => new Promise(r => setTimeout(r, ms));
+  const dlgOk = async (to) => { const f = dlgLabel(); if (to !== undefined) { f.value = to; f.dispatchEvent(new Event('input', { bubbles: true })); } f.form.requestSubmit(); await dlgPause(400); };
+  const dlgCancel = async () => { const b = document.querySelector('dialog[open] button.cancel'); if (b) b.click(); await dlgPause(300); };
   // The editing toolbar (design 16): the mode is a View | Edit switch, the tools are named by aria-label, and a tool that cannot act is aria-disabled.
   const isEditing = () => (document.querySelector('.toolbar button.mode[data-mode=edit]') || {}).getAttribute?.('aria-pressed') === 'true';
   const toggleMode = () => document.querySelector('.toolbar button.mode[aria-pressed=false]').click();
@@ -260,18 +265,23 @@ const selfCheckScript = `
       await wait(2500);
       window.fetch = realFetch;
     }
-    // A double-click on a label zooms to that interval and half its length either side: the third label
-    // (1.0 to 1.5 s of the 4 s recording) fills the middle half of the lane, and the view is a quarter
-    // of the recording wide.
+    // A double-click on a label does what a right click does: it enters Edit mode and opens the label's Properties (the one editor), in a
+    // dialog with the label in it. Cancel puts it away, and View mode is back for what follows.
     const sppOf = () => parseFloat((document.querySelector('header .meta').textContent.match(/([\d.]+) samples\/px/) || [])[1]);
     const lab = document.querySelectorAll('.interval')[2];
-    const sppBefore = sppOf();
+    const trk = lab.closest('.track').getBoundingClientRect();
     lab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 800));
-    const trk = lab.closest('.track').getBoundingClientRect(), lr = lab.getBoundingClientRect();
-    res.dbl_zoom_ratio = sppBefore / sppOf();
-    res.dbl_left = (lr.left - trk.left) / trk.width;
-    res.dbl_right = (lr.right - trk.left) / trk.width;
+    await new Promise(r => setTimeout(r, 600));
+    {
+      const dl = document.querySelector('dialog[open] input.label');
+      res.dbl_opens_properties = !!dl && dl.value === lab.textContent.trim() && !!document.querySelector('.mode[data-mode=edit][aria-pressed=true]');
+      const cancel = document.querySelector('dialog[open] button.cancel');
+      if (cancel) cancel.click();
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('.mode[data-mode=view]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      res.dbl_closed = !document.querySelector('dialog[open]');
+    }
     // Zoomed in, the intervals that began before the lane are cut to it and the ones that ended before it are
     // not drawn: no two labels may share a spot, and the first box in the lane starts at its left edge.
     // Lane by lane: two lanes have boxes at the same places, one above the other.
@@ -659,7 +669,7 @@ const selfCheckScript = `
     res.save_absent_view = !document.querySelector('.toolbar button.save') && /Switch to Edit/.test((document.querySelector('.toolbar .hint') || {}).textContent || '');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(300);
-    res.view_f2 = !document.querySelector('input.label-field') && /Edit mode/.test((document.querySelector('.toolbar .note') || {}).textContent || '');
+    res.view_f2 = !dlgLabel() && /Edit mode/.test((document.querySelector('.toolbar .note') || {}).textContent || '');
     const ensureEdit = async () => { if (!isEditing()) { toggleMode(); await sleep(300); } };
     await ensureEdit();
     res.edit_lane_marked = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing') && (isEditing() && /Lane\s+ipa/.test((document.querySelector('.toolbar .status') || {}).textContent || '')) && lane('ipa').querySelectorAll('.boundary').length > 0 && lane('xsampa').querySelectorAll('.boundary').length === 0;
@@ -688,17 +698,14 @@ const selfCheckScript = `
     }
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(400);
-    const fld = document.querySelector('input.label-field');
+    const fld = dlgLabel();
     res.edit_field_label = fld ? fld.value : null;
     res.edit_field_focused = !!fld && document.activeElement === fld;
-    if (fld) {
-      fld.value = 'tʰɪŋɡ'; fld.dispatchEvent(new Event('input', { bubbles: true }));
-      fld.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    }
+    if (fld) await dlgOk('tʰɪŋɡ');
     await sleep(500);
     tgt = ivs().find(b => b.textContent.trim() === 'tʰɪŋɡ');
     res.edit_label_shown = !!tgt;
-    res.edit_field_gone = !document.querySelector('input.label-field');
+    res.edit_field_gone = !dlgLabel();
     if (tgt) {
       const probe = document.createElement('span'); document.body.appendChild(probe);
       probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--edited').trim();
@@ -723,10 +730,7 @@ const selfCheckScript = `
       b.click(); await sleep(400);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
       await sleep(300);
-      const f = document.querySelector('input.label-field');
-      f.value = to; f.dispatchEvent(new Event('input', { bubbles: true }));
-      f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      await sleep(400);
+      await dlgOk(to);
     };
     await retype('ɛ', 'ɛː');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -839,10 +843,8 @@ const selfCheckScript = `
     const f2 = async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
       await sleep(300);
-      const open = !!document.querySelector('input.label-field');
-      const f = document.querySelector('input.label-field');
-      if (f) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-      await sleep(200);
+      const open = !!dlgLabel();
+      await dlgCancel();
       return open;
     };
     // the third label selected: its start is boundary 2, which is moved below
@@ -873,17 +875,11 @@ const selfCheckScript = `
     // the selection stayed on its interval: F2 still finds it, and its end is still marked
     res.follow_f2 = await f2();
     res.follow_end_marked = document.querySelectorAll('.end-cursor').length > 0;
-    // a label field open in one lane keeps the boundaries of every lane where they are
+    // the dialog that changes a label is modal: while it is open nothing else on the page can be pressed, so no boundary of any lane moves
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(300);
-    const ipaH = hs()[3];
-    const xr = ipaH.getBoundingClientRect();
-    fire(ipaH, 'pointerdown', xr.left + 4); fire(ipaH, 'pointermove', xr.left + 60);
-    await sleep(200);
-    res.lock_other_lane = !ipaH.querySelector('.drag-time') && !lane('xsampa').querySelector('.boundary.linked');
-    fire(ipaH, 'pointerup', xr.left + 60);
-    const fl = document.querySelector('input.label-field');
-    if (fl) fl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    res.lock_other_lane = !!dlgLabel() && dlgLabel().closest('dialog').matches(':modal');
+    await dlgCancel();
     await sleep(300);
     res.lock_unchanged = /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
     // The end boundary of the selected interval: the cursor goes with it, the white mark is the start; dropped with Escape, both are back.
@@ -958,11 +954,7 @@ const selfCheckScript = `
         await sleep(500);
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
         await sleep(400);
-        const lf = document.querySelector('input.label-field');
-        if (lf) {
-          lf.value = 'V2'; lf.dispatchEvent(new Event('input', { bubbles: true }));
-          lf.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-        }
+        if (dlgLabel()) await dlgOk('V2');
         await sleep(500);
         res.lm_status_edits = /2 unsaved edits/.test((document.querySelector('.toolbar .status') || {}).textContent || '');
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -1327,10 +1319,10 @@ const selfCheckScript = `
       await typeAndEnter('Q');
       res.insert_one_edit = unsaved() === base + 1 && !field();
       // F2 and Escape on the name of a landmark added earlier only close the field: they do not take the landmark back
-      key('F2'); await until('insert_rename', () => !!field(), 3000);
-      const renameOpened = !!field() && field().value === 'Q';
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
-      res.insert_escape_on_rename = renameOpened && !field() && unsaved() === base + 1;
+      key('F2'); await until('insert_rename', () => !!dlgLabel(), 3000);
+      const renameOpened = !!dlgLabel() && dlgLabel().value === 'Q';
+      await dlgCancel();
+      res.insert_escape_on_rename = renameOpened && !dlgLabel() && unsaved() === base + 1;
       key('Insert'); await sleep(300);
       res.insert_refused_here = /landmark here already/.test(stat()) && !field() && unsaved() === base + 1;
       key('z', { ctrlKey: true }); await sleep(300);
@@ -1386,12 +1378,11 @@ const selfCheckScript = `
         res.rn_tool_on = !!lbl && !isOff(lbl);
         const base2 = unsaved();
         lbl.click();
-        await until('rn_point', () => !!q('[role=dialog][aria-label^="Label of the landmark"]'), 3000);
-        const d = q('[role=dialog][aria-label^="Label of"]');
-        res.rn_landmark_popup = !!d && /landmark in LM/.test(d.getAttribute('aria-label')) && document.activeElement === d.querySelector('input') && !q('.pointlane[data-tier=LM] input.label-field') && /leaves it as it was/.test(d.textContent);
-        d.querySelector('input').value = 'rn'; d.querySelector('input').dispatchEvent(new Event('input', { bubbles: true }));
-        d.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
-        res.rn_landmark_done = cursorAt() === c0 && !q('[role=dialog]') && unsaved() === base2 + 1;
+        await until('rn_point', () => !!dlgLabel(), 3000);
+        const d = dlgLabel() && dlgLabel().closest('dialog');
+        res.rn_landmark_popup = !!d && /^LM$/.test((d.querySelector('h2') || {}).textContent || '') && document.activeElement === dlgLabel() && !d.querySelector('input.end');
+        await dlgOk('rn');
+        res.rn_landmark_done = cursorAt() === c0 && !q('dialog[open]') && unsaved() === base2 + 1;
         key('z', { ctrlKey: true }); await sleep(300);
         res.rn_landmark_undone = unsaved() === base2;
         key('b'); key('b'); key('b'); key('b'); await sleep(300); // the cursor back where it was
@@ -1407,14 +1398,14 @@ const selfCheckScript = `
       const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
       const field = () => document.querySelector('[role=dialog] input.label-field');
       const ghosts = () => Array.from(lane('ipa').querySelectorAll('button.interval.empty'));
-      const typeEnter = async (text) => { const f = field(); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); };
+      const typeEnter = async (text) => { await dlgOk(text); await sleep(300); };
       if (!isEditing()) toggleMode();
       await sleep(300);
       const base = unsaved();
       const first = Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'))[0];
       const wasLabel = first.textContent.trim();
       first.click(); await sleep(400);
-      key('F2'); await until('empty_field', () => !!field(), 3000);
+      key('F2'); await until('empty_field', () => !!dlgLabel(), 3000);
       await typeEnter('');
       res.empty_cleared = ghosts().length === 1 && unsaved() === base + 1;
       res.empty_named_silence = ghosts().length === 1 && ghosts()[0].textContent.trim() === '(silence)';
@@ -1425,12 +1416,12 @@ const selfCheckScript = `
       // named again
       const ghost = ghosts()[0];
       ghost.click(); await sleep(300);
-      key('F2'); await until('empty_field2', () => !!field(), 3000);
-      const opened = field().value === '';
+      key('F2'); await until('empty_field2', () => !!dlgLabel(), 3000);
+      const opened = dlgLabel().value === '';
       await typeEnter('zz');
       res.empty_renamed = opened && ghosts().length === 0 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz') && unsaved() === base + 1;
       // cleared once more, then deleted: the question names it
-      key('F2'); await until('empty_field3', () => !!field(), 3000);
+      key('F2'); await until('empty_field3', () => !!dlgLabel(), 3000);
       await typeEnter('');
       ghosts()[0].click(); await sleep(300);
       key('Delete');
@@ -1711,7 +1702,7 @@ const selfCheckScript = `
         await sleep3(200);
         target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
         await until('props_dialog', () => !!q('dialog[open] form.properties'), 3000);
-        res.tb_select_dialog = /^Label in ipa/.test((q('dialog[open] h2') || {}).textContent || '') && q('dialog[open] input.label').value === before;
+        res.tb_select_dialog = /^ipa$/.test((q('dialog[open] h2') || {}).textContent || '') && q('dialog[open] input.label').value === before;
         q('dialog[open] button.cancel').click(); await sleep3(300);
         res.tb_select_cancel_nothing = (q('.toolbar .status') || {}).textContent === adj0;
         target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + 5, detail: 2 }));
@@ -1775,10 +1766,10 @@ const selfCheckScript = `
       res.cut_redo = unsaved() === base + 1 && boxes() === before + 1;
       // F2 and Escape on the name of an interval cut earlier only close the field: the cut stays
       Array.from(lane('ipa').querySelectorAll('button.interval')).find(b => b.textContent.trim() === 'zz').click(); await sleep(300);
-      key('F2'); await until('cut_rename', () => !!field(), 3000);
-      const cutRenameOpened = !!field() && field().value === 'zz';
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
-      res.cut_escape_on_rename = cutRenameOpened && !field() && unsaved() === base + 1 && boxes() === before + 1 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz');
+      key('F2'); await until('cut_rename', () => !!dlgLabel(), 3000);
+      const cutRenameOpened = !!dlgLabel() && dlgLabel().value === 'zz';
+      await dlgCancel();
+      res.cut_escape_on_rename = cutRenameOpened && !dlgLabel() && unsaved() === base + 1 && boxes() === before + 1 && Array.from(lane('ipa').querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'zz');
       // Escape: nothing is cut
       key('f'); key('f'); await sleep(200);
       key('Insert'); await until('cut_field2', () => !!field(), 3000);
@@ -1791,9 +1782,9 @@ const selfCheckScript = `
       res.cut_unlabeled_kept = unsaved() === base + 2 && boxes() === before + 2 && ghosts().length >= 1 && !field();
       // and F2 then Escape on that one, still unlabeled, leaves it too
       ghosts()[0].click(); await sleep(300);
-      key('F2'); await until('cut_rename2', () => !!field(), 3000);
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
-      res.cut_escape_on_unlabeled = !field() && unsaved() === base + 2 && boxes() === before + 2;
+      key('F2'); await until('cut_rename2', () => !!dlgLabel(), 3000);
+      await dlgCancel();
+      res.cut_escape_on_unlabeled = !dlgLabel() && unsaved() === base + 2 && boxes() === before + 2;
       key('z', { ctrlKey: true }); await sleep(300);
       res.cut_unlabeled_kept = res.cut_unlabeled_kept && unsaved() === base + 1;
       // saved: the file has one more, and the parts meet
@@ -1893,9 +1884,8 @@ const selfCheckScript = `
       const lowBefore = Number(endHandle(holder()).getAttribute('aria-valuemin'));
       // the interval after is made unlabeled: it can no longer take the landmark
       after(holder()).click(); await sleep(300);
-      key('F2'); await until('strand_field', () => !!field(), 3000);
-      field().value = ''; field().dispatchEvent(new Event('input', { bubbles: true }));
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+      key('F2'); await until('strand_field', () => !!dlgLabel(), 3000);
+      await dlgOk('');
       holder().click(); await sleep(300);
       const h = endHandle(holder());
       const lowAfter = Number(h.getAttribute('aria-valuemin'));
@@ -1918,9 +1908,8 @@ const selfCheckScript = `
         holder().click(); await sleep(300);
         const highBefore = Number(startHandle(holder()).getAttribute('aria-valuemax'));
         before(holder()).click(); await sleep(300);
-        key('F2'); await until('strand_field2', () => !!field(), 3000);
-        field().value = ''; field().dispatchEvent(new Event('input', { bubbles: true }));
-        field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+        key('F2'); await until('strand_field2', () => !!dlgLabel(), 3000);
+        await dlgOk('');
         holder().click(); await sleep(300);
         const highAfter = Number(startHandle(holder()).getAttribute('aria-valuemax'));
         startOk = highAfter < highBefore && Math.abs(highAfter - lmMs) <= 1.5;
@@ -1941,9 +1930,8 @@ const selfCheckScript = `
         xHolder().click(); await sleep(300);
         const lowX0 = Number(xEnd(xHolder()).getAttribute('aria-valuemin'));
         xAfter(xHolder()).click(); await sleep(300);
-        key('F2'); await until('strand_xfield', () => !!xField(), 3000);
-        xField().value = ''; xField().dispatchEvent(new Event('input', { bubbles: true }));
-        xField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
+        key('F2'); await until('strand_xfield', () => !!dlgLabel(), 3000);
+        await dlgOk('');
         xHolder().click(); await sleep(300);
         const lowX1 = Number(xEnd(xHolder()).getAttribute('aria-valuemin'));
         heldOk = lowX1 === lowX0 && lowX0 < lmMs - 1.5;
@@ -2108,44 +2096,42 @@ const selfCheckScript = `
         key('F'); key('F'); key('F'); await sleep(500);
         const c0 = cursorAt(), base2 = unsaved();
         key('F2');
-        await until('rn_iv', () => !!q('[role=dialog][aria-label^="Label of the interval"]'), 3000);
-        const d = q('[role=dialog][aria-label^="Label of"]');
-        const ar = d ? d.querySelector('.arrow').getBoundingClientRect() : null;
-        const hot = lane2.querySelector('.hot-mark'), cur = lane2.querySelector('.cursor');
-        res.rn_interval_popup = !!d && /interval in ipa/.test(d.getAttribute('aria-label')) && d.querySelector('input').value === was && document.activeElement === d.querySelector('input') && !lane2.querySelector('input.label-field');
-        const startNow = ivl.getBoundingClientRect().left; // where the interval is now: the cursor keys may have moved the view
-        res.rn_points_at_item = !!hot && !!cur && Math.abs(ar.left + ar.width / 2 - startNow) <= 3 && Math.abs(hot.getBoundingClientRect().left + 1 - startNow) <= 3 && Math.abs(cur.getBoundingClientRect().left - startNow) > 5;
-        d.querySelector('input').value = 'rn2'; d.querySelector('input').dispatchEvent(new Event('input', { bubbles: true }));
-        d.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400);
-        res.rn_interval_done = cursorAt() === c0 && !q('[role=dialog]') && !lane2.querySelector('.hot-mark') && unsaved() === base2 + 1 && Array.from(lane2.querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'rn2');
+        await until('rn_iv', () => !!dlgLabel(), 3000);
+        const d = dlgLabel() && dlgLabel().closest('dialog');
+        res.rn_interval_popup = !!d && /^ipa$/.test((d.querySelector('h2') || {}).textContent || '') && dlgLabel().value === was && document.activeElement === dlgLabel();
+        res.rn_points_at_item = !!d && d.matches(':modal') && !!d.querySelector('input.begin') && !!d.querySelector('input.end');
+        await dlgOk('rn2');
+        res.rn_interval_done = cursorAt() === c0 && !q('dialog[open]') && unsaved() === base2 + 1 && Array.from(lane2.querySelectorAll('button.interval')).some(b => b.textContent.trim() === 'rn2');
         key('z', { ctrlKey: true }); await sleep(300);
         res.rn_interval_undone = unsaved() === base2;
-        // The Time field: the start of the interval, in ms. A place it may not have is refused with the limits; one it may have moves the
-        // start (with the boundaries at the same instant in other lanes, as a drag does), the cursor stays, it is one step to undo, and
-        // opening the popup again shows the new place; undone, the old.
+        // The Begin field: the start of the interval, in ms. A place it may not have is refused with the limits; one it may have moves the
+        // start (in this lane only), the cursor stays, it is one step to undo, and opening the dialog again shows the new place; undone, the old.
         {
-          const popup = async (name) => { key('F2'); await until(name, () => !!q('[role=dialog][aria-label^="Label of"] input.time-field'), 3000); return q('[role=dialog][aria-label^="Label of"]'); };
+          const popup = async (name) => { key('F2'); await until(name, () => !!dlgLabel(), 3000); return dlgLabel().closest('dialog'); };
           const typeIn = (d, sel, v) => { const f = d.querySelector(sel); f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); return f; };
-          const enter = async (f) => { f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(400); };
+          const submit = async (d) => { d.querySelector('form').requestSubmit(); await sleep(400); };
           let d = await popup('rn_time_popup');
-          const t0 = parseFloat(d.querySelector('input.time-field').value);
-          res.rn_time_shown = !d.querySelector('input.time-field').disabled && Math.abs(t0 - parseFloat(d.querySelector('.at').textContent)) < 1.5;
-          await enter(typeIn(d, 'input.time-field', String(t0 + 1000000)));
-          const alert = (q('[role=dialog] [role=alert]') || {}).textContent || '';
-          const lim = alert.match(/from ([\d.]+) to ([\d.]+) ms/);
-          res.rn_time_refused = !!lim && !!q('[role=dialog][aria-label^="Label of"]') && unsaved() === base2;
+          const t0 = parseFloat(d.querySelector('input.begin').value);
+          res.rn_time_shown = !d.querySelector('input.begin').readOnly && Number.isFinite(t0);
+          typeIn(d, 'input.begin', String(t0 + 1000000));
+          await sleep(200);
+          const alert = (d.querySelector('.message') || {}).textContent || '';
+          const lim = alert.match(/between ([\d.]+) and ([\d.]+) ms/);
+          res.rn_time_refused = !!lim && d.querySelector('button.ok').disabled && unsaved() === base2;
           const target = lim ? (parseFloat(lim[2]) - t0 > 4 ? (t0 + parseFloat(lim[2])) / 2 : (t0 + parseFloat(lim[1])) / 2) : t0;
-          await enter(typeIn(d, 'input.time-field', target.toFixed(2)));
-          res.rn_time_moved = !q('[role=dialog]') && unsaved() > base2 && cursorAt() === c0;
+          typeIn(d, 'input.begin', target.toFixed(2));
+          await sleep(200);
+          await submit(d);
+          res.rn_time_moved = !q('dialog[open]') && unsaved() > base2 && cursorAt() === c0;
           d = await popup('rn_time_popup2');
           // a place is a whole sample (0.0625 ms at 16 kHz): what was typed, to within half of one
-          res.rn_time_new_place = Math.abs(parseFloat(d.querySelector('input.time-field').value) - target) < 0.04;
-          d.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+          res.rn_time_new_place = Math.abs(parseFloat(d.querySelector('input.begin').value) - target) < 0.04;
+          await dlgCancel();
           key('z', { ctrlKey: true }); await sleep(300);
           res.rn_time_one_undo = unsaved() === base2;
           d = await popup('rn_time_popup3');
-          res.rn_time_undone = Math.abs(parseFloat(d.querySelector('input.time-field').value) - t0) < 0.011;
-          d.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+          res.rn_time_undone = Math.abs(parseFloat(d.querySelector('input.begin').value) - t0) < 0.011;
+          await dlgCancel();
         }
         key('B'); key('B'); key('B'); await sleep(400); // the cursor back where it was
       }
@@ -2162,10 +2148,9 @@ const selfCheckScript = `
         const c0 = cursorAt();
         const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
         ivl.dispatchEvent(ev);
-        await until('rc_popup', () => !!q('[role=dialog][aria-label^="Label of the interval"]'), 3000);
-        const d = q('[role=dialog][aria-label^="Label of"]');
-        res.rc_interval = ev.defaultPrevented && isEditing() && !!d && document.activeElement === d.querySelector('input') && cursorAt() === c0;
-        d.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(300);
+        await until('rc_popup', () => !!dlgLabel(), 3000);
+        res.rc_interval = ev.defaultPrevented && isEditing() && !!dlgLabel() && document.activeElement === dlgLabel() && cursorAt() === c0;
+        await dlgCancel();
         const onPage = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
         q('main header h1').dispatchEvent(onPage);
         const shifted = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
@@ -2332,10 +2317,8 @@ const selfCheckScript = `
       const setLabel = async (text) => {
         q('.tier button.interval', c2).click(); await wait(300);
         keyW('F2');
-        await until('mc_label', () => !!q('[role=dialog][aria-label^="Label of"]'), 3000);
-        const inp = q('[role=dialog][aria-label^="Label of"] input');
-        inp.value = text; inp.dispatchEvent(new Event('input', { bubbles: true }));
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);
+        await until('mc_label', () => !!dlgLabel(), 3000);
+        await dlgOk(text); await wait(100);
       };
       await setLabel('zz');
       res.mc_second_dirty = /unsaved/.test(statOf(c2)) && /unsaved/.test(statOf(c1));

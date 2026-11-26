@@ -259,3 +259,21 @@ room). And a duration is easier to say than a place.
 - **Properties: snap to the parent.** Under Begin and End a button fills the field with the start or end of the interval that holds this one
   in the parent lane (the lane the schema's containment rule names; the one it overlaps most, by the rule's label patterns). It only
   fills the field: the room and the containment rules judge it like any typed time.
+
+## Amendment (2026-12-07): one editor for what is already there
+
+There were two editors that overlapped: the popup (label and start time) and the Properties dialog (label, both edges, snaps). Now:
+
+- **Properties is the only editor of an interval or a landmark that is already there.** F2, Enter on the selected label, the toolbar's Label, a
+  right click and a double-click all open it, with the Label field selected. It is titled by the lane.
+- **The popup is for naming what was just made** (Insert's cut or landmark): a Label field, OK, Cancel and a close mark; Enter keeps, Escape drops
+  what was inserted. It has no Time field and no tick for the linked boundaries. **More…** keeps the label typed and opens Properties on the item,
+  for the other edge, the place and the snaps.
+- Properties moves an edge **in its lane only**, so the popup's "move with the boundaries at the same instant in other lanes" is gone.
+
+## Amendment: a double click is a right click
+
+A double click on a label, a boundary or a landmark does what a right click on it does: it enters Edit mode if needed and opens the
+item's Properties (the one editor). A boundary opens the interval that starts there (the last boundary of a lane, the one that ends
+there). With Insert or Delete on, a double click stays two clicks of the tool and opens nothing. This replaces zoom-to-interval on a
+double click; the keyboard still zooms (the arrows up and down, and `J` for the selection).

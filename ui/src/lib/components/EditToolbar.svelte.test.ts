@@ -530,3 +530,23 @@ describe('a bar over nothing to edit', () => {
 		expect(v.q('.save')).toBeNull();
 	});
 });
+
+describe('the keyboard after a button of the bar is pressed', () => {
+	const press = async (v: ReturnType<typeof show>, id: string, detail: number) => {
+		const b = v.tool(id);
+		b.focus();
+		b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+		flushSync();
+		await Promise.resolve();
+	};
+	it('is not kept by a button pressed with the mouse, so the arrows move the page and not along the bar', async () => {
+		const v = show({ editMode: true });
+		await press(v, 'copy', 1);
+		expect(document.activeElement).not.toBe(v.tool('copy'));
+	});
+	it('is kept by a button pressed with the keyboard, whose arrows move along the bar', async () => {
+		const v = show({ editMode: true });
+		await press(v, 'copy', 0);
+		expect(document.activeElement).toBe(v.tool('copy'));
+	});
+});

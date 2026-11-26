@@ -274,6 +274,32 @@ describe('the Insert tool (design 18)', () => {
 		expect(view.dirty).toBe(false);
 	});
 
+	it('changes what is already there in the Properties dialog (F2, the toolbar Label), not in a popup', () => {
+		toLane(1);
+		view.selectedRef = { item: 1, id: 'r.annot.json:1:2' };
+		view.editSelected();
+		expect(view.properties?.subject.lane).toBe('word');
+		expect(view.editingId).toBeNull();
+		view.closeProperties();
+		view.requestEdit(1, 'r.annot.json:1:2');
+		expect(view.properties?.id).toBe('r.annot.json:1:2');
+		expect(view.editingId).toBeNull();
+	});
+
+	it('More… in the popup keeps the label typed and opens the Properties dialog on what was just made', () => {
+		toLane(1);
+		view.selectTool('insert');
+		view.insertAtClick(2 * rate);
+		const id = view.editingId!;
+		const index = Number(id.split(':').pop());
+		view.popupMore('mid', { kind: 'interval', item: 1, id, index: 0, bound: null, fresh: true });
+		expect(view.editingId).toBeNull();
+		expect(view.properties?.id).toBe(id);
+		expect(liveIntervals(view.edits, 'r.annot.json', word).some((x) => x.text === 'mid')).toBe(true);
+		expect(view.edits.undone).toHaveLength(1); // the cut and its name are one step
+		expect(index).toBeLessThan(0);
+	});
+
 	it('does nothing when the tool is not Insert', () => {
 		toLane(1);
 		view.insertAtClick(2 * rate);

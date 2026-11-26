@@ -433,12 +433,10 @@ describe('the annotation levels are all drawn', () => {
 		}
 	});
 
-	it('a double-click on a label zooms: an interval with half its length either side, a landmark with half a second', () => {
-		// The rules are tested in timeline/focus.test.ts; this is that the page applies them, to the right lane.
-		expect(route).toMatch(/from '(\$lib|\.\.)\/timeline\/focus'/);
-		expect(route).toContain('onZoom={(iv) => (timeline = zoomToInterval(timeline, iv.start_sample, iv.end_sample, laneWidth))}');
-		expect(route).toContain('(timeline = zoomAroundPoint(timeline, sample, laneWidth))'); // a landmark's, which the Delete tool turns off
-		expect(read('TierLane.svelte')).toMatch(/ondblclick=\{\(\) => \(onProperties \? onProperties\(iv\) : !onInsertAt && !onDeleteClick && onZoom\(iv\)\)\}/);
+	it('a double-click on a label, a boundary or a landmark does what a right click does', () => {
+		expect(read('TierLane.svelte')).toContain('ondblclick={() => !onInsertAt && !onDeleteClick && onContext?.(iv)}');
+		expect(route).toContain('onBoundaryOpen={(bd) => openBoundary(tier, bd.sample)}');
+		expect(route).toContain('(sample) => labelLandmarkByMouse(tier, sample)');
 		expect(read('PointLane.svelte')).toContain('ondblclick={onDoubleClick}');
 	});
 

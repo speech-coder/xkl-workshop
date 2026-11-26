@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { placePopup, type PopupAnchor } from '../tiers/popupplace';
+	import DialogActions from './DialogActions.svelte';
 
 	/**
 	 * The label of what Insert has just made: a landmark at the cursor, or the interval that starts at a new boundary.
@@ -11,9 +12,7 @@
 	 *
 	 * It decides nothing: Enter keeps what was typed (or, when nothing was changed, leaves the label as it was), Escape drops what
 	 * was inserted, and leaving the popup keeps a good label and leaves a bad or empty one as it was, as the field over a lane does.
-	 * With a `time` it also has a Time field, the place of the item's start in ms: a landmark's own place, or an interval's start
-	 * boundary. What it may be is the page's to say (`timeProblemOf`: it stops at its neighbours, as dragging does), and with other
-	 * lanes' boundaries at the same instant (`linked`) a tick says whether they go with it.
+	 * It names, and nothing else: the place, the other edge and the snaps are the Properties dialog's, which "More…" opens.
 	 * Where it is comes from the page, measured: the cursor's x and the lane's top and bottom, in window coordinates.
 	 */
 	// Unique to this instance: with several views on the page, a fixed id would be on the page twice.
@@ -25,12 +24,10 @@
 		text,
 		fresh = true,
 		anchor,
-		time = null,
-		linked = 0,
 		target = null,
-		timeProblemOf = (_ms: number, _alone: boolean, _target: unknown): string | null => null,
 		problemOf = (_text: string, _target: unknown): string | null => null,
-		onCommit = (_text: string, _move: { ms: number; alone: boolean } | null, _target: unknown) => {},
+		onCommit = (_text: string, _target: unknown) => {},
+		onMore = (_text: string, _target: unknown) => {},
 		onCancel = (_target: unknown) => {},
 		onKeep = (_target: unknown) => {}
 	}: {
@@ -46,18 +43,14 @@
 		fresh?: boolean;
 		/** Where it points, and the top and bottom of the lane being edited. */
 		anchor: PopupAnchor;
-		/** The place of the item's start: its text in ms, and why it cannot be changed (the start of the recording), or null. */
-		time?: { text: string; locked: string | null } | null;
-		/** How many boundaries of other lanes are at the same instant and go with it. */
-		linked?: number;
 		/** What it is the label of, as the page says: handed back to every callback, as it was when the popup opened. */
 		target?: unknown;
-		/** What is wrong with a place (ms), moved alone or with the linked ones, or null. */
-		timeProblemOf?: (ms: number, alone: boolean, target: unknown) => string | null;
 		/** What is wrong with a label, or null. */
 		problemOf?: (text: string, target: unknown) => string | null;
-		/** The label, and where the start is to go (null: it stays). */
-		onCommit?: (text: string, move: { ms: number; alone: boolean } | null, target: unknown) => void;
+		/** The label. */
+		onCommit?: (text: string, target: unknown) => void;
+		/** The label, kept, and the Properties dialog is wanted for the rest. */
+		onMore?: (text: string, target: unknown) => void;
 		onCancel?: (target: unknown) => void;
 		onKeep?: (target: unknown) => void;
 	} = $props();
@@ -67,11 +60,7 @@
 	// lane clears the item being named), and what was typed must still go where it was typed
 	const mounted = untrack(() => target);
 	const text0 = untrack(() => text);
-	const time0 = untrack(() => time);
-	const linked0 = untrack(() => linked);
 	let draft = $state(untrack(() => text));
-	let timeDraft = $state(untrack(() => time?.text ?? ''));
-	let withLinked = $state(true);
 	let root = $state<HTMLElement | null>(null);
 	let problem = $state<string | null>(null);
 	let finished = false;
@@ -91,7 +80,7 @@
 		field.select();
 	});
 
-	function finish(commit: boolean) {
+	function finish(commit: boolean, more = false) {
 		if (finished) return;
 		if (!commit) {
 			finished = true;
@@ -100,26 +89,6 @@
 		}
 		const typed = draft.trim();
 		const labelChanged = typed !== text0;
-		let move: { ms: number; alone: boolean } | null = null;
-		if (time0 && !time0.locked && timeDraft.trim() !== time0.text) {
-			const ms = Number(timeDraft.trim().replace(',', '.'));
-			if (timeDraft.trim() === '' || !Number.isFinite(ms)) {
-				problem = 'The time is not a number (in ms)';
-				return;
-			}
-			const alone = linked0 > 0 && !withLinked;
-			const why = timeProblemOf(ms, alone, mounted);
-			if (why) {
-				problem = why;
-				return;
-			}
-			move = { ms, alone };
-		}
-		if (!labelChanged && !move) {
-			finished = true;
-			onKeep(mounted);
-			return;
-		}
 		if (labelChanged) {
 			const why = problemOf(typed, mounted);
 			if (why) {
@@ -128,7 +97,23 @@
 			}
 		}
 		finished = true;
-		onCommit(typed, move, mounted);
+		if (more) onMore(labelChanged ? typed : text0, mounted);
+		else if (!labelChanged) onKeep(mounted);
+		else onCommit(typed, mounted);
+	}
+
+	// A press on a button must not take the focus from the field (some browsers focus a button on a press, some do not): leaving the
+	// popup keeps what was typed, and a press on Cancel or the close mark is not that.
+	function holdFocus(event: Event) {
+		event.preventDefault();
+	}
+
+	// Escape means Cancel wherever the focus is in the popup (on a button too); Enter is the fields' (on a button it presses the button).
+	function escape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.defaultPrevented) return;
+		event.preventDefault();
+		event.stopPropagation();
+		finish(false);
 	}
 
 	function key(event: KeyboardEvent) {
@@ -151,15 +136,9 @@
 		if (finished) return;
 		const typed = draft.trim();
 		const label = typed !== '' && !problemOf(typed, mounted) ? typed : text0;
-		let move: { ms: number; alone: boolean } | null = null;
-		if (time0 && !time0.locked && timeDraft.trim() !== time0.text) {
-			const ms = Number(timeDraft.trim().replace(',', '.'));
-			const alone = linked0 > 0 && !withLinked;
-			if (timeDraft.trim() !== '' && Number.isFinite(ms) && !timeProblemOf(ms, alone, mounted)) move = { ms, alone };
-		}
 		finished = true;
-		if (label === text0 && !move) onKeep(mounted);
-		else onCommit(label, move, mounted);
+		if (label === text0) onKeep(mounted);
+		else onCommit(label, mounted);
 	}
 </script>
 
@@ -174,9 +153,14 @@
 	bind:offsetHeight={h}
 	bind:this={root}
 	onfocusout={leave}
+	onkeydown={escape}
 >
 	<span class="arrow" style="left: {place.arrow}px" aria-hidden="true"></span>
-	<div class="head"><strong>{title}</strong> <span class="at">{at}</span></div>
+	<div class="head">
+		<strong>{title}</strong>
+		<span class="at">{at}</span>
+		<button type="button" class="x" title={fresh ? 'Close (Esc): drops what was inserted' : 'Close (Esc): leaves it as it was'} aria-label="Close" tabindex="-1" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(false)}>✕</button>
+	</div>
 	<label class="row">
 		<span class="name">Label</span>
 		<input
@@ -193,29 +177,12 @@
 			onkeydown={key}
 		/>
 	</label>
-	{#if time}
-		<label class="row">
-			<span class="name">Time</span>
-			<input
-				type="text"
-				class="time-field"
-				inputmode="decimal"
-				autocomplete="off"
-				spellcheck="false"
-				bind:value={timeDraft}
-				disabled={!!time.locked}
-				title={time.locked ?? 'Where it starts, in ms'}
-				aria-label="Start of {what}, in ms"
-				oninput={() => (problem = null)}
-				onkeydown={key}
-			/>
-			<span class="unit">ms</span>
-		</label>
-		{#if linked > 0 && !time.locked}
-			<label class="check"><input type="checkbox" bind:checked={withLinked} onkeydown={key} /> with the {linked} {linked === 1 ? 'boundary' : 'boundaries'} at the same instant in other lanes</label>
-		{/if}
-	{/if}
 	{#if problem}<div id="{uid}-problem" class="problem" role="alert">{problem}</div>{:else}<div class="hint"><kbd>Enter</kbd> keeps it · <kbd>Esc</kbd> {fresh ? 'drops what was inserted' : 'leaves it as it was'}</div>{/if}
+	<DialogActions>
+		<button type="button" class="more" title="Open the Properties dialog: the other edge, the place, snap to a parent" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(true, true)}>More…</button>
+		<button type="button" class="cancel" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(false)}>Cancel</button>
+		<button type="button" class="primary ok" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(true)}>OK</button>
+	</DialogActions>
 </div>
 
 <style>
@@ -264,7 +231,21 @@
 	.head strong {
 		color: var(--edited);
 	}
+	.head .x {
+		flex: none;
+		margin: -0.2rem -0.3rem 0 0;
+		padding: 0 0.3rem;
+		border: 0;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		cursor: pointer;
+	}
+	.head .x:hover {
+		color: var(--text);
+	}
 	.at {
+		margin-left: auto;
 		color: var(--muted);
 		font-variant-numeric: tabular-nums;
 	}
@@ -297,38 +278,6 @@
 	}
 	.label-field[aria-invalid='true'] {
 		border-color: var(--danger);
-	}
-	.time-field {
-		width: 7rem;
-		box-sizing: border-box;
-		padding: 0.25rem 0.5rem;
-		border: 1px solid var(--border);
-		border-radius: 4px;
-		background: var(--surface);
-		color: var(--text);
-		font-variant-numeric: tabular-nums;
-		font-size: 0.9rem;
-	}
-	.time-field:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 1px;
-	}
-	.time-field:disabled {
-		color: var(--faint);
-	}
-	.unit,
-	.check {
-		color: var(--muted);
-		font-size: 0.75rem;
-	}
-	.row + .row,
-	.check {
-		margin-top: 0.3rem;
-	}
-	.check {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
 	}
 	.hint,
 	.problem {
