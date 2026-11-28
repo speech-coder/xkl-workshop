@@ -31,7 +31,7 @@ We need also to decide what is happens when the user clicks and drags on the wav
 
 # Evaluation, options and execution plan
 
-*Status: **answered (2026-12-05): the recommended option in every case except Q6 and Q9, which differ (the text below is updated to match).** Everything above this line is the author's note, unchanged. Everything below is an assessment against what the page does today (designs 08, 16, 17; W60, W73, W74, W79, W81, W95, W97, W117) and a plan. Nothing is built.*
+*Status: **answered (2026-12-05): the recommended option in every case except Q6 and Q9, which differ (the text below is updated to match).** Everything above this line is the author's note, unchanged. Everything below is an assessment against what the page does today (designs 08, 16, 17; W60, W73, W74, W79, W81, W95, W97, W117) and a plan. Built in T1 to T7 and recorded as W118 (see the amendments at the end, which are what was built).*
 
 ## E1. Verdict
 
@@ -277,3 +277,34 @@ A double click on a label, a boundary or a landmark does what a right click on i
 item's Properties (the one editor). A boundary opens the interval that starts there (the last boundary of a lane, the one that ends
 there). With Insert or Delete on, a double click stays two clicks of the tool and opens nothing. This replaces zoom-to-interval on a
 double click; the keyboard still zooms (the arrows up and down, and `J` for the selection).
+
+## Amendment (2026-12-10): T5, a run of labels
+
+With Select in the lane being edited, a **run** is a contiguous stretch of labels of that lane: the selected one (the anchor) and the label the run
+was taken to. **Shift+click** takes it to the label clicked; a **drag** across the lane takes the labels it crosses (a label it only touches
+is not crossed; one label is an ordinary selection); **Shift+←/→** makes it one label longer or shorter at the far end, and stops at the
+ends of the lane. Escape gives the run up and keeps the anchor. A click on a label gives it up too. The run is also the region, so `p` plays
+it. Labels are marked with a bar along their top as well as the colour.
+
+A run does not survive an edit (the labels are numbered again). What acts on **one** label (Label/F2, Properties, Cut, Copy, Delete) is dimmed
+with the reason and refused if asked by a key, never done to the anchor alone. Merge is the same until T6. A drag that is let go outside
+the lane is the same drag (the release is looked for on the window).
+
+## Amendment (2026-12-10): T6, what a run can do
+
+- **Merge** (the toolbar's, and Ctrl+J) merges the run into one interval, after a question: with one label among them it only confirms;
+  with several different ones it asks which is kept (the first, the last, or all of them joined with spaces). One step to undo. The question
+  is about the labels it showed: if they changed before it was answered, nothing is merged and it says so. Landmarks have no run, so
+  "merge into one" for them stays out, as E5 said.
+- **Nudge**: Ctrl+←/→ move every boundary of the run, and the two at its ends, 1 ms (Shift: 10 ms), in this lane only (not the boundaries of
+  other lanes at the same instant). One step. Each boundary is tried against the room it has (neighbours, the containment and strand
+  rules), the farthest on the way first; if one cannot go, none does and the reason says which. A run that reaches the start of the lane or the
+  end of the recording is not moved: those edges do not move. There is no toolbar button for it yet; the status line says how many labels are selected and what the keys do.
+- **Export**: as Q9 decided, the existing export of the view's items; nothing selection-specific.
+
+## Amendment (2026-12-10): T7, zoom has a key
+
+A double click opens the item (see "a double click is a right click"), so **z** zooms: to the selected label, or the run, with half its
+length either side; to a landmark, half a second either side; with neither, to the region w→e; with nothing it says what to select. The
+context menu E4 named is not used: a right click is the one editor (Properties), and the lane-name menu is for lanes. The arrows ↑ ↓ and
+J still zoom as before.

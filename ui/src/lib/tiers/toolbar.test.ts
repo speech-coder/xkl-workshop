@@ -89,3 +89,21 @@ describe('Copy and Paste', () => {
 		expect(pasteTool(state({ clipLabel: 'a' }))).toEqual({ enabled: true, title: 'Paste "a" (Ctrl+V): a landmark at the cursor; an interval into the selected one' });
 	});
 });
+
+describe('a run of labels is selected (design 18, T5)', () => {
+	const run: Selection = { ...iv, run: 3 };
+	it('dims what acts on one label, saying how many are selected and what to do', () => {
+		for (const tool of [labelTool, cutTool, deleteTool, copyTool, pasteTool]) {
+			const t = tool(state({ selection: run, clipLabel: 'a' }));
+			expect(t.enabled).toBe(false);
+			expect(t.title).toMatch(/^3 labels are selected: .* acts on one\. Click one label first/);
+		}
+	});
+	it('Merge is for a run: it merges them into one, and asks first', () => {
+		expect(mergeTool(state({ selection: run }))).toEqual({ enabled: true, title: 'Merge the 3 selected labels of words into one (Ctrl+J): you are asked first' });
+	});
+	it('does not change a single selection, or a run of one', () => {
+		expect(labelTool(state({ selection: { ...iv, run: 1 } })).enabled).toBe(true);
+		expect(labelTool(state({ selection: { ...iv, run: undefined } })).enabled).toBe(true);
+	});
+});

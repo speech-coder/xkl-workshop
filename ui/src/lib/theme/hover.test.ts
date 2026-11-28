@@ -82,3 +82,29 @@ describe('the mark on an edited label', () => {
 		});
 	}
 });
+
+describe('the chosen lane and its boundary lines (design 19)', () => {
+	const blend = (line: [number, number, number], alpha: number, under: [number, number, number]) =>
+		line.map((c, i) => c * alpha + under[i] * (1 - alpha)) as [number, number, number];
+	for (const [name, selector] of Object.entries(PALETTES)) {
+		it(`${name}: --lane-focus is not the edit colour, the stepping accent or the end line`, () => {
+			const body = block(selector);
+			const mine = token(body, '--lane-focus').join();
+			for (const other of ['--edited', '--accent', '--interval-end']) {
+				expect(mine, `not ${other}`).not.toBe(token(body, other).join());
+			}
+		});
+		it(`${name}: over every stop of the spectrogram ramp the line or its halo can be seen`, () => {
+			// One hue cannot be seen against a ramp from white to black, so the line has a 1 px halo in the lane's ground
+			// colour (at 0.6); at each stop one of the two must differ from it.
+			const body = block(selector);
+			const line = token(body, '--lane-focus');
+			const halo = token(body, '--surface');
+			for (const g of ['--gram-1', '--gram-2', '--gram-3', '--gram-4', '--gram-5', '--surface']) {
+				const under = token(body, g);
+				const best = Math.max(contrast(blend(line, 0.45, under), under), contrast(blend(halo, 0.6, under), under));
+				expect(best, `over ${g}`).toBeGreaterThanOrEqual(1.25);
+			}
+		});
+	}
+});

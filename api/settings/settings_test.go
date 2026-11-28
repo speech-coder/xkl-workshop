@@ -191,3 +191,66 @@ func TestATrackNobodyKnowsIsAnErrorNamingIt(t *testing.T) {
 		t.Errorf("it should list the tracks: %v", err)
 	}
 }
+
+func TestTheF0LaneDefaultsAndKeys(t *testing.T) {
+	d := Defaults().UI.Annotation.F0
+	if d.HeightFactor != 2 || d.Range.Preset != "auto" || d.FloorHz != 50 || d.CeilingHz != 500 {
+		t.Fatalf("%+v", d)
+	}
+	s, err := Parse([]byte("ui:\n  annotation:\n    f0:\n      height_factor: 3\n      range: [60, 400]\n"), "c.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := s.UI.Annotation.F0
+	if f.HeightFactor != 3 || f.Range.Preset != "" || f.Range.Hz != [2]float64{60, 400} || f.FloorHz != 50 {
+		t.Fatalf("%+v", f)
+	}
+	s, err = Parse([]byte("ui:\n  annotation:\n    f0:\n      range: high\n"), "c.yaml")
+	if err != nil || s.UI.Annotation.F0.Range.Preset != "high" {
+		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+func TestABadF0KeyIsNamedNotClamped(t *testing.T) {
+	for in, want := range map[string]string{
+		"height_factor: 0.5":           "height_factor",
+		"height_factor: 5":             "height_factor", // above the default maximum of 4
+		"max_height_factor: 9":         "max_height_factor",
+		"range: wide":                  "range",
+		"range: [300, 100]":            "range",
+		"range: [1, 2, 3]":             "two",
+		"floor_hz: 600":                "floor_hz",
+		"ceiling_hz: 5000":             "ceiling_hz",
+		"height_factor: 2\n      x: 1": "x",
+	} {
+		_, err := Parse([]byte("ui:\n  annotation:\n    f0:\n      "+in+"\n"), "c.yaml")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v (want it to name %q)", in, err, want)
+		}
+	}
+}
+
+func TestTheF0RangeIsWrittenAsANameOrAPair(t *testing.T) {
+	a, _ := F0Range{Preset: "mid"}.MarshalJSON()
+	b, _ := F0Range{Hz: [2]float64{60, 400}}.MarshalJSON()
+	if string(a) != `"mid"` || string(b) != `[60,400]` {
+		t.Fatalf("%s %s", a, b)
+	}
+}
+
+func TestTheBoundaryLinesDefaultsKeysAndBadValues(t *testing.T) {
+	d := Defaults().UI.Annotation.BoundaryLines
+	if !d.Enabled || d.Alpha != 0.45 || d.AlphaNear != 0.8 || d.MinSpacingPx != 4 || d.ThicknessPx != 1 {
+		t.Fatalf("%+v", d)
+	}
+	s, err := Parse([]byte("ui:\n  annotation:\n    boundary_lines:\n      enabled: false\n      alpha: 0.3\n"), "c.yaml")
+	if err != nil || s.UI.Annotation.BoundaryLines.Enabled || s.UI.Annotation.BoundaryLines.Alpha != 0.3 || s.UI.Annotation.BoundaryLines.MinSpacingPx != 4 {
+		t.Fatalf("%+v %v", s.UI.Annotation.BoundaryLines, err)
+	}
+	for in, want := range map[string]string{"alpha: 0": "alpha", "alpha: 1.5": "alpha", "alpha_near: -1": "alpha_near", "min_spacing_px: 0": "min_spacing_px", "thickness_px: 9": "thickness_px", "enabled: maybe": "maybe"} {
+		_, err := Parse([]byte("ui:\n  annotation:\n    boundary_lines:\n      "+in+"\n"), "c.yaml")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}

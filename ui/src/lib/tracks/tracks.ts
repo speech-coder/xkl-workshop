@@ -9,14 +9,14 @@
  */
 
 /** The optional tracks, in the order the page draws them. api/settings/settings.go has the same list (a test holds the two). */
-export const TRACKS = ['spectrogram', 'energy', 'f0', 'annotations', 'formants', 'slice', 'detail'] as const;
+export const TRACKS = ['spectrogram', 'f0', 'energy', 'annotations', 'formants', 'slice', 'detail'] as const;
 export type Track = (typeof TRACKS)[number];
 
 /** What the menu calls each, and the column it sits in: time tracks on the left, frequency tracks on the right. */
 export const TRACK_INFO: Record<Track, { label: string; column: 'time' | 'frequency' }> = {
 	spectrogram: { label: 'Spectrogram', column: 'time' },
-	energy: { label: 'Energy', column: 'time' },
 	f0: { label: 'Pitch (F0)', column: 'time' },
+	energy: { label: 'Energy', column: 'time' },
 	annotations: { label: 'Annotations', column: 'time' },
 	formants: { label: 'Formants', column: 'frequency' },
 	slice: { label: 'Spectral slice', column: 'frequency' },
@@ -94,6 +94,8 @@ export const KEY_NEEDS: Record<string, { track: Track; what: string }> = {
 	'contrast-more': { track: 'spectrogram', what: 'Changing the contrast' },
 	'contrast-less': { track: 'spectrogram', what: 'Changing the contrast' },
 	'cycle-levels': { track: 'spectrogram', what: 'Changing the levels' },
+	'next-lane': { track: 'annotations', what: 'Choosing the next lane' },
+	'no-lane': { track: 'annotations', what: 'Choosing no lane' },
 	'gamma-down': { track: 'spectrogram', what: 'Changing the gamma' },
 	'gamma-up': { track: 'spectrogram', what: 'Changing the gamma' },
 	'reset-gram': { track: 'spectrogram', what: 'Resetting the spectrogram' },

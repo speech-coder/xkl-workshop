@@ -50,6 +50,8 @@ export type NavRequest =
 	| { kind: 'contrast-less' }
 	| { kind: 'contrast-more' }
 	| { kind: 'cycle-levels' }
+	| { kind: 'next-lane' }
+	| { kind: 'no-lane' }
 	| { kind: 'gamma-down' }
 	| { kind: 'gamma-up' }
 	| { kind: 'reset-gram' }
@@ -302,6 +304,11 @@ export function handleKey(s: NavState, key: string, widthPx: number): NavResult 
 			return { state: s, request: { kind: 'contrast-more' } };
 		case 'g':
 			return { state: s, request: { kind: 'cycle-levels' } };
+		// The annotation lane to look at (design 19): y steps to the next one, Y to none. The lane's boundaries are then drawn over the signal.
+		case 'y':
+			return { state: s, request: { kind: 'next-lane' } };
+		case 'Y':
+			return { state: s, request: { kind: 'no-lane' } };
 		// The shifted forms of [ and ], following the app's own idiom where a
 		// capital is the same control at another setting: b/B, f/F, w/W.
 		case '{':
@@ -414,6 +421,12 @@ export const BINDINGS: Binding[] = [
 	},
 	{
 		group: 'Annotation',
+		keys: ['y', 'Y'],
+		display: 'y / Y',
+		action: 'Look at the next lane (its boundaries are drawn over the signal) / at no lane'
+	},
+	{
+		group: 'Annotation',
 		keys: ['<', '>'],
 		display: '< / >',
 		action: 'Cursor to the previous / next annotation'
@@ -442,12 +455,30 @@ export const BINDINGS: Binding[] = [
 		display: '\u2190 / \u2192 on a boundary',
 		action: 'Nudge a boundary 1 ms (Shift 10 ms); Ctrl: this lane only'
 	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Shift + \u2190 / \u2192, Shift+click, drag',
+		action: 'Select: take a run of labels in the lane being edited (Escape gives it up); p plays it'
+	},
+	{
+		group: 'Annotation',
+		keys: [],
+		display: 'Ctrl+\u2190 / Ctrl+\u2192 on a run',
+		action: 'Move every boundary of the selected run 1 ms (Shift 10 ms), in this lane; all or none; Ctrl+J merges the run'
+	},
 	{ group: 'Annotation', keys: [], display: 'Ctrl+Z / Ctrl+Shift+Z', action: 'Undo / redo an edit or a move' },
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'F8 / Shift+F8',
 		action: 'Go to the next / previous nesting disagreement'
+	},
+	{
+		group: 'Zoom',
+		keys: [],
+		display: 'z',
+		action: 'Zoom to the selected label, run or landmark, or else the region w\u2192e, with half its length either side'
 	},
 	{
 		group: 'Annotation',

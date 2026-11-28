@@ -60,16 +60,119 @@ const MaxAnnotatorLen = 200
 // Tracks is which tracks a new view shows (design 15, §4): the page offers the same tracks in a menu, and this is where
 // that menu starts. A file that leaves it out gets every track; `tracks: []` is the waveform alone, which every view
 // has. The names are Tracks.
+//
+// Annotation is how the annotation lanes and the signal tracks beside them are drawn (design 19, §4).
 type UI struct {
-	Zoom     float64  `yaml:"zoom" json:"zoom"`
-	FontSize float64  `yaml:"font_size" json:"font_size"`
-	Tracks   []string `yaml:"tracks" json:"tracks"`
+	Zoom       float64    `yaml:"zoom" json:"zoom"`
+	FontSize   float64    `yaml:"font_size" json:"font_size"`
+	Tracks     []string   `yaml:"tracks" json:"tracks"`
+	Annotation Annotation `yaml:"annotation" json:"annotation"`
+}
+
+// Annotation holds the keys of `ui.annotation`. Design 19 adds the boundary lines and the hover tip to it in
+// later steps; the F0 lane is the first.
+type Annotation struct {
+	F0            F0            `yaml:"f0" json:"f0"`
+	BoundaryLines BoundaryLines `yaml:"boundary_lines" json:"boundary_lines"`
+}
+
+// BoundaryLines is the thin line drawn from each boundary of the chosen lane over the signal tracks (design 19, §1).
+// Alpha is how opaque (0 to 1), AlphaNear the one nearest the cursor; MinSpacingPx the width of the cells of time the
+// lines are thinned by (the first boundary in each cell is drawn, so two lines in neighbouring cells may be closer); ThicknessPx in CSS pixels. Enabled false chooses and highlights a lane without the lines.
+type BoundaryLines struct {
+	Enabled      bool    `yaml:"enabled" json:"enabled"`
+	Alpha        float64 `yaml:"alpha" json:"alpha"`
+	AlphaNear    float64 `yaml:"alpha_near" json:"alpha_near"`
+	MinSpacingPx float64 `yaml:"min_spacing_px" json:"min_spacing_px"`
+	ThicknessPx  float64 `yaml:"thickness_px" json:"thickness_px"`
+}
+
+func (b BoundaryLines) validate() error {
+	if !(b.Alpha > 0 && b.Alpha <= 1) {
+		return fmt.Errorf("ui.annotation.boundary_lines.alpha is %v: it must be above 0 and at most 1", b.Alpha)
+	}
+	if !(b.AlphaNear > 0 && b.AlphaNear <= 1) {
+		return fmt.Errorf("ui.annotation.boundary_lines.alpha_near is %v: it must be above 0 and at most 1", b.AlphaNear)
+	}
+	if !(b.MinSpacingPx >= 1 && b.MinSpacingPx <= 50) {
+		return fmt.Errorf("ui.annotation.boundary_lines.min_spacing_px is %v: it must be 1 to 50", b.MinSpacingPx)
+	}
+	if !(b.ThicknessPx >= 0.5 && b.ThicknessPx <= 4) {
+		return fmt.Errorf("ui.annotation.boundary_lines.thickness_px is %v: it must be 0.5 to 4", b.ThicknessPx)
+	}
+	return nil
+}
+
+// F0 is the pitch lane (design 19, §2). HeightFactor is how many times the energy lane's height it is drawn
+// (default 2, at most MaxHeightFactor). Range is what the y axis spans: "auto" is the voiced values of the whole
+// recording limited to FloorHz..CeilingHz (which apply to auto only), "low", "mid" and "high" are 50-300,
+// 75-500 and 100-800 Hz, and a pair [lo, hi] is that.
+type F0 struct {
+	HeightFactor    float64 `yaml:"height_factor" json:"height_factor"`
+	MaxHeightFactor float64 `yaml:"max_height_factor" json:"max_height_factor"`
+	Range           F0Range `yaml:"range" json:"range"`
+	FloorHz         float64 `yaml:"floor_hz" json:"floor_hz"`
+	CeilingHz       float64 `yaml:"ceiling_hz" json:"ceiling_hz"`
+}
+
+// Limits of the F0 lane's keys, so that a typo is not a lane of no height or an axis of no span.
+const (
+	DefaultF0HeightFactor    = 2.0
+	DefaultF0MaxHeightFactor = 4.0
+	AbsMaxF0HeightFactor     = 8.0
+	DefaultF0FloorHz         = 50.0
+	DefaultF0CeilingHz       = 500.0
+	MaxF0Hz                  = 2000.0
+)
+
+// F0Presets are the speaker classes a range may name, in Hz.
+var F0Presets = map[string][2]float64{"low": {50, 300}, "mid": {75, 500}, "high": {100, 800}}
+
+// F0Range is "auto", a preset's name, or a pair of Hz. It is written to the page as the string or the pair.
+type F0Range struct {
+	Preset string     // "auto", "low", "mid", "high", or "" for a pair
+	Hz     [2]float64 // the pair, when Preset is ""
+}
+
+// UnmarshalYAML reads a scalar (a name) or a sequence of two numbers.
+func (r *F0Range) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		var name string
+		if err := n.Decode(&name); err != nil {
+			return err
+		}
+		if _, ok := F0Presets[name]; !ok && name != "auto" {
+			return fmt.Errorf("line %d: ui.annotation.f0.range is %q: use auto, low, mid, high or a pair [lo, hi] in Hz", n.Line, name)
+		}
+		*r = F0Range{Preset: name}
+	case yaml.SequenceNode:
+		var hz []float64
+		if err := n.Decode(&hz); err != nil {
+			return err
+		}
+		if len(hz) != 2 {
+			return fmt.Errorf("line %d: ui.annotation.f0.range has %d numbers: a pair [lo, hi] has two", n.Line, len(hz))
+		}
+		*r = F0Range{Hz: [2]float64{hz[0], hz[1]}}
+	default:
+		return fmt.Errorf("line %d: ui.annotation.f0.range is neither a name nor a pair [lo, hi]", n.Line)
+	}
+	return nil
+}
+
+// MarshalJSON writes the name, or the pair.
+func (r F0Range) MarshalJSON() ([]byte, error) {
+	if r.Preset != "" {
+		return []byte(`"` + r.Preset + `"`), nil
+	}
+	return []byte(fmt.Sprintf("[%v,%v]", r.Hz[0], r.Hz[1])), nil
 }
 
 // Tracks are the names a view's tracks go by in the settings file, in the order the page draws them. The waveform is
 // not among them because it cannot be hidden; "waveform" is still accepted in a list, and means nothing. The page's own
 // list (ui/src/lib/tracks) is the same, and a test in each holds the two together.
-var Tracks = []string{"spectrogram", "energy", "f0", "annotations", "formants", "slice", "detail"}
+var Tracks = []string{"spectrogram", "f0", "energy", "annotations", "formants", "slice", "detail"}
 
 // Autosave is off unless the file turns it on. It saves only where the destination is already settled (the page
 // decides: a copy that is already an `_edited` file, or the choice made earlier for the recording), and never opens
@@ -82,7 +185,10 @@ type Autosave struct {
 
 // Defaults is what a person who has no file has.
 func Defaults() Settings {
-	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}, UI: UI{Tracks: slices.Clone(Tracks)}}
+	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}, UI: UI{Tracks: slices.Clone(Tracks), Annotation: Annotation{F0: F0{
+		HeightFactor: DefaultF0HeightFactor, MaxHeightFactor: DefaultF0MaxHeightFactor, Range: F0Range{Preset: "auto"},
+		FloorHz: DefaultF0FloorHz, CeilingHz: DefaultF0CeilingHz},
+		BoundaryLines: BoundaryLines{Enabled: true, Alpha: 0.45, AlphaNear: 0.8, MinSpacingPx: 4, ThicknessPx: 1}}}}
 }
 
 // Error names the file a problem is in.
@@ -135,6 +241,12 @@ func (s Settings) validate() error {
 	if f := s.UI.FontSize; f != 0 && (f < MinFontSize || f > MaxFontSize || f != f) {
 		return fmt.Errorf("ui.font_size is %v: leave it out for the default, or give pixels from %d to %d", f, MinFontSize, MaxFontSize)
 	}
+	if err := s.UI.Annotation.F0.validate(); err != nil {
+		return err
+	}
+	if err := s.UI.Annotation.BoundaryLines.validate(); err != nil {
+		return err
+	}
 	for _, name := range s.UI.Tracks {
 		if name != "waveform" && !slices.Contains(Tracks, name) {
 			return fmt.Errorf("ui.tracks has %q: the tracks are %s (the waveform is always shown)", name, strings.Join(Tracks, ", "))
@@ -157,4 +269,23 @@ func Load(file string) (Settings, error) {
 		return Defaults(), &Error{Source: file, Err: err}
 	}
 	return Parse(data, file)
+}
+
+func (f F0) validate() error {
+	if m := f.MaxHeightFactor; !(m >= 1 && m <= AbsMaxF0HeightFactor) {
+		return fmt.Errorf("ui.annotation.f0.max_height_factor is %v: it must be 1 to %v", m, AbsMaxF0HeightFactor)
+	}
+	if h := f.HeightFactor; !(h >= 1 && h <= f.MaxHeightFactor) {
+		return fmt.Errorf("ui.annotation.f0.height_factor is %v (the default is %v if the file leaves it out): it must be 1 to max_height_factor (%v); lower it or raise the maximum", h, DefaultF0HeightFactor, f.MaxHeightFactor)
+	}
+	if !(f.FloorHz > 0 && f.CeilingHz <= MaxF0Hz && f.FloorHz < f.CeilingHz) {
+		return fmt.Errorf("ui.annotation.f0.floor_hz and ceiling_hz are %v and %v: they must be 0 < floor < ceiling <= %v", f.FloorHz, f.CeilingHz, MaxF0Hz)
+	}
+	if f.Range.Preset == "" {
+		lo, hi := f.Range.Hz[0], f.Range.Hz[1]
+		if !(lo >= 0 && lo < hi && hi <= MaxF0Hz) {
+			return fmt.Errorf("ui.annotation.f0.range is [%v, %v]: it must be 0 <= lo < hi <= %v Hz", lo, hi, MaxF0Hz)
+		}
+	}
+	return nil
 }

@@ -315,7 +315,7 @@ const selfCheckScript = `
     await new Promise(r => setTimeout(r, 300));
     res.hover_gone = !document.querySelector('.hover-label');
     // Selecting a label draws the END of its interval as a thin line in every lane on the time axis, and
-    // the line goes as soon as the cursor moves. The canvases (waveform, spectrogram, energy, F0) are read
+    // the line goes as soon as the cursor moves. The canvases (waveform, spectrogram, F0, energy) are read
     // from their pixels: how close the nearest pixel within 2 px of the label's right edge is to the line's
     // colour. The time axis and the tier lanes draw it as an element, found at that edge.
     const endLine = () => {
@@ -338,12 +338,12 @@ const selfCheckScript = `
     lab.click();
     await new Promise(r => setTimeout(r, 800));
     const shown = endLine();
-    [res.end_line_wave, res.end_line_gram, res.end_line_energy, res.end_line_f0] = shown.canvases;
+    [res.end_line_wave, res.end_line_gram, res.end_line_f0, res.end_line_energy] = shown.canvases;
     res.end_line_time = shown.time; res.end_line_tiers = shown.tiers;
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
     await new Promise(r => setTimeout(r, 800));
     const gone = endLine();
-    [res.end_gone_wave, res.end_gone_gram, res.end_gone_energy, res.end_gone_f0] = gone.canvases;
+    [res.end_gone_wave, res.end_gone_gram, res.end_gone_f0, res.end_gone_energy] = gone.canvases;
     res.end_gone_elements = document.querySelectorAll('.end-cursor').length;
     // An annotation that cannot be saved (its folder is read-only) is shown, and cannot be edited: the level says so,
     // the Edit segment is off with the reason, and nothing is written to the folder.

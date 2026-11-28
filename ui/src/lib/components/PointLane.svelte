@@ -55,6 +55,8 @@
 		onZoom = (_sample: number) => {},
 		editState = 'off',
 		onChooseEdit = () => {},
+		chosen = false,
+		onChoose = null,
 		onMenu = null,
 		selection = null,
 		editingLabel = false,
@@ -100,6 +102,10 @@
 		/** 'off' in View mode; 'choose' in Edit mode for a lane that is not the one edited; 'editing' for the one that is. */
 		editState?: 'off' | 'choose' | 'editing';
 		onChooseEdit?: () => void;
+		/** View mode: this is the lane chosen to look at (design 19): drawn like the lane being edited, in the lane-focus colour. */
+		chosen?: boolean;
+		/** View mode: a click on the lane's name chooses it, or, if it is chosen, none. null: the name is not a button (Edit mode). */
+		onChoose?: (() => void) | null;
 		/** Opens the lane's commands (design 13 §7), where the page says so (Edit mode): by the ⋮ button or a right click. */
 		onMenu?: ((x: number, y: number) => void) | null;
 		/** The selected landmark, for the lane being edited: it gets a handle to move it with. */
@@ -468,6 +474,7 @@
 	data-tier={name}
 	class:active
 	class:editing={editState === 'editing'}
+	class:chosen={chosen && editState === 'off'}
 	class:flush-top={flushTop}
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
@@ -492,6 +499,8 @@
 			<button type="button" class="label choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
 		{:else if editState === 'editing'}
 			<span class="label"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
+		{:else if onChoose}
+			<button type="button" class="label choose view-choose" aria-pressed={chosen} title={chosen ? 'Stop looking at this lane' : 'Look at this lane: its boundaries are drawn over the signal'} onclick={onChoose}>{name}</button>
 		{:else}
 			<span class="label">{name}</span>
 		{/if}
@@ -659,6 +668,21 @@
 		   edge of the outline where the two meet. */
 		position: relative;
 		z-index: 1;
+	}
+	/* The lane chosen to look at in View mode: the shape of the lane being edited, in its own colour (not the edit colour). */
+	.pointlane.chosen {
+		outline: 2px solid var(--lane-focus);
+		outline-offset: -2px;
+		position: relative;
+		z-index: 2;
+	}
+	.pointlane.chosen .label {
+		color: var(--lane-focus);
+		font-weight: 700;
+	}
+	.pointlane button.label.view-choose:hover,
+	.pointlane button.label.view-choose:focus-visible {
+		color: var(--lane-focus);
 	}
 	.pointlane.editing {
 		outline: 2px solid var(--edited);

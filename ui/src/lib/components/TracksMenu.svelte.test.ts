@@ -42,7 +42,7 @@ describe('TracksMenu', () => {
 		const { open, track } = show(new Set<Track>(['f0', 'slice']));
 		open();
 		const labels = Array.from(document.querySelectorAll('[role=menuitemcheckbox]')).map((b) => b.textContent);
-		expect(labels).toEqual(['Waveform', 'Spectrogram', 'Energy', 'Pitch (F0)', 'Annotations', 'Formants', 'Spectral slice', 'Detail waveform']);
+		expect(labels).toEqual(['Waveform', 'Spectrogram', 'Pitch (F0)', 'Energy', 'Annotations', 'Formants', 'Spectral slice', 'Detail waveform']);
 		const waveform = document.querySelectorAll<HTMLButtonElement>('[role=menuitemcheckbox]')[0];
 		expect(waveform.disabled).toBe(true);
 		expect(waveform.getAttribute('aria-checked')).toBe('true');

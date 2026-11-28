@@ -1,3 +1,5 @@
+import { BOUNDARY_LINES_DEFAULTS, boundaryLinesFrom, type BoundaryLinesSetting } from '../tiers/focuslines';
+import { F0_LANE_DEFAULTS, f0LaneFrom, type F0Lane } from '../trace/f0lane';
 import { latestOnly } from '$lib/api/latest';
 import { listCorpus, userSettings, type CorpusItem } from '$lib/api/client';
 import { NO_AUTOSAVE } from '$lib/tiers/autosave';
@@ -58,6 +60,11 @@ export class AppContext {
 	/** The tracks a new view starts with, from the settings file; null until it has been read. */
 	defaultTracks = $state<Shown | null>(null);
 
+	/** The F0 lane's height and axis (design 19, §2), from the settings file; read on every reading, so an edit shows. */
+	f0Lane = $state<F0Lane>(F0_LANE_DEFAULTS);
+	/** The lines from the chosen lane's boundaries over the signal (design 19, §1), from the settings file. */
+	boundaryLines = $state<BoundaryLinesSetting>(BOUNDARY_LINES_DEFAULTS);
+
 	/** The views, in the order they are shown. */
 	cards = $state<CardLike[]>([]);
 
@@ -97,6 +104,8 @@ export class AppContext {
 			if (!r || !current()) return;
 			this.autosave = r.settings.autosave;
 			applyFontSize(r.settings.ui?.font_size ?? 0);
+			this.f0Lane = f0LaneFrom(r.settings.ui?.annotation?.f0);
+			this.boundaryLines = boundaryLinesFrom(r.settings.ui?.annotation?.boundary_lines);
 			// the first reading is what a new view starts with; later readings do not undo a choice
 			if (this.defaultTracks === null) this.defaultTracks = fromNames(r.settings.ui?.tracks);
 			this.settingsError = r.error ?? null;

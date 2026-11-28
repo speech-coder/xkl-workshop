@@ -9,8 +9,9 @@ const RATE = 16000;
 const word = { item: 1, name: 'word', intervals: [{ t0_s: 0, t1_s: 1, text: '' }, { t0_s: 1, t1_s: 4, text: 'she' }, { t0_s: 4, t1_s: 10, text: 'ka' }] };
 const syl = { item: 3, name: 'syl', intervals: [{ t0_s: 0, t1_s: 1, text: '' }, { t0_s: 1, t1_s: 4, text: 'sh' }, { t0_s: 4, t1_s: 10, text: 'a' }] };
 const whole = { item: 4, name: 'whole', intervals: [{ t0_s: 0, t1_s: 10, text: '' }] };
+const long = { item: 5, name: 'long', intervals: [{ t0_s: 0, t1_s: 1, text: '' }, { t0_s: 1, t1_s: 2, text: 'a' }, { t0_s: 2, t1_s: 3, text: 'b' }, { t0_s: 3, t1_s: 4, text: 'c' }, { t0_s: 4, t1_s: 5, text: 'd' }, { t0_s: 5, t1_s: 10, text: '' }] };
 const burst = { item: 2, name: 'burst', points: [{ index: 1, t_s: 3, text: 'b' }, { index: 2, t_s: 6, text: 'c' }] };
-const SET = { source: 'r.annot.json', variant: 'v', revision: 1, sample_rate: RATE, schema_id: 's', xmax_s: 10, tiers: [word, syl, whole], point_tiers: [burst] };
+const SET = { source: 'r.annot.json', variant: 'v', revision: 1, sample_rate: RATE, schema_id: 's', xmax_s: 10, tiers: [word, syl, whole, long], point_tiers: [burst] };
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
 	listCorpus: async () => [],
@@ -394,5 +395,331 @@ describe('an edge at the edge of the lane: typing a time there cuts the interval
 		expect(view.propertiesError).toMatch(/End must be between/);
 		expect(view.properties).not.toBeNull();
 		expect(view.dirty).toBe(false);
+	});
+});
+
+describe('a run of labels (design 18, T5)', () => {
+	const lbls = () => view.selectedRun?.intervals.map((x) => x.label) ?? null;
+	const played = vi.fn();
+	beforeEach(() => {
+		adjust();
+		played.mockClear();
+		view.waveform = { playRegion: played } as unknown as typeof view.waveform;
+	});
+	const by = (label: string) => [...lane().intervals, ...lane().empties].find((x) => x.label === label)!;
+
+	it('Shift+click takes the run from the selected label to the one clicked, either way round, and sets the region to it', () => {
+		view.selectLabel(lane(), by('she'));
+		expect(view.selectedRun).toBeNull(); // one label is not a run
+		view.extendRun(lane(), by('ka'));
+		expect(lbls()).toEqual(['she', 'ka']);
+		expect([view.selectionStart, view.selectionEnd]).toEqual([1 * RATE, 10 * RATE]);
+		view.playSelected();
+		expect(played).toHaveBeenCalledWith(1 * RATE, 10 * RATE);
+		view.selectLabel(lane(), by('ka'));
+		view.extendRun(lane(), by(''));
+		expect(lbls()).toEqual(['', 'she', 'ka']);
+	});
+	it('Shift+click with nothing selected in the lane only selects', () => {
+		view.extendRun(lane(), by('she'));
+		expect(view.selectedRun).toBeNull();
+		expect(view.selectedRef?.id).toBe(by('she').id);
+	});
+	it('a click on a label gives the run up, even on a label that was in it', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.selectLabel(lane(), by('ka'));
+		expect(view.selectedRun).toBeNull();
+		expect(view.selectedRef?.id).toBe(by('ka').id);
+	});
+	it('a drag takes the labels it crosses: one is a selection, several a run, none changes nothing', () => {
+		view.rangeSelect(lane(), 2 * RATE, 3 * RATE);
+		expect(view.selectedRun).toBeNull();
+		expect(view.selectedRef?.id).toBe(by('she').id);
+		view.rangeSelect(lane(), 9 * RATE, 3 * RATE); // right to left
+		expect(lbls()).toEqual(['she', 'ka']);
+		view.rangeSelect(lane(), 20 * RATE, 30 * RATE); // past the end
+		expect(lbls()).toEqual(['she', 'ka']);
+		view.rangeSelect(lane(), 1 * RATE, 4 * RATE); // exactly she: a label that only touches is not crossed
+		expect(view.selectedRun).toBeNull();
+	});
+	it('Shift+arrows make the run longer and shorter at the far end, and stop at the ends of the lane', () => {
+		view.selectLabel(lane(), by(''));
+		key('ArrowRight', { shiftKey: true });
+		expect(lbls()).toEqual(['', 'she']);
+		key('ArrowRight', { shiftKey: true });
+		expect(lbls()).toEqual(['', 'she', 'ka']);
+		const e = key('ArrowRight', { shiftKey: true });
+		expect(lbls()).toEqual(['', 'she', 'ka']);
+		expect(e.defaultPrevented).toBe(true);
+		key('ArrowLeft', { shiftKey: true });
+		expect(lbls()).toEqual(['', 'she']);
+		key('ArrowLeft', { shiftKey: true });
+		expect(view.selectedRun).toBeNull();
+	});
+	it('Shift+arrows do nothing outside the Select tool, or with nothing selected', () => {
+		key('ArrowRight', { shiftKey: true }); // nothing selected: it is the page's arrow, and takes no run
+		expect(view.selectedRef).toBeNull();
+		expect(view.selectedRun).toBeNull();
+		view.selectLabel(lane(), by('she'));
+		view.selectTool('insert');
+		flushSync();
+		key('ArrowRight', { shiftKey: true });
+		expect(view.selectedRun).toBeNull();
+	});
+	it('Escape gives the run up and keeps the label that was selected', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		key('Escape');
+		expect(view.selectedRun).toBeNull();
+		expect(view.selectedRef?.id).toBe(by('she').id);
+	});
+	it('p plays the run, and after the run is given up (Escape, or a click) only the label that is left', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.playSelected();
+		expect(played).toHaveBeenLastCalledWith(1 * RATE, 10 * RATE);
+		key('Escape');
+		view.playSelected();
+		expect(played).toHaveBeenLastCalledWith(1 * RATE, 4 * RATE);
+		expect(view.selectionStart).toBeNull(); // the region the run made went with it
+		view.extendRun(lane(), by('ka'));
+		view.selectLabel(lane(), by('she'));
+		view.playSelected();
+		expect(played).toHaveBeenLastCalledWith(1 * RATE, 4 * RATE);
+	});
+	it('a run is only a run in Select: with another tool its keys are that tool\'s, and Escape goes back to Select first', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.selectTool('insert');
+		flushSync();
+		expect(view.selectedRun).toBeNull();
+		key('Escape');
+		expect(view.currentTool).toBe('select');
+	});
+	it('paste is refused too, and the clipboard is left', () => {
+		view.selectLabel(lane(), by('she'));
+		view.copySelected();
+		expect(view.clip).not.toBeNull();
+		view.extendRun(lane(), by('ka'));
+		view.saveNote = null;
+		view.pasteHere();
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: pasting acts on one/);
+		expect(view.dirty).toBe(false);
+	});
+	it('an edit gives the run up: the labels are numbered again', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.commitLabel(by('ka').id, 'kha');
+		flushSync();
+		expect(view.selectedRun).toBeNull();
+	});
+	it('after an edit the region the run made goes too, and p does not play it', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.commitLabel(by('ka').id, 'kha');
+		view.dropStaleRun(); // the card's effect calls this when the run goes void
+		expect([view.selectionStart, view.selectionEnd]).toEqual([null, null]);
+		view.playSelected();
+		expect(played).not.toHaveBeenCalledWith(1 * RATE, 10 * RATE);
+	});
+	it('shortening the run back to its anchor takes its region away', () => {
+		view.selectLabel(lane(), by('she'));
+		view.stepRun(1);
+		expect(view.selectedRun).not.toBeNull();
+		view.stepRun(-1);
+		expect(view.selectedRun).toBeNull();
+		expect([view.selectionStart, view.selectionEnd]).toEqual([null, null]);
+	});
+	it('Enter or F2 on a member of a run is refused like the other single-label actions', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		view.editLabelByKey(lane(), by('ka'));
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: changing a label acts on one/);
+		expect(view.selectedRef?.id).toBe(by('she').id);
+	});
+	it('what acts on one label is refused, with the reason, and changes nothing', () => {
+		view.selectLabel(lane(), by('she'));
+		view.extendRun(lane(), by('ka'));
+		for (const act of [view.copySelected, view.cutSelected, view.deleteSelected, view.editSelected, view.openProperties]) {
+			view.saveNote = null;
+			act();
+			expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: .* acts on one/);
+		}
+		expect(view.clip).toBeNull();
+		expect(view.properties).toBeNull();
+		expect(view.dirty).toBe(false);
+	});
+});
+
+describe('batch actions on a run (design 18, T6)', () => {
+	const L = 5;
+	const longLane = () => view.labelTiers.find((t) => t.item === L)!;
+	const byL = (label: string) => longLane().intervals.find((x) => x.label === label)!;
+	const takeRun = (from: string, to: string) => {
+		view.setEditMode(true);
+		view.chooseEditLane(L);
+		view.selectTool('select');
+		flushSync();
+		view.selectLabel(longLane(), byL(from));
+		view.extendRun(longLane(), byL(to));
+		flushSync();
+	};
+	const spans = () => [...longLane().intervals, ...longLane().empties].sort((a, b) => a.start_sample - b.start_sample).map((x) => [x.label, x.start_sample / RATE, x.end_sample / RATE]);
+
+	it('Ctrl+arrow moves every boundary of the run, the two ends too, as one step, and the run is still the run', () => {
+		takeRun('a', 'c');
+		key('ArrowRight', { ctrlKey: true, shiftKey: true });
+		expect(spans()).toEqual([['', 0, 1.01], ['a', 1.01, 2.01], ['b', 2.01, 3.01], ['c', 3.01, 4.01], ['d', 4.01, 5], ['', 5, 10]]);
+		expect(view.edits.undone.length).toBe(1);
+		expect(view.selectedRun?.intervals.map((x) => x.label)).toEqual(['a', 'b', 'c']);
+		expect(view.intervalEnd).toEqual({ start: 16160, end: 32160 });
+		key('ArrowLeft', { ctrlKey: true });
+		expect(spans()[1]).toEqual(['a', 1.009, 2.009]);
+		view.undoLabel(false);
+		view.undoLabel(false);
+		expect(spans()[1]).toEqual(['a', 1, 2]);
+	});
+	it('is refused whole, with the reason, when one boundary cannot go: none moves', () => {
+		takeRun('a', 'c');
+		view.nudgeRun(1500); // the end of c would pass the end of d
+		expect(view.edits.undone.length).toBe(0);
+		expect(spans()[1]).toEqual(['a', 1, 2]);
+		expect((view.saveNote as { text: string; failed: boolean } | null)).toMatchObject({ failed: true });
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^Not moved: the boundary at 4000 ms may go from .* to .* ms, and would be put at 5500 ms\. Nothing was moved\./);
+		view.nudgeRun(-1500); // the start of a would pass the start of the lane's first label
+		expect(view.edits.undone.length).toBe(0);
+		expect(view.dirty).toBe(false);
+	});
+	it('a refusal part-way puts everything back: the boundaries, the dirty mark and the undo stack', () => {
+		takeRun('a', 'c');
+		const before = view.edits;
+		const priv = view as unknown as { boundaryMoves: (...a: unknown[]) => unknown[] };
+		const real = priv.boundaryMoves;
+		let calls = 0;
+		priv.boundaryMoves = (...a) => (++calls === 2 ? [] : real(...a)); // the first boundary moves, the second is refused
+		view.nudgeRun(10);
+		expect(calls).toBe(2);
+		expect(view.edits).toBe(before);
+		expect(view.edits.undone.length).toBe(0);
+		expect(view.dirty).toBe(false);
+		expect(spans()[1]).toEqual(['a', 1, 2]);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^Not moved: .* Nothing was moved\./);
+	});
+	it('a question about a merge keeps autosave and the other edits out until it is answered', () => {
+		takeRun('a', 'c');
+		view.mergeSelected();
+		expect(view.askMergeRun).not.toBeNull();
+		expect(view.canChangeNow()).toBe(false);
+	});
+	it('does not move a run that reaches the start of the lane or the end of the recording', () => {
+		takeRun('d', 'd');
+		view.extendRun(longLane(), longLane().empties[longLane().empties.length - 1]);
+		flushSync();
+		expect(view.selectedRun?.intervals.length).toBe(2);
+		view.nudgeRun(10);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/reaches the start of the lane or the end of the recording/);
+		expect(view.dirty).toBe(false);
+	});
+	it('Ctrl+arrow does nothing with no run, and the page\'s own handling is not taken', () => {
+		adjust(L);
+		view.selectLabel(longLane(), byL('a'));
+		key('ArrowRight', { ctrlKey: true });
+		expect(view.dirty).toBe(false);
+	});
+	it('merges the run into one interval after a question, which label is kept being the answer, in one step', () => {
+		takeRun('a', 'c');
+		view.mergeSelected();
+		expect(view.askMergeRun).toMatchObject({ count: 3, labels: ['a', 'b', 'c'], join: true });
+		const ask = view.askMergeRun!;
+		view.askMergeRun = null;
+		view.doMergeRun('join', ask);
+		flushSync();
+		expect(spans()).toEqual([['', 0, 1], ['a b c', 1, 4], ['d', 4, 5], ['', 5, 10]]);
+		expect(view.edits.undone.length).toBe(1);
+		expect(view.selectedRun).toBeNull();
+		view.undoLabel(false);
+		expect(spans().length).toBe(6);
+	});
+	it('a run taken leftwards, merged: what is selected afterwards is the merged interval, not a label that is gone', () => {
+		takeRun('c', 'a'); // the anchor is the last label
+		view.mergeSelected();
+		const ask = view.askMergeRun!;
+		view.askMergeRun = null;
+		view.doMergeRun('first', ask);
+		flushSync();
+		const sel = view.selectedRef!;
+		const there = [...longLane().intervals, ...longLane().empties].find((x) => x.id === sel.id);
+		expect([there?.label, there?.start_sample, there?.end_sample]).toEqual(['a', 1 * RATE, 4 * RATE]);
+		view.copySelected();
+		expect(view.clip).not.toBeNull();
+	});
+	it('Ctrl+arrow on a boundary handle is the boundary\'s, not the run\'s', () => {
+		takeRun('a', 'c');
+		const handle = document.createElement('div');
+		handle.setAttribute('role', 'slider');
+		document.body.append(handle);
+		handle.addEventListener('keydown', (ev) => view.onKeydown(ev));
+		handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true }));
+		handle.remove();
+		expect(view.dirty).toBe(false);
+	});
+	it('says so, and merges nothing, when the labels changed between the question and the answer', () => {
+		takeRun('a', 'c');
+		view.mergeSelected();
+		const ask = view.askMergeRun!;
+		view.askMergeRun = null;
+		view.commitLabel(byL('b').id, 'bb');
+		flushSync();
+		view.doMergeRun('first', ask);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/Not merged: the labels have changed/);
+		expect(spans().length).toBe(6);
+	});
+	it('a run of labels with one label among them merges without choosing: the question is only to confirm', () => {
+		takeRun('d', 'd');
+		view.extendRun(longLane(), longLane().empties[longLane().empties.length - 1]);
+		flushSync();
+		view.mergeSelected();
+		expect(view.askMergeRun).toMatchObject({ count: 2, labels: ['d'], join: false });
+	});
+});
+
+describe('z zooms to what is selected (design 18, T7)', () => {
+	const span = () => [view.timeline.viewStartSample, view.timeline.viewStartSample + view.timeline.samplesPerPixel * view.laneWidth];
+	it('a label: half its length either side; a run: the whole run; a landmark: half a second either side', () => {
+		view.setEditMode(true);
+		view.chooseEditLane(5);
+		flushSync();
+		const ll = () => view.labelTiers.find((t) => t.item === 5)!;
+		const by = (l: string) => ll().intervals.find((x) => x.label === l)!;
+		view.selectLabel(ll(), by('b')); // 2 s to 3 s
+		const e = key('z');
+		expect(e.defaultPrevented).toBe(true);
+		expect(span()).toEqual([1.5 * RATE, 3.5 * RATE]);
+		view.extendRun(ll(), by('c')); // 2 s to 4 s
+		key('z');
+		expect(span()).toEqual([1 * RATE, 5 * RATE]);
+		view.selectLandmark(view.pointTiers[0], 3 * RATE);
+		key('z');
+		expect(span()).toEqual([2.5 * RATE, 3.5 * RATE]);
+	});
+	it('with nothing selected it says what to select and leaves the view', () => {
+		const before = view.timeline;
+		const e = key('z');
+		expect(e.defaultPrevented).toBe(true);
+		expect(view.timeline).toBe(before);
+		expect(view.keyMessage).toMatch(/^Nothing to zoom to: select a label or a landmark, or set a region with w and e/);
+	});
+	it('with only a region set (w and e), the view is the region', () => {
+		view.selectionStart = 2 * RATE;
+		view.selectionEnd = 4 * RATE;
+		key('z');
+		expect(span()).toEqual([1 * RATE, 5 * RATE]);
+		expect(view.keyMessage).toBeNull();
+	});
+	it('is not Ctrl+Z (undo)', () => {
+		const before = view.timeline;
+		key('z', { ctrlKey: true });
+		expect(view.timeline).toBe(before);
 	});
 });

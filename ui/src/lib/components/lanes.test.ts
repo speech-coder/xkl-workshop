@@ -104,7 +104,7 @@ describe('the wheel and the click are bound once', () => {
 	it('leaves genuine controls their own click', () => {
 		// TierLane's intervals are buttons and keep seeking to the boundary
 		// they name; the stack handler skips anything inside a control.
-		expect(read('TierLane.svelte')).toMatch(/onclick=\{[^}]*onSelect\(iv\)/); // the behaviour is in TierLane.svelte.test.ts
+		expect(read('TierLane.svelte')).toMatch(/onclick=\{[^}]*selectClick\(e, iv\)/); // the behaviour is in TierLane.svelte.test.ts
 		expect(logic).toContain("closest('button, a, input, select, textarea')");
 	});
 });
@@ -422,7 +422,7 @@ describe('the annotation levels are all drawn', () => {
 			expect(read(f), `${f} is not on the time axis`).not.toContain('endSample');
 		}
 		// the page selects it with an interval and drops it by the cursor's rule
-		expect(route).toContain('intervalEnd = { start: iv.start_sample, end: iv.end_sample };');
+		expect(logic).toContain('intervalEnd = { start: iv.start_sample, end: iv.end_sample };');
 		expect(logic).toContain('endMarkAfterMove(intervalEnd, cursorSample)');
 		// ...and passes it to every one of them: the waveform, the spectrogram, the time lane, the two
 		// traces, and the two kinds of tier

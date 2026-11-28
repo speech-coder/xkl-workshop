@@ -23,16 +23,21 @@ reasoning is recorded.
   a detail waveform with the analysis window drawn over it.
 - **Keyboard navigation** taken from the Motif application's own menu tables:
   `b`/`f`/`B`/`F`, the arrows, `t`, `w`/`e`/`W`/`E`/`^`/`1`/`2`/`J`, `p`/`P`/`0`,
-  `d`/`s`/`l`/`L`, `n`/`N`, `<`/`>`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`. `?` lists
+  `d`/`s`/`l`/`L`, `n`/`N`, `<`/`>`, `u`, `[`/`]`, `,`/`.`, `g`, `{`/`}`, `G`, `y`/`Y` (the lane to look at). `?` lists
   them, and a test asserts the list and the dispatcher cannot disagree in
-  either direction.
-- **Tracks you can choose** (W96, design 15): a Show menu in the header shows or hides the spectrogram, energy, F0,
+  either direction. (The editing tools' keys, `z`, and the run's keys are in the *Tools for editing* item below, and in the same list.)
+- **Tracks you can choose** (W96, design 15): a Show menu in the header shows or hides the spectrogram, F0, energy,
   annotations, formants, spectral slice and detail tracks (the waveform is always there); a hidden track asks the
-  service for nothing; `ui.tracks` in the settings file is the default. The page's buttons and menus share
+  service for nothing; `ui.tracks` in the settings file is the default. The F0 lane sits under the spectrogram, twice the energy lane's height, with an axis fitted to the whole recording (W119, design 19; `ui.annotation.f0` in the settings file). A lane can be **chosen** (its name, or `y`/`Y`): its boundaries are drawn as thin lines over the signal tracks (W120, `ui.annotation.boundary_lines`). The page's buttons and menus share
   `ui/src/lib/theme/controls.css`.
 - **Several views on one page** (W104, design 15 WS1): *Add view* opens another card on the recording (up to 8, in a grid of Auto or 1 to 4 columns, in memory only); the keyboard acts on the active card; an annotation is edited in one card at a time; Ctrl+S saves the active card, the close question counts all. `AppContext` holds what the cards share; the top bar (`AppBar`, W105) has Add view, the keys list, Print, Export (a CSV of what the views show, W107), Columns and the theme; up to 12 views.
 - **The Edit/View toolbar** (W97, design 16): a command bar over a status strip, `EditToolbar.svelte`; tools that cannot act
   are dimmed with their reason; the items outside their parent lane are a chip that opens a list.
+- **Tools for editing** (W118, design 18): the Edit toolbar has one tool at a time, **Select** (default), **Insert** and **Delete** (Alt+S, Alt+I, Alt+D),
+  and the tool says what a click in the lane being edited does. A double or right click on an item opens Properties, the one editor;
+  Insert's drag makes an interval; in Select a **run of labels** (Shift+click, a drag, Shift+arrows) can be played (`p`), merged
+  (Ctrl+J) or nudged (Ctrl+arrows, all or none), each one undo step; `z` zooms to the selection. Linux needs GStreamer's plugins
+  (`docs/troubleshooting-linux.md`).
 - **The spectral slice** draws the smoothed spectrum, the LPC envelope, or both
   at once, with the LPC order settable from 2 to 20 (W32).
 - **Energy and F0 contours**, each a line on the shared timeline with the value

@@ -14,6 +14,10 @@
 	import TimeLane from './TimeLane.svelte';
 	import FormantLane from './FormantLane.svelte';
 	import TraceLane from './TraceLane.svelte';
+	import { F0_LANE_DEFAULTS, type F0Lane } from '../trace/f0lane';
+	import { f0Axis } from '../trace/trace';
+	import BoundaryLines from './BoundaryLines.svelte';
+	import { BOUNDARY_LINES_DEFAULTS, type BoundaryLinesSetting } from '../tiers/focuslines';
 	import DetailLane from './DetailLane.svelte';
 	import TracksMenu from './TracksMenu.svelte';
 	import EditToolbar from './EditToolbar.svelte';
@@ -75,7 +79,9 @@
 		active = true,
 		solo = true,
 		onActivate = () => {},
-		onClose = () => {}
+		onClose = () => {},
+		f0Lane = F0_LANE_DEFAULTS,
+		boundaryLines = BOUNDARY_LINES_DEFAULTS
 	}: {
 		view: ViewController;
 		/** This is the card the keyboard acts on (drawn with a line round it, when there is more than one). */
@@ -85,6 +91,10 @@
 		/** Something in it was pressed or took the focus: the host makes it the active card. */
 		onActivate?: () => void;
 		onClose?: () => void;
+		/** How tall the F0 lane is and what its axis spans (design 19, §2). */
+		f0Lane?: F0Lane;
+		/** The lines from the chosen lane's boundaries over the signal (design 19, §1). */
+		boundaryLines?: BoundaryLinesSetting;
 	} = $props();
 
 	// An annotation area with nothing to edit still has its toolbar, and offers making an annotation.
@@ -94,6 +104,8 @@
 
 	// The card measures its own width, at the boundary: a card narrower than a window reflows by its own width, not the window's. (Not a
 	// container query: that makes the card the containing block of everything fixed inside it, the label popup among them.)
+	// an edit ends a run: its record and the region it made go (the controller cannot see edits happen, it sees them here)
+	$effect(() => view.dropStaleRun());
 	let width = $state(0);
 	/** Not the card the keyboard acts on, and not alone on the page. */
 	let inactive = $derived(!active && !solo);
@@ -172,86 +184,100 @@
 			role="presentation"
 		>
 			<div class="lanes">
-					<WaveformLane
-					bind:this={view.waveform}
-					audioUrl={audioUrl(view.selected)}
-					timeline={view.timeline}
-					gutter="{view.GUTTER_PX}px"
-					themeKey={view.drawKey}
-					decoded={view.decoded}
-					error={view.decodeError}
-					onTrackWidth={view.setLaneWidth}
-					windowSamples={Math.round((view.SLICE_WINDOW_MS * view.timeline.sampleRate) / 1000)}
-					cursorSample={view.cursorSample}
-					endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
-					selectionStart={view.selectionStart}
-					selectionEnd={view.selectionEnd}
-					spanReadout={view.spanReadout}
-					onPress={view.pressSpan}
-					onDrag={view.dragSpan}
-					onRelease={view.releaseSpan}
-					onAbort={view.abortSpan}
-					onDouble={view.doubleClickWave}
-				/>
+				<!-- The signal tracks are one stack, so that the lines from the chosen lane's boundaries are one layer over all of them. -->
+				<div class="signal-stack">
+						<WaveformLane
+						bind:this={view.waveform}
+						audioUrl={audioUrl(view.selected)}
+						timeline={view.timeline}
+						gutter="{view.GUTTER_PX}px"
+						themeKey={view.drawKey}
+						decoded={view.decoded}
+						error={view.decodeError}
+						onTrackWidth={view.setLaneWidth}
+						windowSamples={Math.round((view.SLICE_WINDOW_MS * view.timeline.sampleRate) / 1000)}
+						cursorSample={view.cursorSample}
+						endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
+						selectionStart={view.selectionStart}
+						selectionEnd={view.selectionEnd}
+						spanReadout={view.spanReadout}
+						onPress={view.pressSpan}
+						onDrag={view.dragSpan}
+						onRelease={view.releaseSpan}
+						onAbort={view.abortSpan}
+						onDouble={view.doubleClickWave}
+					/>
 
-				<TimeLane
-					timeline={view.timeline}
-					width={view.laneWidth}
-					cursorSample={view.cursorSample}
-					endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
-					gutter="{view.GUTTER_PX}px"
-				/>
-
-				{#if view.shown.has('spectrogram')}
-					<!-- Not asked before the manifest has set the timeline: its placeholder has a rate of its own, and a request made with it is refused by the service. -->
-					<SpectrogramLane
-						item={view.pcmRate ? view.selected : null}
+					<TimeLane
 						timeline={view.timeline}
 						width={view.laneWidth}
 						cursorSample={view.cursorSample}
 						endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
 						gutter="{view.GUTTER_PX}px"
-						themeKey={view.drawKey}
-						rangeDb={view.gramRangeDb}
-						windowMs={view.gramWindowMs}
 					/>
-				{/if}
 
-				{#if view.shown.has('energy')}
-					<TraceLane
-						name="energy"
-						layer={view.energyLayer}
+					{#if view.shown.has('spectrogram')}
+						<!-- Not asked before the manifest has set the timeline: its placeholder has a rate of its own, and a request made with it is refused by the service. -->
+						<SpectrogramLane
+							item={view.pcmRate ? view.selected : null}
+							timeline={view.timeline}
+							width={view.laneWidth}
+							cursorSample={view.cursorSample}
+							endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
+							gutter="{view.GUTTER_PX}px"
+							themeKey={view.drawKey}
+							rangeDb={view.gramRangeDb}
+							windowMs={view.gramWindowMs}
+						/>
+					{/if}
+
+					{#if view.shown.has('f0')}
+						<!-- gapBelow={0}: 0 Hz is UNVOICED, a reading and not a hole.
+						     Drawn as a pitch it would sit on the floor of the lane;
+						     drawn through, it would connect the pitch before a silence
+						     to the pitch after and invent a glide nobody spoke. The
+						     line has to break. -->
+						<TraceLane
+							name="f0"
+							layer={view.f0Layer}
+							timeline={view.timeline}
+							width={view.laneWidth}
+							cursorSample={view.cursorSample}
+							endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
+							gutter="{view.GUTTER_PX}px"
+							unit="Hz"
+							gapBelow={0}
+							height={f0Lane.height}
+							axis={f0Axis(view.f0Layer?.values ?? [], f0Lane.axis)}
+							themeKey={view.drawKey}
+							note={view.f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
+						/>
+					{/if}
+
+					{#if view.shown.has('energy')}
+						<TraceLane
+							name="energy"
+							layer={view.energyLayer}
+							timeline={view.timeline}
+							width={view.laneWidth}
+							cursorSample={view.cursorSample}
+							endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
+							gutter="{view.GUTTER_PX}px"
+							unit="dB"
+							themeKey={view.drawKey}
+							note={view.energyLayer ? null : 'No energy layer.'}
+						/>
+					{/if}
+
+					<BoundaryLines
+						samples={view.shown.has('annotations') ? view.chosenSamples : []}
 						timeline={view.timeline}
 						width={view.laneWidth}
-						cursorSample={view.cursorSample}
-						endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
 						gutter="{view.GUTTER_PX}px"
-						unit="dB"
-						themeKey={view.drawKey}
-						note={view.energyLayer ? null : 'No energy layer.'}
+						nearSample={view.cursorSample}
+						setting={boundaryLines}
 					/>
-				{/if}
-
-				{#if view.shown.has('f0')}
-					<!-- gapBelow={0}: 0 Hz is UNVOICED, a reading and not a hole.
-					     Drawn as a pitch it would sit on the floor of the lane;
-					     drawn through, it would connect the pitch before a silence
-					     to the pitch after and invent a glide nobody spoke. The
-					     line has to break. -->
-					<TraceLane
-						name="f0"
-						layer={view.f0Layer}
-						timeline={view.timeline}
-						width={view.laneWidth}
-						cursorSample={view.cursorSample}
-						endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
-						gutter="{view.GUTTER_PX}px"
-						unit="Hz"
-						gapBelow={0}
-						themeKey={view.drawKey}
-						note={view.f0Layer ? null : 'No F0 layer — this DSP service does not offer one.'}
-					/>
-				{/if}
+				</div>
 
 				<!-- Placeholder: labels read from the Praat sidecars for
 				     display only. Nothing here mints an identifier - that is
@@ -276,6 +302,7 @@
 							saveNote={view.saveNote}
 							autosave={view.autosave}
 							laneName={view.editMode && view.editLane !== null ? (view.laneName(view.editLane) ?? null) : null}
+							runSize={view.selectedRun?.intervals.length ?? 0}
 							findOpen={view.searchOpen}
 							newAnnotation={another ? { open: view.newOpen } : null}
 							onNew={() => (view.newOpen = true)}
@@ -363,22 +390,12 @@
 									onDeleteClick={view.deleteClicks && view.editLane === tier.item ? view.deleteAfterClick : null}
 									onBoundaryOpen={(bd) => view.openBoundary(tier, bd.sample)}
 									onBoundaryClick={view.deleteClicks && view.editLane === tier.item ? (bd) => view.askBoundary(tier.item, bd.sample) : null}
-									onSelect={(iv) => {
-										view.activeTier = tier.name;
-										view.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
-										view.selectedRef = { item: tier.item, id: iv.id };
-										view.selectedPoint = null;
-										view.editingPoint = false;
-										if (view.editMode) view.chooseEditLane(tier.item);
-										view.seek(iv.start_sample);
-									}}
+									onSelect={(iv) => view.selectLabel(tier, iv)}
 									hotSample={view.labelPopup?.lane === tier.name ? Math.max(view.labelPopup.sample, Math.ceil(view.timeline.viewStartSample)) : null}
-									onEdit={(iv) => {
-										view.activeTier = tier.name;
-										view.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
-										view.selectedRef = { item: tier.item, id: iv.id };
-										view.requestEdit(tier.item, iv.id);
-									}}
+									runIds={view.runIdsOf(tier.item)}
+									onRange={view.selectEdits && view.editLane === tier.item ? (a, c) => view.rangeSelect(tier, a, c) : null}
+									onExtend={view.selectEdits && view.editLane === tier.item ? (iv) => view.extendRun(tier, iv) : null}
+									onEdit={(iv) => view.editLabelByKey(tier, iv)}
 									onEditCommit={(iv, text) => view.commitLabel(iv.id, text)}
 									onEditCancel={view.cancelIntervalName}
 									onEditKeep={view.keepIntervalName}
@@ -388,6 +405,8 @@
 									onBoundaryDrag={(bd, sample, alone) => view.dragBoundary(tier.item, bd, sample, alone)}
 									locked={view.saving || view.editingId !== null}
 									editState={!view.editMode ? 'off' : view.editLane === tier.item ? 'editing' : 'choose'}
+									chosen={view.chosenLane === tier.item}
+									onChoose={view.editMode ? null : () => view.toggleViewLane(tier.item)}
 									onChooseEdit={() => view.chooseEditLane(tier.item)}
 									onBoundaryMove={(bd, sample, alone) => view.moveTierBoundary(tier.item, bd.bound, sample, alone)}
 								/>
@@ -431,6 +450,8 @@
 									onPointMoveAt={(index, sample) => view.moveLandmark(tier.item, index, sample)}
 									onDouble={view.insertClicks || view.deleteClicks ? null : (sample) => view.labelLandmarkByMouse(tier, sample)}
 									editState={!view.editMode ? 'off' : view.editLane === tier.item ? 'editing' : 'choose'}
+									chosen={view.chosenLane === tier.item}
+									onChoose={view.editMode ? null : () => view.toggleViewLane(tier.item)}
 									onChooseEdit={() => view.chooseEditLane(tier.item)}
 									selection={view.editLane === tier.item ? view.landmarkSelection(tier) : null}
 									hotSample={view.labelPopup?.lane === tier.name ? Math.max(view.labelPopup.sample, Math.ceil(view.timeline.viewStartSample)) : null}
@@ -732,6 +753,28 @@
 	onClose={() => (view.askMerge = null)}
 />
 <ChoiceDialog
+	open={view.askMergeRun !== null}
+	title={view.askMergeRun ? `Merge ${view.askMergeRun.count} labels into one?` : ''}
+	body={view.askMergeRun ? (view.askMergeRun.labels.length > 1 ? `They have different labels: ${view.askMergeRun.labels.map((l) => `"${l}"`).join(', ')}. Which is kept?` : 'The boundaries between them go, and they are one interval.') : ''}
+	choices={view.askMergeRun
+		? view.askMergeRun.labels.length > 1
+			? [
+					{ value: 'first', label: `Keep "${view.askMergeRun.labels[0]}"`, hint: 'The first label.' },
+					{ value: 'last', label: `Keep "${view.askMergeRun.labels[view.askMergeRun.labels.length - 1]}"`, hint: 'The last label.' },
+					...(view.askMergeRun.join ? [{ value: 'join', label: `Join: "${view.askMergeRun.labels.join(' ')}"`, hint: 'All of them, with a space between.' }] : [])
+				]
+			: [{ value: 'first', label: 'Merge', hint: `One interval${view.askMergeRun.labels.length ? `, labelled "${view.askMergeRun.labels[0]}"` : ', with no label'}. One step: Undo puts them all back.` }]
+		: []}
+	cancelPrimary
+	note="One step: Undo puts the labels back. Cancel changes nothing."
+	onChoose={(v) => {
+		const ask = view.askMergeRun;
+		view.askMergeRun = null;
+		if (ask && (v === 'first' || v === 'last' || v === 'join')) view.doMergeRun(v, ask);
+	}}
+	onClose={() => (view.askMergeRun = null)}
+/>
+<ChoiceDialog
 	open={view.askReplace !== null}
 	title={view.askReplace ? `Replace in ${view.askReplace.changes.length} ${view.askReplace.changes.length === 1 ? 'label' : 'labels'}?` : ''}
 	body={view.askReplace ? view.replacePrompt(view.askReplace) : ''}
@@ -939,6 +982,13 @@
 	.card.wide .workspace:not(.single) {
 		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 		align-items: start;
+	}
+	.signal-stack {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		min-width: 0;
 	}
 	.lanes {
 		display: flex;

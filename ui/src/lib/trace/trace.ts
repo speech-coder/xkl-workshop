@@ -197,3 +197,48 @@ export function traceTicks(min: number, max: number, want = 3): number[] {
 	}
 	return out;
 }
+
+/** What the settings file's `ui.annotation.f0.range` says (design 19, §2): a name, or a pair of Hz. */
+export type F0RangeSetting = 'auto' | 'low' | 'mid' | 'high' | [number, number];
+
+export interface F0AxisSettings {
+	range: F0RangeSetting;
+	floorHz: number;
+	ceilingHz: number;
+}
+
+export const F0_DEFAULTS: F0AxisSettings = { range: 'auto', floorHz: 50, ceilingHz: 500 };
+
+const F0_PRESETS = { low: [50, 300], mid: [75, 500], high: [100, 800] } as const;
+
+/**
+ * The span of the F0 lane's y axis, in Hz, and whether the data was cut by it.
+ *
+ * `auto` is the voiced values of the WHOLE layer (W26: scrolling or zooming must never move the axis), with a margin of
+ * a tenth of the span each side, limited to the floor and the ceiling. A preset or a pair replaces it, and the floor and
+ * ceiling do not apply to those: whoever wrote `high` or [100, 800] chose the span. Nothing voiced gives the floor to
+ * the ceiling (or the preset), so that an empty lane still has a scale.
+ */
+export function f0Axis(values: ArrayLike<number>, s: F0AxisSettings = F0_DEFAULTS): { min: number; max: number } {
+	if (Array.isArray(s.range)) return { min: s.range[0], max: s.range[1] };
+	if (s.range !== 'auto') return { min: F0_PRESETS[s.range][0], max: F0_PRESETS[s.range][1] };
+	let lo = Infinity;
+	let hi = -Infinity;
+	for (let i = 0; i < values.length; i++) {
+		const v = values[i];
+		if (!Number.isFinite(v) || v <= 0) continue;
+		if (v < lo) lo = v;
+		if (v > hi) hi = v;
+	}
+	if (lo === Infinity) return { min: s.floorHz, max: s.ceilingHz };
+	const margin = Math.max((hi - lo) * 0.1, 5);
+	const min = Math.max(lo - margin, s.floorHz);
+	const max = Math.min(hi + margin, s.ceilingHz);
+	// Voiced values all beyond the floor or the ceiling, or hardly inside: cut to that sliver every point would lie on one
+	// edge under a legend of a few Hz. The whole window says more, and the range setting is the way to move it.
+	if (!(max - min >= (s.ceilingHz - s.floorHz) * 0.1)) return { min: s.floorHz, max: s.ceilingHz };
+	return { min, max };
+}
+
+/** A value held inside the axis, for drawing: a pitch beyond a fixed range sits on its edge rather than off the lane. */
+export const clipToAxis = (v: number, min: number, max: number): number => Math.min(Math.max(v, min), max);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canUndo, liveBoundaries, liveIntervals, noEdits, setLabel, splitInterval, undo, type Edits, type FileTier, type Ref } from './edits';
-import { mergedLabel, mergeIntervals, needsChoice, pairAfter, pairAt, pairBefore } from './merge';
+import { mergedLabel, mergeIntervals, mergedRunLabel, mergeRun, needsChoice, needsRunChoice, pairAfter, pairAt, pairBefore, runAt, runLabels } from './merge';
 import { tiersToSave } from './document';
 
 const src = 'a_LEXI.TextGrid';
@@ -108,5 +108,43 @@ describe('pairBefore and pairAt', () => {
 		const t: FileTier = { item: 1, intervals: [{ t0_s: 0, t1_s: 100.5 / 16000, text: 'x' }, { t0_s: 100.5 / 16000, t1_s: 1, text: 'y' }] };
 		const drawn = Math.round((100.5 / 16000) * 16000);
 		expect(pairAt(noEdits(), src, t, drawn, 16000)?.first.text).toBe('x');
+	});
+});
+
+describe('a run merged into one (design 18, T6)', () => {
+	it('is found where it starts, with as many labels as asked, and not past the end of the lane', () => {
+		expect(runAt(noEdits(), src, tier, 1, 3)?.map((x) => x.index)).toEqual([1, 2, 3]);
+		expect(runAt(noEdits(), src, tier, 2, 4)).toBeNull();
+		expect(runAt(noEdits(), src, tier, 1, 1)).toBeNull();
+		expect(runAt(noEdits(), src, tier, 9, 2)).toBeNull();
+	});
+	it('asks only when the labels that are there differ: blank ones and repeats are no reason', () => {
+		const run = runAt(noEdits(), src, tier, 1, 4)!; // a, b, (blank), a
+		expect(runLabels(run)).toEqual(['a', 'b']);
+		expect(needsRunChoice(run)).toBe(true);
+		expect(needsRunChoice(runAt(noEdits(), src, tier, 3, 2)!)).toBe(false); // blank, a
+		expect(mergedRunLabel(runAt(noEdits(), src, tier, 3, 2)!)).toBe('a');
+		expect(mergedRunLabel(run, 'first')).toBe('a');
+		expect(mergedRunLabel(run, 'last')).toBe('b');
+		expect(mergedRunLabel(run, 'join')).toBe('a b');
+	});
+	it('makes one interval from the first start to the last end, with the label chosen, in ONE step', () => {
+		const e = mergeRun(noEdits(), src, tier, 1, 3, 'join')!;
+		expect(live(e)).toEqual([[1, 0, 3, 'a b'], [4, 3, 4, 'a']]);
+		expect(e.undone.length).toBe(1);
+		expect(live(undo(e))).toEqual([[1, 0, 1, 'a'], [2, 1, 2, 'b'], [3, 2, 3, ''], [4, 3, 4, 'a']]);
+	});
+	it('keeps no label when none has one, and is nothing when the run is not there', () => {
+		const blank: FileTier = { item: 1, intervals: [{ t0_s: 0, t1_s: 1, text: '' }, { t0_s: 1, t1_s: 2, text: ' ' }, { t0_s: 2, t1_s: 3, text: '' }] };
+		const e = mergeRun(noEdits(), src, blank, 1, 3)!;
+		expect(liveIntervals(e, src, blank).map((x) => [x.t0, x.t1, x.text.trim()])).toEqual([[0, 3, '']]);
+		expect(mergeRun(noEdits(), src, tier, 3, 3)).toBeNull();
+	});
+	it('works on a lane that has been cut and moved before', () => {
+		const cut = splitInterval(noEdits(), src, tier, 1.5, 0.001)!;
+		const run = liveIntervals(cut.edits, src, tier);
+		expect(run.length).toBe(5);
+		const e = mergeRun(cut.edits, src, tier, run[0].index, 3, 'first')!;
+		expect(liveIntervals(e, src, tier).map((x) => [x.t0, x.t1])).toEqual([[0, 2], [2, 3], [3, 4]]);
 	});
 });

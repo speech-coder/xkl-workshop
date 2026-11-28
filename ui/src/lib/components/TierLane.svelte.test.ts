@@ -1075,3 +1075,69 @@ describe('TierLane with the Select tool properties (design 18)', () => {
 		expect(opened).toEqual([]);
 	});
 });
+
+describe('TierLane with the Select tool: a run (design 18, T5)', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' },
+		{ id: 'c', start_sample: 23000, end_sample: 24000, label: 'in' }
+	];
+	const ptr = (el: Element, type: string, x: number, shiftKey = false) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0, shiftKey }));
+	it('a drag over the lane gives the span to onRange, and the click that ends it does not select', () => {
+		const spans: number[][] = [];
+		const sel: string[] = [];
+		const [a] = lane(zoomed, ivs, { onRange: (x: number, y: number) => spans.push([x, y]), onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		ptr(a, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', 250);
+		a.click();
+		expect(spans).toEqual([[21100, 22500]]);
+		expect(sel).toEqual([]);
+		a.click();
+		expect(sel).toEqual(['a']);
+	});
+	it('a press on a field being typed in, or on a boundary handle, is not the start of a range', () => {
+		const spans: number[][] = [];
+		const [a] = lane(zoomed, ivs, { onRange: (x: number, y: number) => spans.push([x, y]) });
+		const field = document.createElement('input');
+		a.parentElement!.append(field);
+		ptr(field, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', 250);
+		expect(spans).toEqual([]);
+	});
+	it('a click soon after a drag is a click: only the one that ends the drag is taken, and only a press that went somewhere', () => {
+		const sel: string[] = [];
+		const spans: number[][] = [];
+		const [a] = lane(zoomed, ivs, { onRange: (x: number, y: number) => spans.push([x, y]), onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		ptr(a, 'pointerdown', 110);
+		ptr(document.body, 'pointerup', 250); // let go off the label: no click follows
+		ptr(a, 'pointerdown', 110); // the next press starts afresh
+		a.click();
+		expect(sel).toEqual(['a']);
+		expect(spans.length).toBe(1);
+	});
+	it('a press that does not move is a click, not a range', () => {
+		const spans: number[][] = [];
+		const [a] = lane(zoomed, ivs, { onRange: (x: number, y: number) => spans.push([x, y]) });
+		ptr(a, 'pointerdown', 110);
+		ptr(a, 'pointerup', 112);
+		expect(spans).toEqual([]);
+	});
+	it('Shift+click takes the run to the label; without Shift it selects; with Shift but no run handler it selects', () => {
+		const ext: string[] = [];
+		const sel: string[] = [];
+		const [a, b] = lane(zoomed, ivs, { onExtend: (iv: { id: string }) => ext.push(iv.id), onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		b.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true, detail: 1 }));
+		a.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+		expect(ext).toEqual(['b']);
+		expect(sel).toEqual(['a']);
+		document.body.innerHTML = '';
+		const [c] = lane(zoomed, ivs, { onSelect: (iv: { id: string }) => sel.push(iv.id) });
+		c.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true, detail: 1 }));
+		expect(sel).toEqual(['a', 'a']);
+	});
+	it('marks the labels of the run as selected, with a mark that is not only a colour', () => {
+		const bs = lane(zoomed, ivs, { runIds: ['a', 'b'] });
+		expect(bs.map((b) => b.classList.contains('active'))).toEqual([true, true, false]);
+		expect(bs.map((b) => b.classList.contains('run'))).toEqual([true, true, false]);
+	});
+});

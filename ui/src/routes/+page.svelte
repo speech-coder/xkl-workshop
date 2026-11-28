@@ -267,6 +267,8 @@
 				bind:view={cards[i]}
 				active={card === active}
 				solo={cards.length === 1}
+				f0Lane={app.f0Lane}
+				boundaryLines={app.boundaryLines}
 				onActivate={() => (activeIndex = i)}
 				onClose={() => closeView(card)}
 			/>

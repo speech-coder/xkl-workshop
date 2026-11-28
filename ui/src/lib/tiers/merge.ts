@@ -68,3 +68,52 @@ export function mergeIntervals(e: Edits, source: string, tier: FileTier, index: 
 		return labelOf(joined, ref(p.first.index), original(p.first.index)) === text ? joined : setLabel(joined, ref(p.first.index), original(p.first.index), text);
 	});
 }
+
+/** Which label a run of intervals keeps when they are labelled differently: the first one that has one, the last, or all of them, with spaces. */
+export type RunHow = 'first' | 'last' | 'join';
+
+/** The run of `count` intervals that starts at interval `index`, as the lane is now; null when it is not there or has fewer after it. */
+export function runAt(e: Edits, source: string, tier: FileTier, index: number, count: number): LiveInterval[] | null {
+	const live = liveIntervals(e, source, tier);
+	const j = live.findIndex((iv) => iv.index === index);
+	return j >= 0 && count >= 2 && j + count <= live.length ? live.slice(j, j + count) : null;
+}
+
+/** The different labels of a run, in order, with the blank ones left out. */
+export function runLabels(run: LiveInterval[]): string[] {
+	const seen: string[] = [];
+	for (const iv of run) {
+		const t = iv.text.trim();
+		if (t !== '' && !seen.includes(t)) seen.push(t);
+	}
+	return seen;
+}
+
+/** Whether the reader has to say which label is kept: the run has more than one different label. */
+export const needsRunChoice = (run: LiveInterval[]): boolean => runLabels(run).length > 1;
+
+/** The label the merged run gets. With at most one label among them it is that one (or none), and `how` is not looked at. */
+export function mergedRunLabel(run: LiveInterval[], how: RunHow = 'first'): string {
+	const labels = runLabels(run);
+	if (labels.length === 0) return '';
+	if (labels.length === 1) return run.find((iv) => iv.text.trim() !== '')!.text;
+	return how === 'last' ? labels[labels.length - 1] : how === 'join' ? labels.join(' ') : labels[0];
+}
+
+/**
+ * Merges the run of `count` intervals that starts at `index` into one, as ONE step to undo: the first runs on to where the last
+ * ended and takes the label. Null when the run is not there. Only this lane changes.
+ */
+export function mergeRun(e: Edits, source: string, tier: FileTier, index: number, count: number, how: RunHow = 'first'): Edits | null {
+	const run = runAt(e, source, tier, index, count);
+	if (!run) return null;
+	const ref = (i: number): Ref => ({ source, item: tier.item, index: i });
+	const text = mergedRunLabel(run, how);
+	const original = (i: number) => (i > 0 ? tier.intervals[i - 1].text : '');
+	return inOneStep(e, (start) => {
+		let joined = start;
+		for (const iv of run.slice(1)) joined = deleteInterval(joined, source, tier, iv.index);
+		const first = run[0].index;
+		return labelOf(joined, ref(first), original(first)) === text ? joined : setLabel(joined, ref(first), original(first), text);
+	});
+}

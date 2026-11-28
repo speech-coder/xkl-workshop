@@ -31,6 +31,7 @@
 		saveNote = null,
 		autosave,
 		laneName = null,
+		runSize = 0,
 		findOpen = false,
 		newAnnotation = null,
 		nestingOpen = false,
@@ -75,6 +76,8 @@
 		autosave: { enabled: boolean; seconds: number };
 		/** The lane being edited, in Edit mode. */
 		laneName?: string | null;
+		/** How many labels are selected as a run (design 18, T5): said beside the tool. */
+		runSize?: number;
 		findOpen?: boolean;
 		/** Making another annotation of this recording: null when it cannot be done here (the recording has none yet, or the corpus is read-only), else whether the form is open now. */
 		newAnnotation?: { open: boolean } | null;
@@ -388,7 +391,7 @@
 	<div class="strip">
 		<div class="status" role="status" class:failed>
 			{#if editMode && laneName}
-				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}</span>
+				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}{#if runSize > 1}&nbsp;·&nbsp;<span class="toolchip" data-run-chip title="{runSize} labels are selected: Ctrl+J merges them, Ctrl+← and Ctrl+→ move them 1 ms (Shift: 10 ms), p plays them, Escape gives the run up">{runSize} labels</span>{/if}</span>
 			{/if}
 			<span class="state" class:dirty class:failed>
 				<span class="dot" aria-hidden="true"></span>

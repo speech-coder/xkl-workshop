@@ -82,11 +82,16 @@
 		onInsertSpan = null,
 		onDeleteClick = null,
 		onBoundaryOpen = null,
+		runIds = null,
+		onRange = null,
+		onExtend = null,
 		onBoundaryClick = null,
 		boundaries = [],
 		locked = false,
 		editState = 'off',
 		onChooseEdit = () => {},
+		chosen = false,
+		onChoose = null,
 		onMenu = null,
 		onBoundaryMove = (_boundary: Boundary, _sample: number, _alone: boolean) => {},
 		onBoundaryDrag = (_boundary: Boundary | null, _sample: number, _alone: boolean) => {},
@@ -133,6 +138,12 @@
 		onDeleteClick?: ((interval: Interval) => void) | null;
 		/** A double click or a right click on a boundary: the page opens the interval it starts, in Properties. */
 		onBoundaryOpen?: ((boundary: { sample: number }) => void) | null;
+		/** The labels of a run (design 18, T5): marked as selected, with the one that is the selection. */
+		runIds?: string[] | null;
+		/** The Select tool is on in this lane: a drag across it takes the labels it crosses, from one sample to the other. */
+		onRange?: ((from: number, to: number) => void) | null;
+		/** The Select tool is on in this lane: a Shift+click takes the run to this label. */
+		onExtend?: ((interval: Interval) => void) | null;
 		/** The Delete tool is on in this lane: a click on a boundary asks about it, and a boundary is not dragged or nudged. */
 		onBoundaryClick?: ((boundary: Boundary) => void) | null;
 		/** The tier's boundaries that can be moved, by dragging or with the arrow keys (tiers/bounds.ts). */
@@ -147,6 +158,10 @@
 		 */
 		editState?: 'off' | 'choose' | 'editing';
 		onChooseEdit?: () => void;
+		/** View mode: this is the lane chosen to look at (design 19): drawn like the lane being edited, in the lane-focus colour. */
+		chosen?: boolean;
+		/** View mode: a click on the lane's name chooses it, or, if it is chosen, none. null: the name is not a button (Edit mode). */
+		onChoose?: (() => void) | null;
 		/** Opens the lane's commands (design 13 §7), where the page says so (Edit mode): by the ⋮ button or a right click. */
 		onMenu?: ((x: number, y: number) => void) | null;
 		/** Where a drag is now, so the page can show what goes with it; null when it has ended or been given up. */
@@ -457,34 +472,53 @@
 	// A drag across the lane makes an interval of the span (Insert); the click that ends it is not a cut.
 	let pressedAt: number | null = null;
 	let draggedAway = false;
+	let pressedFor: 'span' | 'range' = 'span'; // what the press was for, whatever the tool is when it is let go
 	let draggedTimer: ReturnType<typeof setTimeout> | undefined;
 	function pressLane(e: PointerEvent) {
 		pressedAt = null;
-		if (!onInsertSpan || !trackEl || e.button !== 0 || (e.target as Element).closest('.boundary')) return;
+		if (!(onInsertSpan || onRange) || !trackEl || e.button !== 0) return;
+		// a boundary is taken hold of, a label being typed is the field's, and step buttons are buttons
+		if ((e.target as Element).closest('.boundary, .editor, input, textarea, .steps')) return;
 		pressedAt = e.clientX;
+		draggedAway = false; // a new press: what the last drag left to swallow is not for this click
+		pressedFor = onInsertSpan ? 'span' : 'range';
 		// The release is looked for on the window: a drag that ends below the lane, above it or off the side is still a drag, and
 		// makes its interval up to where the pointer left (the lane's edge, if that is beyond it).
-		window.addEventListener('pointerup', releaseLane, { once: true });
-		window.addEventListener('pointercancel', cancelLane, { once: true });
+		window.addEventListener('pointerup', releaseLane);
+		window.addEventListener('pointercancel', cancelLane);
 	}
-	function cancelLane() {
-		pressedAt = null;
+	function stopLooking() {
 		window.removeEventListener('pointerup', releaseLane);
 		window.removeEventListener('pointercancel', cancelLane);
 	}
+	function cancelLane() {
+		pressedAt = null;
+		stopLooking();
+	}
 	function releaseLane(e: PointerEvent) {
-		window.removeEventListener('pointercancel', cancelLane);
+		stopLooking();
 		const x0 = pressedAt;
 		pressedAt = null;
-		if (x0 === null || !onInsertSpan || !trackEl || Math.abs(e.clientX - x0) <= 4) return;
+		const make = pressedFor === 'span' ? onInsertSpan : onRange;
+		if (x0 === null || !make || !trackEl || Math.abs(e.clientX - x0) <= 4) return;
 		draggedAway = true;
 		clearTimeout(draggedTimer);
 		draggedTimer = setTimeout(() => (draggedAway = false), 50);
 		const r = trackEl.getBoundingClientRect();
 		const at = (x: number) => Math.min(timeline.totalSamples, Math.max(0, xToSample(timeline, x - r.left)));
-		onInsertSpan(at(x0), at(e.clientX));
+		make(at(x0), at(e.clientX));
 	}
 	onDestroy(cancelLane);
+
+	// Select tool: a click selects; with Shift it takes the run to this label; the click that ends a drag across the lane selects nothing more.
+	function selectClick(e: MouseEvent, iv: Interval) {
+		if (draggedAway) {
+			draggedAway = false;
+			return;
+		}
+		if (e.shiftKey && e.detail !== 0 && onExtend) return onExtend(iv);
+		onSelect(iv);
+	}
 
 	function insertClick(e: MouseEvent, iv: Interval) {
 		if (!trackEl || !onInsertAt) return;
@@ -524,6 +558,7 @@
 	data-tier={name}
 	class:active
 	class:editing={editState === 'editing'}
+	class:chosen={chosen && editState === 'off'}
 	class:flush-top={flushTop}
 	class:flush-bottom={flushBottom}
 	style="height: {height}px"
@@ -548,6 +583,8 @@
 			<button type="button" class="tier-name choose" title="Edit this lane" onclick={onChooseEdit}>{name}</button>
 		{:else if editState === 'editing'}
 			<span class="tier-name"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
+		{:else if onChoose}
+			<button type="button" class="tier-name choose view-choose" aria-pressed={chosen} title={chosen ? 'Stop looking at this lane' : 'Look at this lane: its boundaries are drawn over the signal'} onclick={onChoose}>{name}</button>
 		{:else}
 			<span class="tier-name">{name}</span>
 		{/if}
@@ -585,13 +622,14 @@
 			{#if box}
 				<button
 					class="interval"
-					class:active={isActive(iv)}
+					class:active={isActive(iv) || (runIds?.includes(iv.id) ?? false)}
+					class:run={runIds?.includes(iv.id) ?? false}
 					class:clipped={box.clippedLeft}
 					class:edited={iv.edited}
 					class:empty={iv.empty !== undefined}
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
-					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : onSelect(iv))}
+					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : selectClick(e, iv))}
 					ondblclick={() => !onInsertAt && !onDeleteClick && onContext?.(iv)}
 					oncontextmenu={(e) => {
 						if (!onContext) return;
@@ -754,6 +792,21 @@
 		position: relative;
 		z-index: 1;
 	}
+	/* The lane chosen to look at in View mode: the shape of the lane being edited, in its own colour (not the edit colour). */
+	.tier.chosen {
+		outline: 2px solid var(--lane-focus);
+		outline-offset: -2px;
+		position: relative;
+		z-index: 2;
+	}
+	.tier.chosen .tier-name {
+		color: var(--lane-focus);
+		font-weight: 700;
+	}
+	.tier button.tier-name.view-choose:hover,
+	.tier button.tier-name.view-choose:focus-visible {
+		color: var(--lane-focus);
+	}
 	/* The one lane being edited: a heavier outline in the edit colour, which is the colour of what has been
 	   changed, and its name in the same. Not the accent: that marks the lane stepping goes along. */
 	.tier.editing {
@@ -914,6 +967,10 @@
 	.interval.active {
 		background: var(--accent-soft);
 		color: var(--accent-text);
+	}
+	/* A run of labels: each is selected, and a bar along the top says so as well as the colour does. */
+	.interval.run {
+		box-shadow: inset 0 3px 0 var(--accent-text);
 	}
 	/* An interval with no label, shown while editing so it can be taken hold of: a dashed outline and the word for what
 	   it is, quieter than a label. */

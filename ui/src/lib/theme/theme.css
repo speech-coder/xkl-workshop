@@ -60,6 +60,9 @@
 	--interval-end: #5f5f6b;
 	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
 	--edited: #b45309;
+	/* The lane chosen to look at in View mode, and the lines from its boundaries over the signal (design 19). Not the edit
+	   colour (amber: changed since the last save) and not the accent (the lane stepping goes along). */
+	--lane-focus: #0e7490;
 	/* The hover label of an interval: the palette turned over, a dark label on a light page and the reverse. */
 	--hover-bg: #1a1a22;
 	--hover-fg: #f4f4f8;
@@ -125,6 +128,7 @@
 		--interval-end: #c9c9d2;
 		/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
 		--edited: #fbbf24;
+		--lane-focus: #22d3ee;
 		--hover-bg: #e9e9f0;
 		--hover-fg: #16161a;
 
@@ -174,6 +178,7 @@
 	--interval-end: #c9c9d2;
 	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
 	--edited: #fbbf24;
+	--lane-focus: #22d3ee;
 	--hover-bg: #e9e9f0;
 	--hover-fg: #16161a;
 
@@ -239,6 +244,7 @@
 	--interval-end: #5e5850;
 	/* A label changed and not yet saved: a bar under it. Nothing else on the page is this colour. */
 	--edited: #9a3412;
+	--lane-focus: #0f766e;
 	--hover-bg: #3d3427;
 	--hover-fg: #f2e8d5;
 

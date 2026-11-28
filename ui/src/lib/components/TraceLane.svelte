@@ -10,6 +10,7 @@
 		rangeLabel,
 		valueAt,
 		valueToY,
+		clipToAxis,
 		type TraceLayer
 	} from '../trace/trace';
 
@@ -46,7 +47,8 @@
 		gapBelow = -Infinity,
 		decimals = 0,
 		themeKey = '',
-		note = null
+		note = null,
+		axis = null
 	}: {
 		name: string;
 		layer?: TraceLayer | null;
@@ -68,6 +70,8 @@
 		 *  otherwise not re-run. */
 		themeKey?: string;
 		note?: string | null;
+		/** A fixed y axis (F0's, design 19 §2). null fits the range of the whole layer. A value beyond it is drawn on its edge. */
+		axis?: { min: number; max: number } | null;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -75,7 +79,7 @@
 	// Over the whole layer, not the visible part (W26). A range that re-fits
 	// as you scroll makes a quiet passage look as loud as a shout, and nothing
 	// on screen says the axis moved.
-	let range = $derived(layer ? traceRange(layer.values, gapBelow) : { min: 0, max: 1 });
+	let range = $derived(axis ?? (layer ? traceRange(layer.values, gapBelow) : { min: 0, max: 1 }));
 
 	let readout = $derived.by(() => {
 		if (!layer || cursorSample === null) return null;
@@ -155,7 +159,7 @@
 			for (const segment of traceSegments(data, t, width, gapBelow)) {
 				g.beginPath();
 				segment.forEach((p, i) => {
-					const y = valueToY(p.value, min, max, height);
+					const y = valueToY(clipToAxis(p.value, min, max), min, max, height);
 					if (i === 0) g.moveTo(p.x, y);
 					else g.lineTo(p.x, y);
 				});
@@ -164,8 +168,9 @@
 				// so it needs a dot of its own or the lane loses it.
 				if (segment.length === 1) {
 					const p = segment[0];
-					g.moveTo(p.x, valueToY(p.value, min, max, height));
-					g.arc(p.x, valueToY(p.value, min, max, height), 1.2, 0, Math.PI * 2);
+					const y = valueToY(clipToAxis(p.value, min, max), min, max, height);
+					g.moveTo(p.x, y);
+					g.arc(p.x, y, 1.2, 0, Math.PI * 2);
 					g.fillStyle = ink;
 					g.fill();
 				}

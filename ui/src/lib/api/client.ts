@@ -469,7 +469,10 @@ export async function createAnnotation(item: string, req: NewAnnotation): Promis
 export interface UserSettings {
 	autosave: { enabled: boolean; seconds: number };
 	/** 0 is not chosen: the shell's automatic zoom, the page's own font size. */
-	ui?: { zoom: number; font_size: number; /** Which tracks a new view shows; absent (an older server) is all of them. */ tracks?: string[] };
+	ui?: { zoom: number; font_size: number; /** Which tracks a new view shows; absent (an older server) is all of them. */ tracks?: string[];
+		/** design 19: the F0 lane. Absent (an older server) is the defaults. */
+		annotation?: { boundary_lines?: { enabled: boolean; alpha: number; alpha_near: number; min_spacing_px: number; thickness_px: number }; f0?: { height_factor: number; max_height_factor: number; range: 'auto' | 'low' | 'mid' | 'high' | [number, number]; floor_hz: number; ceiling_hz: number } };
+	};
 }
 
 /** The preferences, or null when the server cannot say (an older server, or none: the defaults then). */
