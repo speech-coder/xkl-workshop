@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bareReason, canMakeAnother, toolbarShown } from './bare';
+import { bareReason, canMakeAnother, newAnnotationButton, toolbarShown } from './bare';
 
 const ok = { selected: true, loaded: true, failed: false, sets: 1, lanes: 3 };
 
@@ -16,6 +16,14 @@ describe('bareReason', () => {
 	});
 });
 
+describe('newAnnotationButton', () => {
+	it('is on, or dimmed with the reason: a save under way first, then the open form', () => {
+		expect(newAnnotationButton({ saving: false, open: false })).toEqual({ off: false, title: 'Make another annotation of this recording from a schema' });
+		expect(newAnnotationButton({ saving: true, open: false })).toEqual({ off: true, title: 'Wait: the edits are being saved' });
+		expect(newAnnotationButton({ saving: true, open: true }).title).toBe('Wait: the edits are being saved');
+		expect(newAnnotationButton({ saving: false, open: true })).toEqual({ off: true, title: 'The form that makes another annotation is open' });
+	});
+});
 describe('toolbarShown and canMakeAnother', () => {
 	it('shows the toolbar over lanes, and over none only when an annotation can be made', () => {
 		expect(toolbarShown({ lanes: 2, bare: null, canCreate: false })).toBe(true);

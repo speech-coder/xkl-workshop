@@ -144,3 +144,53 @@ describe('the lane chosen to look at (design 19, §1.2)', () => {
 		expect(view.steppingTier).toBe(stepping);
 	});
 });
+
+describe('what the chosen lane has under the pointer over the signal (design 19, §3.2)', () => {
+	// the timeline is 160 samples per pixel (1000 px over 10 s): x is the time in pixels
+	const at = (seconds: number) => (view.signalPointer = { x: (seconds * RATE) / view.timeline.samplesPerPixel, clientX: 10, clientY: 10 });
+
+	it('is nothing with no lane chosen, however the pointer sits', () => {
+		at(1.5);
+		expect(view.tipItem).toBeNull();
+	});
+
+	it('is the interval of the chosen lane at the time, and the one that starts there on a shared boundary', () => {
+		view.toggleViewLane(1);
+		at(2);
+		expect(view.tipItem).toMatchObject({ kind: 'interval', label: 'b', start: 1 * RATE, end: 3 * RATE });
+		at(3);
+		expect(view.tipItem).toMatchObject({ label: 'c' });
+	});
+
+	it('follows the chosen lane, not the lane the pointer is over', () => {
+		view.toggleViewLane(2);
+		at(2.5);
+		expect(view.tipItem).toMatchObject({ label: 'y' });
+	});
+
+	it('is a landmark within the hit area of a landmark lane, and nothing outside it', () => {
+		view.toggleViewLane(3);
+		at(0.5);
+		expect(view.tipItem).toMatchObject({ kind: 'landmark', label: 'p' });
+		at(2);
+		expect(view.tipItem).toBeNull();
+	});
+
+	it('is nothing once the pointer has left the signal', () => {
+		view.toggleViewLane(1);
+		at(2);
+		expect(view.tipItem).not.toBeNull();
+		view.onSignalLeave();
+		expect(view.tipItem).toBeNull();
+	});
+
+	it('follows the timeline: a zoom under a still pointer puts another time under it', () => {
+		view.toggleViewLane(1);
+		at(2); // x = 125 px: 2 s at 160 samples per pixel
+		expect(view.tipItem).toMatchObject({ label: 'b' });
+		// the same 125 px, but the view now starts at 5 s
+		view.timeline = { ...view.timeline, viewStartSample: 5 * RATE };
+		flushSync();
+		expect(view.tipItem).toMatchObject({ label: 'c' });
+	});
+});

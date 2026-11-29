@@ -28,11 +28,11 @@ reasoning is recorded.
   either direction. (The editing tools' keys, `z`, and the run's keys are in the *Tools for editing* item below, and in the same list.)
 - **Tracks you can choose** (W96, design 15): a Show menu in the header shows or hides the spectrogram, F0, energy,
   annotations, formants, spectral slice and detail tracks (the waveform is always there); a hidden track asks the
-  service for nothing; `ui.tracks` in the settings file is the default. The F0 lane sits under the spectrogram, twice the energy lane's height, with an axis fitted to the whole recording (W119, design 19; `ui.annotation.f0` in the settings file). A lane can be **chosen** (its name, or `y`/`Y`): its boundaries are drawn as thin lines over the signal tracks (W120, `ui.annotation.boundary_lines`). The page's buttons and menus share
+  service for nothing; `ui.tracks` in the settings file is the default. The F0 lane sits under the spectrogram, twice the energy lane's height, with an axis fitted to the whole recording (W119, design 19; `ui.annotation.f0` in the settings file). A lane can be **chosen** (its name, or `y`/`Y`): its boundaries are drawn as thin lines over the signal tracks (W120, `ui.annotation.boundary_lines`). The hover label gives the interval's length (W121), and over the signal the chosen lane's item under the pointer is shown in a tip with its span shaded. The page's buttons and menus share
   `ui/src/lib/theme/controls.css`.
 - **Several views on one page** (W104, design 15 WS1): *Add view* opens another card on the recording (up to 8, in a grid of Auto or 1 to 4 columns, in memory only); the keyboard acts on the active card; an annotation is edited in one card at a time; Ctrl+S saves the active card, the close question counts all. `AppContext` holds what the cards share; the top bar (`AppBar`, W105) has Add view, the keys list, Print, Export (a CSV of what the views show, W107), Columns and the theme; up to 12 views.
 - **The Edit/View toolbar** (W97, design 16): a command bar over a status strip, `EditToolbar.svelte`; tools that cannot act
-  are dimmed with their reason; the items outside their parent lane are a chip that opens a list.
+  are dimmed with their reason; one Checks button (outside their parent lane, nesting, setup notices) opens a panel with a section for each.
 - **Tools for editing** (W118, design 18): the Edit toolbar has one tool at a time, **Select** (default), **Insert** and **Delete** (Alt+S, Alt+I, Alt+D),
   and the tool says what a click in the lane being edited does. A double or right click on an item opens Properties, the one editor;
   Insert's drag makes an interval; in Select a **run of labels** (Shift+click, a drag, Shift+arrows) can be played (`p`), merged

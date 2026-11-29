@@ -129,14 +129,35 @@ describe('TierLane hover label', () => {
 		flushSync();
 	};
 
+	it('says how long the interval is, beside its label (design 19, §3.1)', () => {
+		const [a, b] = lane(zoomed, ivs);
+		enter(a);
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('63 ms');
+		leave(a);
+		enter(b);
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('63 ms');
+	});
+
+	it('has a space between the label and the length, so the text reads whole', () => {
+		const [a] = lane(zoomed, ivs);
+		enter(a);
+		expect(tip()!.textContent).toBe('dark\u00a063 ms');
+	});
+
+	it('writes the length in the unit it is told to', () => {
+		const [a] = lane(zoomed, ivs, { durationUnit: 's' });
+		enter(a);
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('0.06 s');
+	});
+
 	it('shows the whole label in a layer of its own when the pointer is over an interval', () => {
 		const [a, b] = lane(zoomed, ivs);
 		expect(tip()).toBeNull();
 		enter(b);
-		expect(tip()!.textContent?.trim()).toBe('suit in greasy wash water');
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('suit in greasy wash water');
 		expect(tip()!.getAttribute('role')).toBe('tooltip');
 		enter(a);
-		expect(tip()!.textContent?.trim()).toBe('dark');
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
 	});
 
 	it('is gone when the pointer leaves', () => {
@@ -151,7 +172,7 @@ describe('TierLane hover label', () => {
 		const [a] = lane(zoomed, ivs);
 		a.dispatchEvent(new FocusEvent('focus'));
 		flushSync();
-		expect(tip()!.textContent?.trim()).toBe('dark');
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
 		a.dispatchEvent(new FocusEvent('blur'));
 		flushSync();
 		expect(tip()).toBeNull();
@@ -189,7 +210,7 @@ describe('TierLane hover label', () => {
 		a.dispatchEvent(new FocusEvent('focus'));
 		enter(a);
 		leave(a);
-		expect(tip()!.textContent?.trim()).toBe('dark');
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
 		a.dispatchEvent(new FocusEvent('blur'));
 		flushSync();
 		expect(tip()).toBeNull();
@@ -220,7 +241,7 @@ describe('TierLane hover label', () => {
 		enter(a);
 		document.body.dispatchEvent(new Event('scroll'));
 		flushSync();
-		expect(tip()!.textContent?.trim()).toBe('dark');
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
 	});
 
 	it('is border-box, so its padding counts inside the viewport cap', () => {
@@ -878,7 +899,7 @@ describe('TierLane intervals with no label', () => {
 		const [, g] = lane(view, ivs);
 		g.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
 		flushSync();
-		expect(document.querySelector('.hover-label')?.textContent?.trim()).toBe('(silence)');
+		expect(document.querySelector('.hover-text')?.textContent?.trim()).toBe('(silence)');
 	});
 });
 

@@ -4,6 +4,7 @@
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
 	import { placeLabel, type Placement } from '../tiers/hoverplace';
+	import { formatDuration, type DurationUnit } from '../tiers/duration';
 	import { intervalLabelProblem } from '../tiers/edits';
 	import { emptyName } from '../tiers/empty';
 	import { dragSample, nudgeSample, type Room } from '../tiers/bounds';
@@ -91,6 +92,7 @@
 		editState = 'off',
 		onChooseEdit = () => {},
 		chosen = false,
+		durationUnit = 'auto',
 		onChoose = null,
 		onMenu = null,
 		onBoundaryMove = (_boundary: Boundary, _sample: number, _alone: boolean) => {},
@@ -160,6 +162,8 @@
 		onChooseEdit?: () => void;
 		/** View mode: this is the lane chosen to look at (design 19): drawn like the lane being edited, in the lane-focus colour. */
 		chosen?: boolean;
+		/** The unit of the length in the hover label (design 19, §3.1). */
+		durationUnit?: DurationUnit;
 		/** View mode: a click on the lane's name chooses it, or, if it is chosen, none. null: the name is not a button (Edit mode). */
 		onChoose?: (() => void) | null;
 		/** Opens the lane's commands (design 13 §7), where the page says so (Edit mode): by the ⋮ button or a right click. */
@@ -196,7 +200,13 @@
 	// The label under the pointer, shown whole in a layer of its own: a label wider than its interval is
 	// cut to the interval's box, and this is where the rest can be read. Not on a click: on hover and focus.
 	type Box = { left: number; top: number; right: number; bottom: number };
-	let hover = $state<{ text: string; anchor: Box; track: Box } | null>(null);
+	let hover = $state<{ id: string; text: string; anchor: Box; track: Box } | null>(null);
+	// Read from the interval as it is NOW, by its id: a boundary moved or undone under a still pointer changes the length.
+	let hoverDuration = $derived.by(() => {
+		const id = hover?.id;
+		const iv = id === undefined ? undefined : intervals.find((x) => x.id === id);
+		return iv ? formatDuration(iv.end_sample - iv.start_sample, timeline.sampleRate, durationUnit) : '';
+	});
 	let tip = $state<HTMLDivElement | null>(null);
 	let placed = $state<Placement | null>(null);
 
@@ -206,6 +216,7 @@
 		// the part of the interval that is in the lane: one wider than the lane is cut to it
 		hover = {
 			text: iv.empty !== undefined ? emptyName(iv.empty) : iv.label,
+			id: iv.id,
 			anchor: { left: Math.max(b.left, lane.left), right: Math.min(b.right, lane.right), top: b.top, bottom: b.bottom },
 			track: { left: lane.left, right: lane.right, top: lane.top, bottom: lane.bottom }
 		};
@@ -724,7 +735,7 @@
 				role="tooltip"
 				style="left: {placed?.left ?? 0}px; top: {placed?.top ?? 0}px; max-width: {hover.track.right - hover.track.left}px; visibility: {placed ? 'visible' : 'hidden'}"
 			>
-				{hover.text}
+				<span class="hover-text">{hover.text}</span>{#if hoverDuration}&nbsp;<span class="hover-duration">{hoverDuration}</span>{/if}
 			</div>
 		{/if}
 		{#if cursorX !== null}
@@ -917,6 +928,13 @@
 		overflow-wrap: anywhere;
 		box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
 		pointer-events: none;
+	}
+	/* The length, set apart from the label and quieter. */
+	.hover-duration {
+		margin-left: 0.3em;
+		opacity: 0.75;
+		font-size: 0.8em;
+		font-variant-numeric: tabular-nums;
 	}
 	/* Its own left boundary is off screen: no rule at the lane's edge to look like a boundary. */
 	.interval.clipped {

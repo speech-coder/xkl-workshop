@@ -6,7 +6,7 @@
 	import NewAnnotation from './NewAnnotation.svelte';
 	import AnnotateDialog from './AnnotateDialog.svelte';
 	import PropertiesDialog from './PropertiesDialog.svelte';
-	import { bareReason, canMakeAnother, toolbarShown } from '../tiers/bare';
+	import { bareReason, canMakeAnother, newAnnotationButton, toolbarShown } from '../tiers/bare';
 	import LaneMenu from './LaneMenu.svelte';
 	import LaneDialog from './LaneDialog.svelte';
 	import { deleteLaneQuestion, renameLaneQuestion, rulesNaming, suggestions as laneSuggestions } from '../tiers/lanes';
@@ -16,7 +16,11 @@
 	import TraceLane from './TraceLane.svelte';
 	import { F0_LANE_DEFAULTS, type F0Lane } from '../trace/f0lane';
 	import { f0Axis } from '../trace/trace';
+	import { trackOffset } from '../tiers/trackoffset';
 	import BoundaryLines from './BoundaryLines.svelte';
+	import SignalTip from './SignalTip.svelte';
+	import { HOVER_DEFAULTS, type HoverSetting } from '../tiers/hoverplace';
+	import type { DurationUnit } from '../tiers/duration';
 	import { BOUNDARY_LINES_DEFAULTS, type BoundaryLinesSetting } from '../tiers/focuslines';
 	import DetailLane from './DetailLane.svelte';
 	import TracksMenu from './TracksMenu.svelte';
@@ -81,7 +85,9 @@
 		onActivate = () => {},
 		onClose = () => {},
 		f0Lane = F0_LANE_DEFAULTS,
-		boundaryLines = BOUNDARY_LINES_DEFAULTS
+		boundaryLines = BOUNDARY_LINES_DEFAULTS,
+		durationUnit = 'auto',
+		hover = HOVER_DEFAULTS
 	}: {
 		view: ViewController;
 		/** This is the card the keyboard acts on (drawn with a line round it, when there is more than one). */
@@ -95,17 +101,43 @@
 		f0Lane?: F0Lane;
 		/** The lines from the chosen lane's boundaries over the signal (design 19, §1). */
 		boundaryLines?: BoundaryLinesSetting;
+		/** The unit of an interval's length in the hover label (design 19, §3.1). */
+		durationUnit?: DurationUnit;
+		/** The tip over the signal and the shade of its span (design 19, §3.2). */
+		hover?: HoverSetting;
 	} = $props();
 
 	// An annotation area with nothing to edit still has its toolbar, and offers making an annotation.
 	let laneCount = $derived(view.labelTiers.length + view.pointTiers.length);
 	let bare = $derived(bareReason({ selected: !!view.selected, loaded: view.tiersLoaded, failed: !!view.tiersError, sets: view.tierSets.length, lanes: laneCount }));
+	let newButton = $derived(newAnnotationButton({ saving: view.saving, open: view.newOpen }));
 	let another = $derived(canMakeAnother({ canCreate: view.canCreate, sets: view.tierSets.length, readOnly: view.setReadOnly }));
 
 	// The card measures its own width, at the boundary: a card narrower than a window reflows by its own width, not the window's. (Not a
 	// container query: that makes the card the containing block of everything fixed inside it, the label popup among them.)
 	// an edit ends a run: its record and the region it made go (the controller cannot see edits happen, it sees them here)
 	$effect(() => view.dropStaleRun());
+	// Where the tracks begin inside the signal stack, measured: a lane's name column is its flex-basis plus padding and
+	// borders, so it is not GUTTER_PX. The overlays (boundary lines, the span shade) are placed from this, so that they
+	// fall on the tracks' own pixels. Re-measured whenever the stack or the track is resized.
+	let stackEl = $state<HTMLElement>();
+	let trackLeft = $state(view.GUTTER_PX);
+	$effect(() => {
+		if (!stackEl) return;
+		const el = stackEl;
+		const measure = () => {
+			const left = trackOffset(el);
+			if (left !== null && Math.abs(left - trackLeft) > 0.01) trackLeft = left;
+		};
+		measure();
+		// A font size, a zoom, a theme or a card shown again moves the tracks without changing the lane width.
+		if (typeof ResizeObserver === 'undefined') return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		const track = el.querySelector('[data-signal]');
+		if (track) ro.observe(track);
+		return () => ro.disconnect();
+	});
 	let width = $state(0);
 	/** Not the card the keyboard acts on, and not alone on the page. */
 	let inactive = $derived(!active && !solo);
@@ -136,6 +168,19 @@
 			{view.timeline.samplesPerPixel.toFixed(1)} samples/px
 		</span>
 		<TracksMenu shown={view.shown} bind:open={view.tracksMenuOpen} onToggle={(t) => view.setShown(toggleTrack(view.shown, t))} onPreset={(tracks) => view.setShown(new Set(tracks))} />
+		{#if another && view.selected}
+			<!-- Making another annotation is about the recording, not about a lane, so it is here and not among the lane's tools -->
+			<button
+				type="button"
+				class="xk-button xk-small new"
+				aria-label="New annotation"
+				aria-disabled={newButton.off ? 'true' : undefined}
+				title={newButton.title}
+				onclick={() => !newButton.off && (view.newOpen = true)}
+			>
+				+ New annotation…
+			</button>
+		{/if}
 		{#if !solo}
 			<button class="xk-button xk-small close-view" type="button" aria-label="Close this view" title="Close this view" onclick={onClose}>×</button>
 		{/if}
@@ -185,7 +230,7 @@
 		>
 			<div class="lanes">
 				<!-- The signal tracks are one stack, so that the lines from the chosen lane's boundaries are one layer over all of them. -->
-				<div class="signal-stack">
+				<div class="signal-stack" bind:this={stackEl} onpointermove={view.onSignalMove} onpointerleave={view.onSignalLeave} role="presentation">
 						<WaveformLane
 						bind:this={view.waveform}
 						audioUrl={audioUrl(view.selected)}
@@ -273,9 +318,19 @@
 						samples={view.shown.has('annotations') ? view.chosenSamples : []}
 						timeline={view.timeline}
 						width={view.laneWidth}
-						gutter="{view.GUTTER_PX}px"
+						gutter="{trackLeft}px"
 						nearSample={view.cursorSample}
 						setting={boundaryLines}
+					/>
+					<SignalTip
+						item={view.shown.has('annotations') && !inactive ? view.tipItem : null}
+						pointer={view.signalPointer}
+						timeline={view.timeline}
+						width={view.laneWidth}
+						gutter="{trackLeft}px"
+						{durationUnit}
+						tip={hover.overSignal}
+						shade={hover.shadeSpan}
 					/>
 				</div>
 
@@ -304,8 +359,6 @@
 							laneName={view.editMode && view.editLane !== null ? (view.laneName(view.editLane) ?? null) : null}
 							runSize={view.selectedRun?.intervals.length ?? 0}
 							findOpen={view.searchOpen}
-							newAnnotation={another ? { open: view.newOpen } : null}
-							onNew={() => (view.newOpen = true)}
 							nestingOpen={view.nestingOpen}
 							nestingPairs={view.nestingPairs}
 							nestingCount={view.nestingIssues.length}
@@ -406,6 +459,7 @@
 									locked={view.saving || view.editingId !== null}
 									editState={!view.editMode ? 'off' : view.editLane === tier.item ? 'editing' : 'choose'}
 									chosen={view.chosenLane === tier.item}
+									durationUnit={durationUnit}
 									onChoose={view.editMode ? null : () => view.toggleViewLane(tier.item)}
 									onChooseEdit={() => view.chooseEditLane(tier.item)}
 									onBoundaryMove={(bd, sample, alone) => view.moveTierBoundary(tier.item, bd.bound, sample, alone)}

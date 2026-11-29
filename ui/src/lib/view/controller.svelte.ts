@@ -1,4 +1,6 @@
 import { untrack } from 'svelte';
+import { intervalAt, landmarkAt, type TipItem } from '$lib/tiers/pointertip';
+import { NEAR_PX } from '$lib/tiers/focuslines';
 import type { AppContext, CardLike } from './app.svelte';
 import type WaveformLane from '$lib/components/WaveformLane.svelte';
 import type { Boundary } from '$lib/components/TierLane.svelte';
@@ -525,6 +527,68 @@ export class ViewController implements CardLike {
 		}
 		this.setViewLane(null);
 	};
+
+	/**
+	 * Where the pointer is while it is over a signal track (the waveform, the spectrogram, F0, energy): its distance from the
+	 * track's left edge, and its place in the window; null anywhere else (design 19, §3.2). The TIME under it is worked out
+	 * from the timeline as it is now (`signalSample`), not when the pointer last moved: a zoom or a pan under a still pointer
+	 * puts another time under it. Mouse and pen only: a finger has no hover.
+	 */
+	signalPointer = $state<{ x: number; clientX: number; clientY: number } | null>(null);
+	/** The same, as the one number the tip depends on, so that moving the pointer a pixel inside one sample does not redo the lookup. */
+	private signalX = $derived(this.signalPointer?.x ?? null);
+	signalSample = $derived(this.signalX === null ? null : xToSample(this.timeline, this.signalX));
+
+	onSignalMove = (event: PointerEvent) => {
+		const track = event.pointerType === 'touch' ? null : (event.target as Element | null)?.closest?.('[data-signal]');
+		if (!track) {
+			if (this.signalPointer) this.signalPointer = null;
+			return;
+		}
+		const rect = track.getBoundingClientRect();
+		const x = event.clientX - rect.left;
+		if (x < 0 || x > rect.width) {
+			if (this.signalPointer) this.signalPointer = null;
+			return;
+		}
+		this.signalPointer = { x, clientX: event.clientX, clientY: event.clientY };
+	};
+
+	onSignalLeave = () => {
+		this.signalPointer = null;
+	};
+
+	/** The chosen landmark lane's landmarks in samples and in order, for the lookup under the pointer. */
+	private chosenLandmarks = $derived.by(() => {
+		const rate = this.timeline.sampleRate;
+		const lane = this.pointTiers.find((t) => t.item === this.chosenLane);
+		if (!lane || !rate) return [];
+		return lane.points.map((p) => ({ sample: Math.round(p.t_s * rate), label: p.text })).sort((a, b) => a.sample - b.sample);
+	});
+
+	/** The chosen lane's intervals in time order: the lane being edited draws its unlabelled ones after the labelled, out of order. */
+	private chosenIntervals = $derived.by(() => {
+		const tier = this.labelTiers.find((t) => t.item === this.chosenLane);
+		return tier ? [...this.shownIntervals(tier)].sort((a, b) => a.start_sample - b.start_sample) : null;
+	});
+
+	private lastTip: TipItem | null = null;
+	/**
+	 * What the chosen lane has at the time under the pointer (tiers/pointertip.ts); null with no lane chosen or nothing there.
+	 * The same object again while the item is the same, so that what draws it does not redo its work as the pointer moves.
+	 */
+	tipItem = $derived.by((): TipItem | null => {
+		const sample = this.signalSample;
+		let found: TipItem | null = null;
+		if (sample !== null && this.chosenLane !== null) {
+			const intervals = this.chosenIntervals;
+			found = intervals ? intervalAt(intervals, sample) : landmarkAt(this.chosenLandmarks, sample, NEAR_PX * this.timeline.samplesPerPixel);
+		}
+		const last = this.lastTip;
+		if (found && last && found.kind === last.kind && JSON.stringify(found) === JSON.stringify(last)) return last;
+		this.lastTip = found;
+		return found;
+	});
 
 	/** Where the chosen lane's boundaries are, in samples and in order: the lines drawn over the signal tracks (tiers/focuslines.ts). */
 	chosenSamples = $derived.by((): number[] => {

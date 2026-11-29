@@ -254,3 +254,35 @@ func TestTheBoundaryLinesDefaultsKeysAndBadValues(t *testing.T) {
 		}
 	}
 }
+
+func TestTheHoverDurationUnit(t *testing.T) {
+	if Defaults().UI.Annotation.Hover.DurationUnit != "auto" {
+		t.Fatal("default")
+	}
+	for _, ok := range []string{"auto", "ms", "s"} {
+		s, err := Parse([]byte("ui:\n  annotation:\n    hover:\n      duration_unit: "+ok+"\n"), "c.yaml")
+		if err != nil || s.UI.Annotation.Hover.DurationUnit != ok {
+			t.Errorf("%s: %+v %v", ok, s, err)
+		}
+	}
+	for _, bad := range []string{"minutes", `""`, "MS", "Auto"} {
+		s, err := Parse([]byte("ui:\n  annotation:\n    hover:\n      duration_unit: "+bad+"\n"), "c.yaml")
+		if err == nil || !strings.Contains(err.Error(), "duration_unit") {
+			t.Errorf("%s: %v", bad, err)
+		}
+		if !reflect.DeepEqual(s, Defaults()) {
+			t.Errorf("%s: the defaults come back with the error, got %+v", bad, s)
+		}
+	}
+}
+
+func TestTheHoverTipOverTheSignalIsOnAndCanBeTurnedOff(t *testing.T) {
+	h := Defaults().UI.Annotation.Hover
+	if !h.OverSignal || !h.ShadeSpan {
+		t.Fatalf("%+v", h)
+	}
+	s, err := Parse([]byte("ui:\n  annotation:\n    hover:\n      over_signal: false\n"), "c.yaml")
+	if err != nil || s.UI.Annotation.Hover.OverSignal || !s.UI.Annotation.Hover.ShadeSpan || s.UI.Annotation.Hover.DurationUnit != "auto" {
+		t.Fatalf("%+v %v", s.UI.Annotation.Hover, err)
+	}
+}

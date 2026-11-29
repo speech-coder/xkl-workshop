@@ -74,6 +74,25 @@ type UI struct {
 type Annotation struct {
 	F0            F0            `yaml:"f0" json:"f0"`
 	BoundaryLines BoundaryLines `yaml:"boundary_lines" json:"boundary_lines"`
+	Hover         Hover         `yaml:"hover" json:"hover"`
+}
+
+// Hover is the label that shows under the pointer (design 19, §3). DurationUnit is how an interval's length is
+// written in it: "auto" (milliseconds, then seconds from 1000 ms), "ms" or "s".
+type Hover struct {
+	DurationUnit string `yaml:"duration_unit" json:"duration_unit"`
+	// OverSignal shows the item of the chosen lane under the pointer in a tip while the pointer is over a signal track (the
+	// waveform, spectrogram, F0 or energy); ShadeSpan shades its span over them.
+	OverSignal bool `yaml:"over_signal" json:"over_signal"`
+	ShadeSpan  bool `yaml:"shade_span" json:"shade_span"`
+}
+
+func (h Hover) validate() error {
+	switch h.DurationUnit {
+	case "auto", "ms", "s":
+		return nil
+	}
+	return fmt.Errorf("ui.annotation.hover.duration_unit is %q: use auto, ms or s", h.DurationUnit)
 }
 
 // BoundaryLines is the thin line drawn from each boundary of the chosen lane over the signal tracks (design 19, §1).
@@ -188,6 +207,7 @@ func Defaults() Settings {
 	return Settings{Autosave: Autosave{Seconds: DefaultAutosaveSeconds}, UI: UI{Tracks: slices.Clone(Tracks), Annotation: Annotation{F0: F0{
 		HeightFactor: DefaultF0HeightFactor, MaxHeightFactor: DefaultF0MaxHeightFactor, Range: F0Range{Preset: "auto"},
 		FloorHz: DefaultF0FloorHz, CeilingHz: DefaultF0CeilingHz},
+		Hover:         Hover{DurationUnit: "auto", OverSignal: true, ShadeSpan: true},
 		BoundaryLines: BoundaryLines{Enabled: true, Alpha: 0.45, AlphaNear: 0.8, MinSpacingPx: 4, ThicknessPx: 1}}}}
 }
 
@@ -245,6 +265,9 @@ func (s Settings) validate() error {
 		return err
 	}
 	if err := s.UI.Annotation.BoundaryLines.validate(); err != nil {
+		return err
+	}
+	if err := s.UI.Annotation.Hover.validate(); err != nil {
 		return err
 	}
 	for _, name := range s.UI.Tracks {

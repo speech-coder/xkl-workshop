@@ -269,6 +269,8 @@
 				solo={cards.length === 1}
 				f0Lane={app.f0Lane}
 				boundaryLines={app.boundaryLines}
+				durationUnit={app.durationUnit}
+				hover={app.hover}
 				onActivate={() => (activeIndex = i)}
 				onClose={() => closeView(card)}
 			/>

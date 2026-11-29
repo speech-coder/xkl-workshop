@@ -7,7 +7,7 @@
 	/**
 	 * The command bar and the status strip over the annotation lanes (design 16): what you can do, and what is true.
 	 *
-	 * Row 1 is controls only: the View | Edit switch, the tools grouped by what they do (shown in Edit mode), Find, Nesting and
+	 * Row 1 is controls only: the View | Edit switch, the tools grouped by what they do (shown in Edit mode), Find, Checks and
 	 * Save. Row 2 is state: the lane being edited, whether there is anything unsaved, the last thing that happened, and the checks
 	 * that have something to say. It decides nothing and holds no editing state: it draws what it is given and says what was
 	 * clicked, as the lanes do (W17: everything arrives through `$props()`, nothing from SvelteKit). What it does own is its
@@ -33,7 +33,6 @@
 		laneName = null,
 		runSize = 0,
 		findOpen = false,
-		newAnnotation = null,
 		nestingOpen = false,
 		nestingPairs = 0,
 		nestingCount = 0,
@@ -51,7 +50,6 @@
 		onCopy = () => {},
 		onPaste = () => {},
 		onFind = () => {},
-		onNew = () => {},
 		onNesting = () => {},
 		onSave = () => {},
 		onGoTo = (_: number) => {}
@@ -79,10 +77,8 @@
 		/** How many labels are selected as a run (design 18, T5): said beside the tool. */
 		runSize?: number;
 		findOpen?: boolean;
-		/** Making another annotation of this recording: null when it cannot be done here (the recording has none yet, or the corpus is read-only), else whether the form is open now. */
-		newAnnotation?: { open: boolean } | null;
 		nestingOpen?: boolean;
-		/** How many pairs of nested lanes there are: none, and there is no Nesting button. */
+		/** How many pairs of nested lanes there are: none, and Checks has no nesting row (and is there only if something else needs saying). */
 		nestingPairs?: number;
 		/** How many disagreements those pairs have now. */
 		nestingCount?: number;
@@ -103,8 +99,6 @@
 		onCopy?: () => void;
 		onPaste?: () => void;
 		onFind?: () => void;
-		/** Open the form that makes another annotation of the recording. */
-		onNew?: () => void;
 		onNesting?: () => void;
 		onSave?: () => void;
 		/** Choose the n-th of `outside`: the page goes to it. */
@@ -119,15 +113,19 @@
 	const WAIT_SAVING = 'Wait: the edits are being saved';
 	const MAX_LISTED = 8;
 
-	let open = $state<'checks' | 'more' | null>(null);
+	let open = $state<'checks' | 'selection' | null>(null);
 	// A popup whose button has gone (Edit left, or the last item outside its lane put right) is closed: nothing else would, and the page
 	// leaves its own keys alone while one is open.
 	$effect(() => {
-		if ((open === 'more' && !editMode) || (open === 'checks' && outside.length === 0)) open = null;
+		if ((open === 'selection' && !editMode) || (open === 'checks' && !showChecks)) open = null;
 	});
 	$effect(() => {
 		const now = open !== null;
 		if (popupOpen !== now) popupOpen = now;
+	});
+	// A toolbar that goes away with a popup open (the lanes went, the recording changed) must not leave the page's keys waiting for it.
+	$effect(() => () => {
+		popupOpen = false;
 	});
 	let root = $state<HTMLElement | null>(null);
 
@@ -144,9 +142,12 @@
 	let showSave = $derived(editMode || dirty || saving || failed);
 	let editOff = $derived(saving || bare !== null || (!editMode && readOnly !== ''));
 	let editWhy = $derived(bare !== null ? `${bare}: make one with New annotation` : editMode ? 'Back to viewing: nothing can be changed by accident' : readOnly ? `This annotation cannot be edited: ${readOnly}` : 'Edit the labels and boundaries of one lane');
-	// Making another annotation waits while a save is under way, like every command that changes the annotations: it switches to the new one.
-	let newOff = $derived(saving || !!newAnnotation?.open);
 	let setup = $derived(unreadable.length > 0 || !!settingsError);
+	// How many setup notices there are, and what the Checks button counts: everything it has to say, in one number
+	let setupCount = $derived((settingsError ? 1 : 0) + (unreadable.length > 0 ? 1 : 0));
+	let problems = $derived(outside.length + nestingCount + setupCount);
+	// Checks is there when there is anything to say, and whenever the schema has nested lanes (its stepper, F8, is reached from it)
+	let showChecks = $derived(problems > 0 || nestingPairs > 0);
 
 	function run(enabled: boolean, f: () => void) {
 		if (enabled) f();
@@ -169,12 +170,12 @@
 	}
 	$effect(() => {
 		// after anything that adds or takes away a control
-		void [editMode, showSave, nestingPairs, saving, dirty, failed, open, !!newAnnotation];
+		void [editMode, showSave, nestingPairs, showChecks, saving, dirty, failed, open];
 		queueMicrotask(() => rove());
 	});
-	// A control that is hidden when the bar narrows (the clipboard group folds into the menu) may be the one that had the Tab stop.
+	// A control that is hidden when the bar narrows may be the one that had the Tab stop.
 	function resized() {
-		if (open === 'more') open = null; // the menu's button is gone, or has come back, and the menu goes with it
+		if (open === 'selection') open = null; // the menu is placed from its button, which may have moved
 		queueMicrotask(() => rove());
 	}
 	// A button pressed with the mouse does not keep the keyboard: the arrows then move the page's window and cursor, as they do before the
@@ -207,12 +208,16 @@
 	}
 	// Opening a popup puts the keyboard in it.
 	$effect(() => {
-		if (open) queueMicrotask(() => root?.querySelector<HTMLElement>(`[data-popup-body="${open}"] button`)?.focus());
+		// the first control in it, or the panel itself when it has none (setup notices only), so that Escape still reaches the toolbar
+		if (open) queueMicrotask(() => {
+			const body = root?.querySelector<HTMLElement>(`[data-popup-body="${open}"]`);
+			(body?.querySelector<HTMLElement>('button') ?? body)?.focus();
+		});
 	});
 	function menuKey(e: KeyboardEvent) {
 		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
 		e.preventDefault();
-		const items = Array.from(root?.querySelectorAll<HTMLElement>('[data-popup-body="more"] button') ?? []);
+		const items = Array.from(root?.querySelectorAll<HTMLElement>('[data-popup-body="selection"] button') ?? []);
 		const at = items.indexOf(document.activeElement as HTMLElement);
 		items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
 	}
@@ -286,36 +291,27 @@
 					{/each}
 				</span>
 			{/if}
-			<span class="group" role="group" aria-label="Create">
-				{@render tool('merge', 'merge', 'Merge', on(tools.merge), why(tools.merge), onMerge)}
-				{@render tool('label', 'tag', 'Label', on(tools.label), why(tools.label), onLabel)}
-			</span>
-			<span class="group wide" role="group" aria-label="Clipboard">
-				{@render tool('cut', 'cut', 'Cut', on(tools.cut), why(tools.cut), onCut)}
-				{@render tool('copy', 'copy', 'Copy', on(tools.copy, false), why(tools.copy, false), onCopy)}
-				{@render tool('paste', 'paste', 'Paste', on(tools.paste), why(tools.paste), onPaste)}
-			</span>
-			<span class="more" role="group" aria-label="More">
+			<span class="more" role="group" aria-label="Selection">
 				<button
 					type="button"
-					class="xk-button tbtn"
-					data-popup="more"
-					aria-label="More commands"
+					class="xk-button tbtn selection"
+					data-popup="selection"
 					aria-haspopup="menu"
-					aria-expanded={open === 'more'}
-					title="Cut, copy and paste"
-					onclick={() => (open = open === 'more' ? null : 'more')}
+					aria-expanded={open === 'selection'}
+					title="What to do with the selection: merge, label, cut, copy, paste"
+					onclick={() => (open = open === 'selection' ? null : 'selection')}
 				>
-					<Icon name="more" />
+					Selection <Icon name="chevron" size="0.9em" />
 				</button>
-				{#if open === 'more'}
-					<div class="xk-menu popup" role="menu" aria-label="Cut, copy, paste" data-popup-body="more" onkeydown={menuKey} tabindex="-1">
-						{#each [['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste]] as const as [id, icon, label, t, waits, go] (id)}
+				{#if open === 'selection'}
+					<div class="xk-menu popup" role="menu" aria-label="Selection commands" data-popup-body="selection" onkeydown={menuKey} tabindex="-1">
+						{#each [['merge', 'merge', 'Merge', tools.merge, true, onMerge], ['label', 'tag', 'Label', tools.label, true, onLabel], ['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste]] as const as [id, icon, label, t, waits, go] (id)}
+							{#if id === 'cut'}<div class="xk-menu-sep" role="separator"></div>{/if}
 							<button
 								type="button"
 								role="menuitem"
 								class="xk-menu-item"
-								class:danger={id === 'delete' && on(t, waits)}
+								data-tool={id}
 								aria-disabled={on(t, waits) ? undefined : 'true'}
 								title={why(t, waits)}
 								onclick={() => on(t, waits) && choose(go)}
@@ -334,18 +330,6 @@
 
 		<span class="spacer"></span>
 
-		{#if newAnnotation}
-			<button
-				type="button"
-				class="xk-button tbtn new"
-				aria-label="New annotation"
-				aria-disabled={newOff ? 'true' : undefined}
-				title={saving ? WAIT_SAVING : newAnnotation.open ? 'The form that makes another annotation is open' : 'Make another annotation of this recording from a schema'}
-				onclick={() => run(!newOff, onNew)}
-			>
-				<Icon name="plus" /><span class="words"> New annotation…</span>
-			</button>
-		{/if}
 		{#if bare === null}
 			<button
 				type="button"
@@ -358,19 +342,55 @@
 				<Icon name="search" />
 			</button>
 		{/if}
-		{#if nestingPairs > 0}
-			<button
-				type="button"
-				class="xk-button tbtn nesting"
-				class:warn={nestingCount > 0}
-				aria-pressed={nestingOpen}
-				title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it ({K.nesting}: next)"
-				onclick={onNesting}
-			>
-				<Icon name="nesting" /> Nesting{#if nestingCount > 0}<span class="badge" aria-label="{nestingCount} disagreements">{nestingCount}</span>{/if}
-			</button>
+		{#if showChecks}
+			<span class="checks" role="group" aria-label="Checks">
+				<button
+					type="button"
+					class="xk-button tbtn checksbtn"
+					class:warn={problems > 0}
+					data-popup="checks"
+					data-outside={outside.length}
+					data-nesting={nestingCount}
+					data-setup={setupCount}
+					aria-haspopup="dialog"
+					aria-expanded={open === 'checks'}
+					title={problems > 0 ? `To look at: ${[outside.length ? `${outside.length} outside ${outside.length === 1 ? 'its' : 'their'} parent lane` : '', nestingCount ? `${nestingCount} nesting ${nestingCount === 1 ? 'disagreement' : 'disagreements'}` : '', settingsError ? 'settings file not used' : '', unreadable.length ? `${unreadable.length} containment ${unreadable.length === 1 ? 'rule' : 'rules'} could not be read` : ''].filter(Boolean).join(', ')}` : 'Nothing to look at: the checks of this annotation find no problems'}
+					onclick={() => (open = open === 'checks' ? null : 'checks')}
+				>
+					<Icon name={problems > 0 ? 'warn' : 'check'} /> <span class="words">Checks</span>{#if problems > 0}<span class="badge">{problems}</span>{/if}
+				</button>
+				{#if open === 'checks'}
+					<div class="xk-menu popup list" role="dialog" aria-label="Checks" data-popup-body="checks" tabindex="-1">
+						{#if outside.length}
+							<div class="xk-menu-heading" role="presentation" data-section="outside">Outside {outside.length === 1 ? 'its' : 'their'} parent lane ({outside.length})</div>
+							{#each outside.slice(0, MAX_LISTED) as v, i (i)}
+								<button type="button" class="xk-menu-item row" onclick={() => choose(() => onGoTo(i))}>
+									<span class="lanename">{v.lane}</span>
+									<span class="what">"{v.label}"</span>
+									<span class="at">{v.ms.toFixed(0)} ms</span>
+									<span class="reason">{v.reason}</span>
+								</button>
+							{/each}
+							{#if outside.length > MAX_LISTED}<div class="more-items" role="presentation">and {outside.length - MAX_LISTED} more</div>{/if}
+						{/if}
+						{#if nestingPairs > 0}
+							<div class="xk-menu-heading" role="presentation" data-section="nesting">Nesting ({nestingCount})</div>
+							<button type="button" class="xk-menu-item step" data-step="nesting" title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it" onclick={() => choose(onNesting)}>
+								<span class="grow">{nestingOpen ? 'Hide the stepper' : nestingCount > 0 ? `${nestingCount} ${nestingCount === 1 ? 'disagreement' : 'disagreements'}: step through them` : 'No disagreements: open the stepper'}</span>
+								<span class="key">{K.nesting}</span>
+							</button>
+						{/if}
+						{#if setup}
+							<div class="xk-menu-heading" role="presentation" data-section="setup">Setup</div>
+							{#if settingsError}<div class="setup-row" title={settingsError}><Icon name="warn" size="0.95em" /> settings file not used</div>{/if}
+							{#if unreadable.length > 0}
+								<div class="setup-row" title="The schema's contain rules number {unreadable.join(', ')} could not be read, and are not checked"><Icon name="warn" size="0.95em" /> {unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read</div>
+						{/if}
+						{/if}
+					</div>
+				{/if}
+			</span>
 		{/if}
-
 		{#if showSave}
 			<button
 				type="button"
@@ -405,43 +425,6 @@
 			{/if}
 		</div>
 
-		<div class="chips">
-			{#if setup}
-				{#if settingsError}<span class="chip setup" title={settingsError}><Icon name="warn" size="0.95em" /> settings file not used</span>{/if}
-				{#if unreadable.length > 0}
-					<span class="chip setup" title="The schema's contain rules number {unreadable.join(', ')} could not be read, and are not checked"><Icon name="warn" size="0.95em" /> {unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read</span>
-				{/if}
-			{/if}
-			{#if outside.length}
-				<span class="checks">
-					<button
-						type="button"
-						class="chip outside"
-						data-popup="checks"
-						aria-haspopup="dialog"
-						aria-expanded={open === 'checks'}
-						title="Items outside the lane that must contain them: choose one to go to it"
-						onclick={() => (open = open === 'checks' ? null : 'checks')}
-					>
-						<Icon name="warn" size="0.95em" /> <span class="count">{outside.length}</span> <span class="words">outside {outside.length === 1 ? 'its' : 'their'} parent lane</span> <Icon name="chevron" size="0.9em" />
-					</button>
-					{#if open === 'checks'}
-						<div class="xk-menu popup list" role="dialog" aria-label="Items outside their parent lane" data-popup-body="checks">
-							<div class="xk-menu-heading" role="presentation">{outside.length} {outside.length === 1 ? 'item' : 'items'} outside {outside.length === 1 ? 'its' : 'their'} parent lane</div>
-							{#each outside.slice(0, MAX_LISTED) as v, i (i)}
-								<button type="button" class="xk-menu-item row" onclick={() => choose(() => onGoTo(i))}>
-									<span class="lanename">{v.lane}</span>
-									<span class="what">"{v.label}"</span>
-									<span class="at">{v.ms.toFixed(0)} ms</span>
-									<span class="reason">{v.reason}</span>
-								</button>
-							{/each}
-							{#if outside.length > MAX_LISTED}<div class="more-items" role="presentation">and {outside.length - MAX_LISTED} more</div>{/if}
-						</div>
-					{/if}
-				</span>
-			{/if}
-		</div>
 	</div>
 </div>
 
@@ -525,13 +508,19 @@
 		gap: 0.15rem;
 	}
 	.group + .group,
-	.switch + .group {
+	.switch + .group,
+	.group + .more {
 		padding-left: 0.4rem;
 		border-left: 1px solid var(--border);
 	}
 	.more {
-		display: none;
+		display: inline-flex;
 		position: relative;
+	}
+	.xk-menu-sep {
+		height: 1px;
+		margin: 0.2rem 0;
+		background: var(--border);
 	}
 
 	/* the tools: no edge until they are pointed at, so the bar reads as a few groups and not a row of boxes */
@@ -668,47 +657,32 @@
 	.note.failed {
 		color: var(--danger);
 	}
-	.chips {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.3rem 0.5rem;
-	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		padding: 0.1rem 0.6rem;
-		border: 0;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-		color: var(--danger);
-		font: inherit;
-		white-space: nowrap;
-	}
-	button.chip {
-		cursor: pointer;
-	}
-	button.chip:hover {
-		background: color-mix(in srgb, var(--danger) 20%, var(--surface));
-	}
-	button.chip:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 1px;
-	}
 	.checks {
 		position: relative;
 	}
 
-	/* popups open under what opened them: the menu from the left of its button, the list from the right of its chip */
+	/* popups open under what opened them: the menu from the left of its button, the Checks panel from the right of its button */
 	.popup {
 		top: calc(100% + 0.3rem);
 	}
 	.more .popup {
 		left: 0;
 	}
+	.checksbtn.warn {
+		color: var(--danger);
+	}
 	.checks .popup {
 		right: 0;
+	}
+	.setup-row {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.25rem 0.6rem;
+		color: var(--danger);
+	}
+	.step .grow {
+		text-align: left;
 	}
 	.list {
 		min-width: 22rem;
@@ -745,25 +719,23 @@
 		color: var(--muted);
 		font-size: 0.75rem;
 	}
-	.xk-menu-item.danger {
-		color: var(--danger);
-	}
 	.xk-menu-item[aria-disabled='true'] {
 		color: var(--faint);
 		cursor: default;
 	}
 
-	/* narrow: the clipboard and Delete fold into a menu, and the chip is its count */
+	/* narrow: the words go, and Checks is its count */
 	@container toolbar (max-width: 520px) {
-		.wide {
-			display: none;
+		/* Checks keeps its name for a screen reader: the word is only clipped away */
+		.checksbtn .words {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
-		.more {
-			display: inline-flex;
-		}
-		.chip .words,
-		.palette .words,
-		.new .words {
+		.palette .words {
 			display: none;
 		}
 		.save .key,

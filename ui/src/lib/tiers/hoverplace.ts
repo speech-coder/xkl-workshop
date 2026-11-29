@@ -40,3 +40,15 @@ export function placeLabel(
 	const top = Math.min(Math.max(middle - size.height / 2, 0), Math.max(lowest, 0));
 	return { left, top };
 }
+
+/** `ui.annotation.hover` of the settings file, as the page uses it (design 19, §3.2). The length's unit is `durationUnit`, beside it. */
+export interface HoverSetting {
+	overSignal: boolean;
+	shadeSpan: boolean;
+}
+
+export const HOVER_DEFAULTS: HoverSetting = { overSignal: true, shadeSpan: true };
+
+export function hoverFrom(h: { over_signal?: boolean; shade_span?: boolean } | undefined): HoverSetting {
+	return { overSignal: h?.over_signal !== false, shadeSpan: h?.shade_span !== false };
+}

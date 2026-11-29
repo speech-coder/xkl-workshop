@@ -71,21 +71,23 @@ The label **follows the pointer**; it is not shown all the time.
 
 All of these are keys under `ui.annotation` in the settings file (`~/.config/mxklab/config.yaml`, O6; design 10 for scopes), with the defaults above, validated and flagged on a bad value, never silently clamped (W32). This adds the `ui.annotation` namespace to the settings schema of design 10, a change made with the first key that lands.
 
+In the file the keys are in snake_case, under `ui.annotation`, as `boundary_lines`, `f0` and `hover`:
+
 | Key | Default |
 |---|---|
-| `boundaryLines.enabled` | `true` |
-| `boundaryLines.alpha` | 0.45 |
-| `boundaryLines.alphaNear` | 0.8 |
-| `boundaryLines.minSpacingPx` (CSS px) | 4 |
-| `boundaryLines.thicknessPx` (CSS px) | 1 |
-| `f0.heightFactor` | 2.0 |
-| `f0.maxHeightFactor` | 4.0 |
+| `boundary_lines.enabled` | `true` |
+| `boundary_lines.alpha` | 0.45 |
+| `boundary_lines.alpha_near` | 0.8 |
+| `boundary_lines.min_spacing_px` (CSS px; the width of the thinning cells) | 4 |
+| `boundary_lines.thickness_px` (CSS px) | 1 |
+| `f0.height_factor` | 2.0 |
+| `f0.max_height_factor` | 4.0 |
 | `f0.range` | `auto`, `low`, `mid`, `high` or `[lo, hi]` in Hz |
-| `f0.floorHz` | 50 (auto only) |
-| `f0.ceilingHz` | 500 (auto only) |
-| `hover.overSignal` | `true` |
-| `hover.shadeSpan` | `true` |
-| `hover.durationUnit` | `auto` (ms, then s from 1000 ms), `ms` or `s` |
+| `f0.floor_hz` | 50 (auto only) |
+| `f0.ceiling_hz` | 500 (auto only) |
+| `hover.over_signal` | `true` |
+| `hover.shade_span` | `true` |
+| `hover.duration_unit` | `auto` (ms, then s from 1000 ms), `ms` or `s` |
 
 ## 5. Tests (each must fail on a known-bad change)
 
@@ -100,6 +102,8 @@ All of these are keys under `ui.annotation` in the settings file (`~/.config/mxk
 9. View mode: the lane-name button chooses and un-chooses; in Edit the same click on the edited lane does nothing; `--lane-focus` is not `--edited` in any theme.
 10. Thinning: panning by one pixel never changes which lines are drawn except at the edges.
 
-## 6. Decision and order of work
+## 6. Decisions and status
 
-To be recorded as **W119** when the first step is built. Suggested steps, one branch and one pull request each: (1) the F0 lane, which is the smallest and independent; (2) the chosen lane, its click and the boundary overlay; (3) the duration in the lane's hover label; (4) the pointer-following tip and the span shade; (5) the settings keys, with each step adding its own as it lands.
+Built 2026-12-11, one pull request each: (1) the F0 lane, **W119** (#160); (2) the chosen lane and the boundary lines, **W120** (#161); (3) the duration in the lane's hover label, and (4) the tip and span shade over the signal, both **W121** (#162, #163); (5) the settings keys, each added with its step, and this table brought in line with the file.
+
+Differences from the text above, all recorded in `decisions.md`: the F0 lane has no drag handle (designs 09 and 15 stand); the boundary lines are in `--lane-focus` in Edit mode too; `min_spacing_px` is the width of the thinning cells, so two lines in neighbouring cells can be closer; a landmark lane has no hover label of its own, its label and time are in the tip over the signal.

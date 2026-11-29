@@ -521,6 +521,13 @@ describe('the toolbar and the find bar are there for a level of landmark lanes a
 		expect(bar).toBeGreaterThan(at);
 		expect(route.slice(at, bar)).not.toMatch(/\{\/if\}\s*\n\s*<!-- One scroller/);
 	});
+	it('has New annotation in the card header, with the state of newAnnotationButton, and not in the toolbar', () => {
+		const card = read('ViewCard.svelte');
+		const header = card.slice(card.indexOf('<header>'), card.indexOf('</header>'));
+		expect(header).toContain('aria-label="New annotation"');
+		expect(header).toContain('newButton.off');
+		expect(read('EditToolbar.svelte')).not.toMatch(/New annotation…|newAnnotation|onNew/);
+	});
 });
 
 describe('the signal lanes are marked for the Insert tool', () => {

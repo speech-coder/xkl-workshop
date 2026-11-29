@@ -32,8 +32,14 @@ const selfCheckScript = `
   // The editing toolbar (design 16): the mode is a View | Edit switch, the tools are named by aria-label, and a tool that cannot act is aria-disabled.
   const isEditing = () => (document.querySelector('.toolbar button.mode[data-mode=edit]') || {}).getAttribute?.('aria-pressed') === 'true';
   const toggleMode = () => document.querySelector('.toolbar button.mode[aria-pressed=false]').click();
+  // the Checks button counts what is wrong with the setup (the settings file, containment rules that could not be read); the panel says what
+  const setupNotice = () => Number((((document.querySelector('.toolbar button.checksbtn') || {}).dataset) || {}).setup || 0) > 0;
   const isOff = (b) => !!b && b.getAttribute('aria-disabled') === 'true';
-  const tbName = (b) => (b.getAttribute('aria-label') || b.textContent).replace(/\s+/g, ' ').trim();
+  // a row of the Selection menu is named by its label, not by the key written beside it
+  const tbName = (b) => (b.getAttribute('aria-label') || (b.querySelector('.grow') || b).textContent).replace(/\s+/g, ' ').trim();
+  // Merge, Label, Cut, Copy and Paste are rows of the Selection menu: open it to read them, close it before anything else is done (a popup makes the page's keys wait)
+  const selOpen = async () => { if (!document.querySelector('.toolbar [data-popup-body=selection]')) { const o = document.querySelector('.toolbar [data-popup=selection]'); if (o) { o.click(); await new Promise(r => setTimeout(r, 120)); } } };
+  const selClose = async () => { if (document.querySelector('.toolbar [data-popup-body=selection]')) { document.querySelector('.toolbar [data-popup=selection]').click(); await new Promise(r => setTimeout(r, 120)); } };
   try {
     await until('app', () => document.querySelector('header select'));
     await until('listed', () => document.querySelectorAll('header select option').length > 0);
@@ -65,9 +71,9 @@ const selfCheckScript = `
     res.dialog_corners = [];
     window.__cornerOf = (el) => { const dg = el.closest('dialog'), bs = [...dg.querySelectorAll('.actions button')], last = bs[bs.length - 1], d = dg.getBoundingClientRect(), r = last ? last.getBoundingClientRect() : null; return r ? { right: d.right - r.right, bottom: d.bottom - r.bottom, label: last.textContent.trim(), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) } : null; };
     window.__lookOf = (el) => { const d = el.closest('dialog'), c = getComputedStyle(d); return [d.className.replace(/\b(sm|md|lg|xl)\b/, '').trim(), c.borderTopWidth, c.borderTopLeftRadius, c.backgroundColor, c.fontFamily, c.boxShadow].join(' | '); };
-    // "New annotation" is a button of the editing bar over the lanes, in sight without scrolling; it opens the form, and Cancel puts it away.
+    // "New annotation" is a button of the card header, in sight without scrolling; it opens the form, and Cancel puts it away.
     {
-      const nb = document.querySelector('.toolbar button.new');
+      const nb = document.querySelector('header button.new');
       if (nb) {
         const r = nb.getBoundingClientRect();
         res.new_button = { top: r.top, bottom: r.bottom, window: window.innerHeight, label: nb.textContent.trim(), below_lanes: !!document.querySelector('.hint button.new-annotation') };
@@ -390,9 +396,9 @@ const selfCheckScript = `
         sel.value = bare; sel.dispatchEvent(new Event('change', { bubbles: true }));
         // The recording has no annotation: its annotation area has the toolbar, empty and saying so; the one thing it offers is New annotation, and
         // the form is not on the page until that is clicked, and then it is the same dialog as for another annotation.
-        await until('na_bar', () => /no annotation yet/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.new'), 10000);
+        await until('na_bar', () => /no annotation yet/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('header button.new'), 10000);
         res.na_bare = { hint: ((q('.toolbar .hint') || {}).textContent || '').trim(), edit_off: ((q('.toolbar button[data-mode=edit]') || document.body).getAttribute('aria-disabled')), find: !!q('.toolbar button.find'), tools: document.querySelectorAll('.toolbar [data-tool]').length, form_before: !!q('form.new-annotation') };
-        q('.toolbar button.new').click();
+        q('header button.new').click();
         await until('na_panel', () => !!q('dialog[open] form.new-annotation'), 10000);
         res.na_in_dialog = !!q('dialog[open] form.new-annotation') && !!q('dialog[open] form.new-annotation button.cancel');
         res.na_title = (q('form.new-annotation h2') || {}).textContent;
@@ -491,7 +497,7 @@ const selfCheckScript = `
         await until('na_saved', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
         res.na_save_note = (q('.toolbar .note') || {}).textContent || '';
         // a second annotation of the same recording, from another schema, beside the first
-        q('.toolbar button.new').click();
+        q('header button.new').click();
         await until('na_second_form', () => !!q('form.new-annotation'), 5000);
         res.na_second_title = (q('form.new-annotation h2') || {}).textContent;
         const s2 = q('form.new-annotation select');
@@ -680,11 +686,11 @@ const selfCheckScript = `
     lane('ipa').querySelector('.name').click();
     await sleep(300);
     res.column_back = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing');
-    res.contain_note = ((document.querySelector('.toolbar .outside') || {}).textContent || '').trim();
+    res.contain_outside = Number((((document.querySelector('.toolbar button.checksbtn') || {}).dataset) || {}).outside || 0);
     // The chip opens a list of the items outside their parent lane, and choosing one goes to it: the popup closes and the
     // cursor is at that item's start. (Then the label the next checks work on is selected again.)
     {
-      document.querySelector('.toolbar button.outside').click();
+      document.querySelector('.toolbar button.checksbtn').click();
       await sleep(300);
       const rows = Array.from(document.querySelectorAll('.toolbar [role=dialog] button.row'));
       res.outside_rows = rows.length;
@@ -1001,15 +1007,15 @@ const selfCheckScript = `
       // the key left out: the page's own size is back (and so only that, not a refusal, put it there)
       await setting('autosave: {enabled: false, seconds: 1}\n');
       await until('font_back', () => fs() === baseSize, 6000);
-      res.font_size_back = fs() === baseSize && !/settings file not used/.test((document.querySelector('.toolbar .chips') || {}).textContent || '');
+      res.font_size_back = fs() === baseSize && !setupNotice();
       await setting('ui: {font_size: 24}\n');
       await until('font_big_again', () => fs() === '24px', 6000);
       await setting('ui: {font_size: 99}\n');
-      await until('font_refused', () => /settings file not used/.test((document.querySelector('.toolbar .chips') || {}).textContent || ''), 6000);
+      await until('font_refused', () => setupNotice(), 6000);
       res.font_size_refused = fs() === baseSize;
       // and the file put right again clears it
       await setting('autosave: {enabled: false, seconds: 1}\n');
-      await until('font_ok_again', () => !/settings file not used/.test((document.querySelector('.toolbar .chips') || {}).textContent || ''), 6000);
+      await until('font_ok_again', () => !setupNotice(), 6000);
     }
     // Find in the labels: Ctrl+F opens the bar with the keyboard in its field; a whole-label search in one lane
     // steps through its matches, coming round (and saying so), and the match is selected with the cursor at its
@@ -1374,6 +1380,7 @@ const selfCheckScript = `
         const cursorAt = () => (q('.timelane .value') || {}).textContent;
         key('f'); key('f'); key('f'); key('f'); await sleep(300);
         const c0 = cursorAt();
+        await selOpen();
         const lbl = q('.toolbar [data-tool=label]');
         res.rn_tool_on = !!lbl && !isOff(lbl);
         const base2 = unsaved();
@@ -1464,7 +1471,9 @@ const selfCheckScript = `
       await sleep(300);
       const cursor0 = cur();
       const base = unsaved(), n0 = all().length;
+      await selOpen();
       res.cp_buttons = !!btn('Copy') && !!btn('Paste') && isOff(btn('Paste'));
+      await selClose();
       // the interval under the cursor, cut 30 ms in, the new part left unlabeled: a short labelled interval and a long ghost
       labelled()[0].click(); await sleep(300);
       await goTo(530); // 30 ms into the long interval that runs from 0.5 s
@@ -1474,7 +1483,9 @@ const selfCheckScript = `
       const label0 = short.textContent.trim(), copiedW = width(short);
       short.click(); await sleep(300);
       key('c', { ctrlKey: true }); await sleep(300);
+      await selOpen();
       res.cp_copied = /Copied/.test(stat()) && !isOff(btn('Paste')) && unsaved() === base + 1 && width(short) < 40;
+      await selClose();
       const ghost = ghosts()[0], ghostLeft = left(ghost), ghostW = width(ghost);
       ghost.click(); await sleep(300);
       key('v', { ctrlKey: true }); await sleep(500);
@@ -1551,9 +1562,13 @@ const selfCheckScript = `
       const target = labelled().find(b => width(b) > 200);
       const tl = left(target), tw = width(target), tname = target.textContent.trim();
       target.click(); await sleep(300);
+      await selOpen();
       res.cx_button = !!btn('Cut') && !isOff(btn('Cut')) && !!btn('Insert tool') && !btn('Add') && !btn('Split') && !btn('Add landmark');
+      await selClose();
       key('x', { ctrlKey: true }); await sleep(500);
+      await selOpen();
       res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5) && !isOff(btn('Paste'));
+      await selClose();
       // pasted back into the stretch it left
       const hole = ghosts().find(b => Math.abs(left(b) - tl) < 2);
       hole.click(); await sleep(300);
@@ -1604,7 +1619,7 @@ const selfCheckScript = `
       const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => tbName(b) === t);
       const wasEditing = isEditing();
       if (!wasEditing) { toggleMode(); await sleep3(300); }
-      const groups = Array.from(document.querySelectorAll('.toolbar .bar [role=group]')).filter(g => !/^(Mode|More)$/.test(g.getAttribute('aria-label'))).map(g => g.getAttribute('aria-label') + ':' + Array.from(g.querySelectorAll('button')).map(tbName).join('+'));
+      const groups = Array.from(document.querySelectorAll('.toolbar .bar [role=group]')).filter(g => !/^(Mode|Checks)$/.test(g.getAttribute('aria-label'))).map(g => g.getAttribute('aria-label') + ':' + Array.from(g.querySelectorAll('button')).map(tbName).join('+'));
       res.tb_groups = groups.join(' | ');
       const order = Array.from(document.querySelectorAll('.toolbar .bar button')).map(b => tbName(b).replace(/ ?\d+$/, '').replace(/ Ctrl S$/, '').replace(/^Saved$/, 'Save'));
       res.tb_order = order.join(',');
@@ -1616,7 +1631,9 @@ const selfCheckScript = `
       res.tb_landmark_selected = !!(document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       if (!(isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''))) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
       res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM, or on the waveform or spectrogram, to add a landmark there/.test(btn('Insert tool').title);
+      await selOpen();
       res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lanes/.test(btn('Merge').title);
+      await selClose();
       res.tb_lm_delete = !isOff(btn('Delete tool')) && /click a label, a boundary or a landmark/.test(btn('Delete tool').title);
       // the Delete key asks for the selected landmark, naming it and its lane (the Delete tool is checked below)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
@@ -1627,8 +1644,12 @@ const selfCheckScript = `
       lane('ipa').querySelector('.name').click(); await sleep3(300);
       res.tb_iv_insert = /click in ipa, or on the waveform or spectrogram, to cut the interval there in two/.test(btn('Insert tool').title);
       // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
+      await selOpen();
       res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval first/.test(btn('Merge').title);
+      await selClose();
+      await selOpen();
       res.tb_other_lane_off = isOff(btn('Cut')) && /click that lane's name/.test(btn('Cut').title);
+      await selClose();
       // back to the landmark lane, as the next check expects
       q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
       // viewing: the editing tools are not there, and a line says that it is read-only and how to edit
@@ -1821,7 +1842,9 @@ const selfCheckScript = `
       if (!isEditing()) toggleMode();
       await sleep(300);
       const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => tbName(b) === t);
+      await selOpen();
       res.merge_buttons = !!btn('Insert tool') && !!btn('Merge') && !btn('Split') && !btn('Add') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
+      await selClose();
       const base = unsaved(), before = all().length;
       const [a, b] = all(); const ta = a.textContent.trim(), tb = b.textContent.trim();
       a.click(); await sleep(300);
@@ -1958,7 +1981,7 @@ const selfCheckScript = `
       const stat = () => (q('.toolbar .status') || {}).textContent || '';
       const unsaved = () => Number(((stat().match(/(\d+) unsaved edit/) || [])[1]) || 0);
       const key = (k, extra) => window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {})));
-      const nesting = () => Number((((q('.toolbar button.nesting') || {}).textContent || '').match(/(\d+)/) || [])[1] || 0);
+      const nesting = () => Number((((q('.toolbar button.checksbtn') || {}).dataset) || {}).nesting || 0);
       const bar = () => q('[role=region][aria-label="Nesting check"]');
       const sentence = () => ((bar() || {}).querySelector ? (bar().querySelector('.sentence') || {}).textContent : null) || '';
       const summary = () => ((bar() || {}).querySelector ? (bar().querySelector('.summary') || {}).textContent : null) || '';
@@ -1966,7 +1989,7 @@ const selfCheckScript = `
       await sleep(300);
       const base = unsaved();
       const n0 = nesting();
-      res.nest_button = !!q('.toolbar button.nesting');
+      res.nest_button = !!q('.toolbar button.checksbtn') && !q('.toolbar button.nesting');
       const ivs = () => Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'));
       const first = ivs()[1] || ivs()[0];
       first.click(); await sleep(300);
@@ -1979,7 +2002,8 @@ const selfCheckScript = `
       handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, ctrlKey: true, bubbles: true, cancelable: true })); await sleep(400);
       const n1 = nesting();
       res.nest_counts_it = n1 === n0 + 1 && unsaved() === base + 1; // two nudges, one boundary: one edit
-      q('.toolbar button.nesting').click(); await sleep(300);
+      q('.toolbar button.checksbtn').click(); await sleep(300);
+      q('.toolbar [data-step=nesting]').click(); await sleep(300);
       res.nest_bar_open = !!bar() && /\d+ (of \d+ )?disagreement/.test(summary());
       // through them: each said in words, all different, and round again
       const said = [];
@@ -2017,7 +2041,7 @@ const selfCheckScript = `
         };
         // no lanes related, declared or inferred: there is nothing to list, and no button
         await reload('schema: 1\ninfer: {nesting: false, min_share: 0.8}\n');
-        res.nest_none_no_button = !q('.toolbar button.nesting');
+        res.nest_none_no_button = !q('.toolbar button.checksbtn');
         await reload(schema + 'nesting_check: enforced\n');
         res.nest_enforced_shown = nesting() >= 0;
         if (!isEditing()) toggleMode();
