@@ -26,14 +26,14 @@ describe('the name', () => {
 	it('is legal and free', () => {
 		expect(variantProblem('lamit', [])).toBeNull();
 		expect(variantProblem('lamit-anna_2', ['x'])).toBeNull();
-		expect(variantProblem('', [])).toMatch(/name/);
+		expect(variantProblem('', [])).toMatch(/Name the annotation/);
 		expect(variantProblem('my name', [])).toMatch(/letters, digits/);
 		expect(variantProblem('a/b', [])).toMatch(/letters, digits/);
 		expect(variantProblem('é', [])).toMatch(/letters, digits/);
 		expect(variantProblem('x'.repeat(65), [])).toMatch(/up to 64/);
 		expect(variantProblem('x'.repeat(64), [])).toBeNull();
-		expect(variantProblem('lamit', ['lamit'])).toMatch(/already/);
-		expect(variantProblem('lamit', ['Lamit'])).toMatch(/already/); // a file called Lamit is the file called lamit on Windows and macOS
+		expect(variantProblem('lamit', ['lamit'])).toMatch(/exists/);
+		expect(variantProblem('lamit', ['Lamit'])).toMatch(/exists/); // a file called Lamit is the file called lamit on Windows and macOS
 	});
 });
 

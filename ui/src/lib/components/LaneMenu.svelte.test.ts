@@ -35,7 +35,7 @@ describe('LaneMenu', () => {
 		const { byCommand } = show();
 		const del = byCommand('delete');
 		expect(del.disabled).toBe(true);
-		expect(del.title).toBe('LmMods modifies LM: delete it first');
+		expect(del.title).toBe('LmMods modifies LM. Delete it first.');
 		expect(del.parentElement!.title).toBe(del.title);
 		expect(byCommand('up').disabled).toBe(false);
 	});

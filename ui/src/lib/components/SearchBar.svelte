@@ -46,9 +46,9 @@
 		/** Replace the current match, and go on to the next. */
 		onReplace?: () => void;
 		onReplaceAll?: () => void;
-		/** Delete the current match (asks first), then go on to the next. */
+		/** Delete the current match (the user confirms first), then go on to the next. */
 		onDelete?: () => void;
-		/** Delete every match in the lane being edited (asks first). */
+		/** Delete every match in the lane being edited (the user confirms first). */
 		onDeleteAll?: () => void;
 		onStep?: (direction: 1 | -1) => void;
 		onClose?: () => void;
@@ -114,7 +114,7 @@
 	<button type="button" title="Previous match (Shift+Enter)" aria-label="Previous match" onclick={(e) => { onStep(-1); release(e); }}>↑</button>
 	<button type="button" title="Next match (Enter)" aria-label="Next match" onclick={(e) => { onStep(1); release(e); }}>↓</button>
 	<span class="summary" class:problem={!!problem} role="status">{problem ?? summary}</span>
-	<label class="zoom" title="Zoom to each match as it is stepped to; otherwise the view only moves to show it">
+	<label class="zoom" title="Zoom to each match. Off: the view only scrolls to it">
 		<input type="checkbox" bind:checked={zoom} onchange={(e) => e.currentTarget.blur()} /> Zoom to match
 	</label>
 	<button type="button" class="close" title="Close (Esc)" aria-label="Close search" onclick={(e) => { onClose(); release(e); }}>✕</button>
@@ -130,16 +130,16 @@
 			bind:value={replacement}
 			onkeydown={replaceKeydown}
 		/>
-		<button type="button" disabled={!editing} title={editing ? 'Replace in the current match and go to the next (Enter in this field)' : 'Switch to Edit mode to replace'} onclick={(e) => { onReplace(); release(e); }}>Replace</button>
-		<select class="scope" aria-label="Where Replace all works" title="Where Replace all works. Replace, Delete and Delete all work on the lane being edited." disabled={!editing} value={scope} onchange={(e) => (scope = e.currentTarget.value as ReplaceScope)}>
+		<button type="button" disabled={!editing} title={editing ? 'Replace this match and go to the next (Enter in this field)' : 'Click Edit to replace'} onclick={(e) => { onReplace(); release(e); }}>Replace</button>
+		<select class="scope" aria-label="Where Replace all works" title="Scope of Replace all. Replace and Delete work in the lane being edited." disabled={!editing} value={scope} onchange={(e) => (scope = e.currentTarget.value as ReplaceScope)}>
 			<option value="lane" selected={scope === 'lane'}>in the lane being edited</option>
 			<option value="annotation" selected={scope === 'annotation'}>in every lane of this annotation</option>
 			{#if annotations > 1}<option value="recording" selected={scope === 'recording'}>in all {annotations} annotations of this recording</option>{/if}
 		</select>
-		<button type="button" disabled={!editing} title={editing ? `Replace in every match ${scope === 'lane' ? 'in the lane being edited' : scope === 'annotation' ? 'in this annotation' : 'in every annotation of this recording'} (asks first)` : 'Switch to Edit mode to replace'} onclick={(e) => { onReplaceAll(); release(e); }}>Replace all</button>
-		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete the current match: its interval or landmark (asks first)' : 'Switch to Edit mode to delete'} onclick={(e) => { onDelete(); release(e); }}>Delete</button>
-		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete every match in the lane being edited (asks first)' : 'Switch to Edit mode to delete'} onclick={(e) => { onDeleteAll(); release(e); }}>Delete all</button>
-		{#if !editing}<span class="hint">Replacing and deleting are available in Edit mode.</span>{/if}
+		<button type="button" disabled={!editing} title={editing ? `Replace in every match ${scope === 'lane' ? 'in the lane being edited' : scope === 'annotation' ? 'in this annotation' : 'in every annotation of this recording'}. You confirm first.` : 'Click Edit to replace'} onclick={(e) => { onReplaceAll(); release(e); }}>Replace all</button>
+		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete this match (its interval or landmark). You confirm first.' : 'Click Edit to delete'} onclick={(e) => { onDelete(); release(e); }}>Delete</button>
+		<button type="button" class="delete" disabled={!editing} title={editing ? 'Delete every match in the lane being edited. You confirm first.' : 'Click Edit to delete'} onclick={(e) => { onDeleteAll(); release(e); }}>Delete all</button>
+		{#if !editing}<span class="hint">To replace or delete, click Edit.</span>{/if}
 	</div>
 </div>
 

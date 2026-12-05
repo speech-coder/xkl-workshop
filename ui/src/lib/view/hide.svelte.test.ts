@@ -87,7 +87,7 @@ describe('hiding the annotations', () => {
 		view.editingId = 'x';
 		view.setShown(noAnnotations());
 		expect(view.shown.has('annotations')).toBe(true);
-		expect(view.keyMessage).toMatch(/label being edited/);
+		expect(view.keyMessage).toMatch(/label edit first/);
 	});
 	it('is nothing when the annotations are not among what goes', () => {
 		pend();

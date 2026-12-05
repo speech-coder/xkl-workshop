@@ -78,7 +78,7 @@
 	// Why OK is dimmed, in the order a person would fix it: the lane, the times, the label.
 	let why = $derived(
 		waiting ??
-			(!chosen ? 'There is no lane to put it in.' : chosen.schema && blocked ? blocked : timeWhy ?? (label.trim() === '' ? 'Give it a label.' : labelWhy))
+			(!chosen ? 'No lane to put it in.' : chosen.schema && blocked ? blocked : timeWhy ?? (label.trim() === '' ? 'Give it a label.' : labelWhy))
 	);
 
 	function marks() {
@@ -101,7 +101,7 @@
 		<label>
 			<span>Lane</span>
 			{#if choices.length === 0}
-				<p class="none">This {gesture === 'span' ? 'annotation has no interval lane' : 'annotation has no landmark lane'}, and its schema has none to add.</p>
+				<p class="none">No {gesture === 'span' ? 'interval' : 'landmark'} lane here, and the schema has none to add.</p>
 			{:else}
 				<select disabled={busy} value={lane} onchange={(e) => ((lane = e.currentTarget.value), onEdit())}>
 					{#each choices as c (c.name)}<option value={c.name}>{c.schema ? `${c.name} (new lane, from the schema)` : c.name}</option>{/each}

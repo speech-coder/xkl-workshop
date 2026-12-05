@@ -18,15 +18,15 @@ const schema: AnnotationSchema = {
 describe('the name of a lane', () => {
 	it('is there, short enough and not another lane’s', () => {
 		expect(laneNameProblem('notes', ['words'])).toBeNull();
-		expect(laneNameProblem('', ['words'])).toMatch(/needs a name/);
-		expect(laneNameProblem('  ', ['words'])).toMatch(/needs a name/);
+		expect(laneNameProblem('', ['words'])).toMatch(/Name the lane/);
+		expect(laneNameProblem('  ', ['words'])).toMatch(/Name the lane/);
 		expect(laneNameProblem('x'.repeat(201), [])).toMatch(/at most 200/);
 		expect(laneNameProblem('x'.repeat(200), [])).toBeNull();
-		expect(laneNameProblem('words', ['words'])).toMatch(/already/);
+		expect(laneNameProblem('words', ['words'])).toMatch(/exists/);
 	});
 	it('may stay what it is when it is being renamed', () => {
 		expect(laneNameProblem('words', ['words', 'LM'], 'words')).toBeNull();
-		expect(laneNameProblem('LM', ['words', 'LM'], 'words')).toMatch(/already/);
+		expect(laneNameProblem('LM', ['words', 'LM'], 'words')).toMatch(/exists/);
 	});
 });
 
@@ -57,7 +57,7 @@ describe('the commands of a lane’s menu', () => {
 		expect([t.add.enabled, t.properties.enabled, t.up.enabled, t.down.enabled, t.delete.enabled]).toEqual([true, true, false, true, true]);
 		expect(t.up.title).toBe('words is the first lane');
 		expect(t.down.title).toBe('Move words down one place');
-		expect(t.delete.title).toBe('Delete words and everything in it: you are asked first');
+		expect(t.delete.title).toBe('Delete words and its items. You confirm first.');
 	});
 	it('the ends cannot move past them', () => {
 		expect(laneTools({ ...base, lane: 'LmMods', modifiedBy: {} }).down).toEqual({ enabled: false, title: 'LmMods is the last lane' });
@@ -65,13 +65,13 @@ describe('the commands of a lane’s menu', () => {
 	it('a lane that another modifies cannot be deleted from under it', () => {
 		const t = laneTools(base).delete;
 		expect(t.enabled).toBe(false);
-		expect(t.title).toBe('LmMods modifies LM: delete it first');
-		expect(laneTools({ ...base, modifiedBy: { LM: ['A', 'B'] } }).delete.title).toBe('A, B modify LM: delete them first');
+		expect(t.title).toBe('LmMods modifies LM. Delete it first.');
+		expect(laneTools({ ...base, modifiedBy: { LM: ['A', 'B'] } }).delete.title).toBe('A, B modify LM. Delete them first.');
 	});
 	it('the last lane stays', () => {
 		const t = laneTools({ names: ['words'], lane: 'words', modifiedBy: {}, blocked: null });
 		expect(t.delete.enabled).toBe(false);
-		expect(t.delete.title).toMatch(/last lane/);
+		expect(t.delete.title).toMatch(/only lane/);
 	});
 	it('are all dimmed with one reason when the annotation cannot be changed now', () => {
 		const t = laneTools({ ...base, blocked: 'Save or undo your edits to this annotation first: lane changes are saved at once' });
@@ -89,9 +89,9 @@ describe('the question before a lane is deleted', () => {
 		expect(q.body).toContain('12 labels');
 		expect(q.body).toContain('history');
 		expect(deleteLaneQuestion('words', 'interval', 1, 0).body).toContain('no labels');
-		expect(deleteLaneQuestion('words', 'interval', 3, 1).body).toContain('1 label ');
+		expect(deleteLaneQuestion('words', 'interval', 3, 1).body).toContain('1 label.');
 		expect(deleteLaneQuestion('LM', 'point', 67, 0).body).toContain('67 landmarks');
-		expect(deleteLaneQuestion('LM', 'point', 1, 0).body).toContain('1 landmark ');
+		expect(deleteLaneQuestion('LM', 'point', 1, 0).body).toContain('1 landmark.');
 	});
 });
 
@@ -154,13 +154,13 @@ describe('how a lane relates to the others, as the schema’s file says', () => 
 
 describe('the questions before a lane is deleted or renamed', () => {
 	it('say that it may break any existing annotation', () => {
-		expect(deleteLaneQuestion('words', 'interval', 3, 1).body).toMatch(/may break any existing annotation/);
-		expect(renameLaneQuestion('words', 'tokens', null).body).toMatch(/may break any existing annotation/);
+		expect(deleteLaneQuestion('words', 'interval', 3, 1).body).toMatch(/may break them/);
+		expect(renameLaneQuestion('words', 'tokens', null).body).toMatch(/may break them/);
 	});
 	it('name both names, and the schema only when it is renamed too', () => {
 		const q = renameLaneQuestion('words', 'tokens', null);
 		expect(q.title).toBe('Rename the lane words to tokens?');
-		expect(q.body).not.toContain('file of the schema');
-		expect(renameLaneQuestion('words', 'tokens', 'TIMIT').body).toContain('file of the schema TIMIT too');
+		expect(q.body).not.toContain('in the schema');
+		expect(renameLaneQuestion('words', 'tokens', 'TIMIT').body).toContain('renamed in the schema TIMIT too');
 	});
 });

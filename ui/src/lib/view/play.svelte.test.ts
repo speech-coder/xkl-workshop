@@ -97,7 +97,7 @@ describe('p plays the selected label', () => {
 		view.intervalEnd = null;
 		view.playSelected();
 		expect(played).not.toHaveBeenCalled();
-		expect(view.error).toMatch(/select a label/);
+		expect(view.error).toMatch(/Select a label/);
 	});
 });
 
@@ -137,13 +137,13 @@ describe('a annotates the region w to e', () => {
 	it('says which end is missing and opens nothing', () => {
 		key('a');
 		expect(view.annotate).toBeNull();
-		expect(view.keyMessage).toMatch(/Set the region first/);
+		expect(view.keyMessage).toMatch(/Set a region first/);
 		nav('w', 3 * RATE);
 		key('a');
-		expect(view.keyMessage).toMatch(/end of the region is missing: press e/);
+		expect(view.keyMessage).toMatch(/No region end\. Press e/);
 		view.applyNav({ timeline: view.timeline, cursorSample: 0, selectionStart: null, selectionEnd: 4 * RATE }, 0);
 		key('a');
-		expect(view.keyMessage).toMatch(/beginning of the region is missing: press w/);
+		expect(view.keyMessage).toMatch(/No region start\. Press w/);
 		expect(view.annotate).toBeNull();
 	});
 
@@ -154,7 +154,7 @@ describe('a annotates the region w to e', () => {
 		flushSync();
 		key('a');
 		expect(view.annotate).toBeNull();
-		expect(view.keyMessage).toMatch(/Switch to Edit/);
+		expect(view.keyMessage).toMatch(/Click Edit/);
 	});
 
 	it('leaves a key typed in a text box to the box', () => {

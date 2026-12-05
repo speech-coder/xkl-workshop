@@ -110,7 +110,7 @@ describe('PropertiesDialog', () => {
 		expect(q('[data-resolved=end]').textContent).toBe('= 1520 ms');
 		expect(q('[data-resolved=begin]')).toBeNull();
 		type('input.begin', '-5');
-		expect(q('.message').textContent).toBe('Only one edge can be typed relative to the other.');
+		expect(q('.message').textContent).toBe('Type only one edge relative to the other.');
 		expect(ok().disabled).toBe(true);
 	});
 	it('refuses a signed time that lands outside what the edge may be, with the rule', async () => {

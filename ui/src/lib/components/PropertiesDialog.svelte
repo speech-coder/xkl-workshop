@@ -49,7 +49,7 @@
 	// what is typed, as times: a sign makes a time an interval from the other edge ("+10" in End is 10 ms after the begin)
 	let times = $derived(subject ? resolveTimes(subject, begin, end) : null);
 	const shown = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100) / 100} ms` : '');
-	let why = $derived(subject && times ? (waiting ?? times.problem ?? propertiesProblem(subject, { label, beginMs: times.beginMs, endMs: times.endMs })) : 'Nothing is selected.');
+	let why = $derived(subject && times ? (waiting ?? times.problem ?? propertiesProblem(subject, { label, beginMs: times.beginMs, endMs: times.endMs })) : 'No item selected.');
 	let title = $derived(subject ? subject.lane : 'Properties');
 
 	/** The places an edge can snap to: the start and the end of each labelled interval around this one in the parent lane. Only for an edge that can be typed in. */
@@ -128,7 +128,7 @@
 		{#if error}<p class="message" role="alert">{error}</p>{:else if why}<p class="message" role="status">{why}</p>{/if}
 		{#if isInterval}
 			<p class="note">
-				Moving an edge moves it in this lane only. Type +10 or -10 to put an edge 10 ms from the other one.
+				An edge moves in this lane only. Type +10 or -10 to set it 10 ms from the other edge.
 			</p>
 		{/if}
 		<DialogActions>

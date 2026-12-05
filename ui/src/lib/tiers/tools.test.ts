@@ -131,12 +131,12 @@ describe('choosing a tool', () => {
 		expect(TOOL_IDS.every((t) => toolButton(state(), t).enabled)).toBe(true);
 		const none = state({ editKind: null, editLane: null, editLaneName: null });
 		expect(toolButton(none, 'select').enabled).toBe(true);
-		for (const t of ['insert', 'delete'] as ToolId[]) expect(toolButton(none, t)).toEqual({ enabled: false, title: 'Click the name of a lane to edit it first' });
+		for (const t of ['insert', 'delete'] as ToolId[]) expect(toolButton(none, t)).toEqual({ enabled: false, title: 'Click a lane name to edit it' });
 	});
 	it('is refused in View mode with the reason, for every tool', () => {
 		for (const t of TOOL_IDS) {
-			expect(toolButton(state({ editMode: false }), t)).toEqual({ enabled: false, title: 'Switch to Edit mode to use the editing tools' });
-			expect(chooseTool(state({ editMode: false }), t)).toEqual({ problem: 'Switch to Edit mode to use the editing tools' });
+			expect(toolButton(state({ editMode: false }), t)).toEqual({ enabled: false, title: 'Click Edit to use the tools' });
+			expect(chooseTool(state({ editMode: false }), t)).toEqual({ problem: 'Click Edit to use the tools' });
 		}
 	});
 	it('is never refused because of the tool already chosen: from any tool to any other', () => {
@@ -172,6 +172,6 @@ describe('the palette before every tool is built', () => {
 		}
 	});
 	it('still gives a built tool the reason it cannot be chosen', () => {
-		expect(paletteButton(state({ editMode: false }), 'select')).toEqual({ enabled: false, title: 'Switch to Edit mode to use the editing tools' });
+		expect(paletteButton(state({ editMode: false }), 'select')).toEqual({ enabled: false, title: 'Click Edit to use the tools' });
 	});
 });

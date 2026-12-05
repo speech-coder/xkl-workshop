@@ -129,7 +129,7 @@ describe('AnnotateDialog', () => {
 		const { d, ok } = show({ choices: [] });
 		await Promise.resolve();
 		flushSync();
-		expect(d.textContent).toMatch(/no interval lane/);
+		expect(d.textContent).toMatch(/No interval lane/);
 		expect(ok().disabled).toBe(true);
 	});
 

@@ -35,11 +35,11 @@ const selfCheckScript = `
   // the Checks button counts what is wrong with the setup (the settings file, containment rules that could not be read); the panel says what
   const setupNotice = () => Number((((document.querySelector('.toolbar button.checksbtn') || {}).dataset) || {}).setup || 0) > 0;
   const isOff = (b) => !!b && b.getAttribute('aria-disabled') === 'true';
-  // a row of the Selection menu is named by its label, not by the key written beside it
+  // a row of the Actions menu is named by its label, not by the key written beside it
   const tbName = (b) => (b.getAttribute('aria-label') || (b.querySelector('.grow') || b).textContent).replace(/\s+/g, ' ').trim();
-  // Merge, Label, Cut, Copy and Paste are rows of the Selection menu: open it to read them, close it before anything else is done (a popup makes the page's keys wait)
-  const selOpen = async () => { if (!document.querySelector('.toolbar [data-popup-body=selection]')) { const o = document.querySelector('.toolbar [data-popup=selection]'); if (o) { o.click(); await new Promise(r => setTimeout(r, 120)); } } };
-  const selClose = async () => { if (document.querySelector('.toolbar [data-popup-body=selection]')) { document.querySelector('.toolbar [data-popup=selection]').click(); await new Promise(r => setTimeout(r, 120)); } };
+  // Merge, Label, Cut, Copy and Paste are rows of the Actions menu: open it to read them, close it before anything else is done (a popup makes the page's keys wait)
+  const selOpen = async () => { if (!document.querySelector('.toolbar [data-popup-body=actions]')) { const o = document.querySelector('.toolbar [data-popup=actions]'); if (o) { o.click(); await new Promise(r => setTimeout(r, 120)); } } };
+  const selClose = async () => { if (document.querySelector('.toolbar [data-popup-body=actions]')) { document.querySelector('.toolbar [data-popup=actions]').click(); await new Promise(r => setTimeout(r, 120)); } };
   try {
     await until('app', () => document.querySelector('header select'));
     await until('listed', () => document.querySelectorAll('header select option').length > 0);
@@ -142,7 +142,7 @@ const selfCheckScript = `
         const a = r.left + r.width * 0.25, b = r.left + r.width * 0.5, c = r.left + r.width * 0.75;
         await drag(a, b);
         const first = ms();
-        res.span_view_note = /The region is set/.test(document.body.innerText);
+        res.span_view_note = /Region set/.test(document.body.innerText);
         await drag(b, a);
         const second = ms();
         pe('pointerdown', c); pe('pointerup', c); clickAt(c); await wait(500);
@@ -275,7 +275,6 @@ const selfCheckScript = `
     // dialog with the label in it. Cancel puts it away, and View mode is back for what follows.
     const sppOf = () => parseFloat((document.querySelector('header .meta').textContent.match(/([\d.]+) samples\/px/) || [])[1]);
     const lab = document.querySelectorAll('.interval')[2];
-    const trk = lab.closest('.track').getBoundingClientRect();
     lab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await new Promise(r => setTimeout(r, 600));
     {
@@ -291,14 +290,28 @@ const selfCheckScript = `
     // Zoomed in, the intervals that began before the lane are cut to it and the ones that ended before it are
     // not drawn: no two labels may share a spot, and the first box in the lane starts at its left edge.
     // Lane by lane: two lanes have boxes at the same places, one above the other.
-    res.lane_boxes = 0; res.lane_overlaps = 0; res.lane_first_left = 0;
-    document.querySelectorAll('.tier').forEach(tier => {
-      const boxes = Array.from(tier.querySelectorAll('.interval')).map(e => e.getBoundingClientRect())
-        .filter(r => r.right > trk.left + 0.5 && r.left < trk.right - 0.5).sort((x, y) => x.left - y.left);
-      res.lane_boxes += boxes.length;
-      res.lane_overlaps += boxes.filter((r, i) => i > 0 && r.left < boxes[i - 1].right - 0.5).length;
-      if (boxes.length) res.lane_first_left = Math.max(res.lane_first_left, Math.abs(boxes[0].left - trk.left));
-    });
+    // The lane is measured where it is now, once the labels are laid out: the dialog above, and the mode it left, move things for a moment,
+    // and the lane's rectangle taken before them is not where the boxes are (this check failed once with no box counted at all).
+    {
+      // every lane's track has the same left and right, so any one of them says where the lane is
+      const laneNow = () => document.querySelector('.tier .track');
+      const measure = () => {
+        const t = (laneNow() || document.body).getBoundingClientRect(); // body: no lane at all, and no box is counted, which fails loudly below
+        let boxes = 0, overlaps = 0, firstLeft = 0;
+        document.querySelectorAll('.tier').forEach(tier => {
+          const bs = Array.from(tier.querySelectorAll('.interval')).map(e => e.getBoundingClientRect())
+            .filter(r => r.right > t.left + 0.5 && r.left < t.right - 0.5).sort((x, y) => x.left - y.left);
+          boxes += bs.length;
+          overlaps += bs.filter((r, i) => i > 0 && r.left < bs[i - 1].right - 0.5).length;
+          if (bs.length) firstLeft = Math.max(firstLeft, Math.abs(bs[0].left - t.left));
+        });
+        return { boxes, overlaps, firstLeft, left: t.left, right: t.right, intervals: document.querySelectorAll('.tier .interval').length };
+      };
+      let m = measure();
+      for (let i = 0; i < 20 && m.boxes < 3; i++) { await new Promise(r => setTimeout(r, 150)); m = measure(); }
+      res.lane_boxes = m.boxes; res.lane_overlaps = m.overlaps; res.lane_first_left = m.firstLeft;
+      res.lane_diag = { track: [m.left, m.right], intervals: m.intervals };
+    }
     // Hovering a label shows it whole in a layer of its own, in the theme turned over; leaving removes it.
     const colour = (name) => { const e = document.createElement('span'); document.body.appendChild(e); e.style.color = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); const c = getComputedStyle(e).color; e.remove(); return c; };
     lab.dispatchEvent(new MouseEvent('mouseenter'));
@@ -364,7 +377,7 @@ const selfCheckScript = `
         const mb = document.querySelector('.toolbar button.mode[data-mode=edit]');
         res.ro_note = ((document.querySelector('.hint.readonly') || {}).textContent || '').trim();
         res.ro_import_notes = /no name/.test(((document.querySelector('details.import-notes') || {}).textContent || ''));
-        res.ro_mode_off = isOff(mb) && /cannot be edited/.test(mb.title);
+        res.ro_mode_off = isOff(mb) && /Cannot edit/.test(mb.title);
         mb.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         await new Promise(r => setTimeout(r, 300));
         res.ro_stays_viewing = !isEditing();
@@ -396,7 +409,7 @@ const selfCheckScript = `
         sel.value = bare; sel.dispatchEvent(new Event('change', { bubbles: true }));
         // The recording has no annotation: its annotation area has the toolbar, empty and saying so; the one thing it offers is New annotation, and
         // the form is not on the page until that is clicked, and then it is the same dialog as for another annotation.
-        await until('na_bar', () => /no annotation yet/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('header button.new'), 10000);
+        await until('na_bar', () => /no annotation yet/i.test((q('.toolbar .hint') || {}).textContent || '') && !!q('header button.new'), 10000);
         res.na_bare = { hint: ((q('.toolbar .hint') || {}).textContent || '').trim(), edit_off: ((q('.toolbar button[data-mode=edit]') || document.body).getAttribute('aria-disabled')), find: !!q('.toolbar button.find'), tools: document.querySelectorAll('.toolbar [data-tool]').length, form_before: !!q('form.new-annotation') };
         q('header button.new').click();
         await until('na_panel', () => !!q('dialog[open] form.new-annotation'), 10000);
@@ -546,7 +559,7 @@ const selfCheckScript = `
           // a rename is asked about first, and says it may break existing annotations; Cancel keeps the name and the dialog
           await until('rename_ask', () => !!q('dialog[open] [data-choice=rename]'), 3000);
           res.lc_rename_title = (q('dialog[open] [data-choice=rename]').closest('dialog').querySelector('h2') || {}).textContent;
-          res.lc_rename_warns = /may break any existing annotation/.test((q('dialog[open] [data-choice=rename]').closest('dialog').textContent) || '');
+          res.lc_rename_warns = /may break them/.test((q('dialog[open] [data-choice=rename]').closest('dialog').textContent) || '');
           q('dialog[open] [data-choice=rename]').closest('dialog').querySelector('[data-choice=cancel]').click();
           await sleep2(300);
           res.lc_rename_cancel_kept = !!q('.pointlane[data-tier=notes]') && !q('.pointlane[data-tier=comments]');
@@ -570,7 +583,7 @@ const selfCheckScript = `
           await menuOf('text');
           q('[data-command=properties]').click();
           await until('lane_props2', () => !!q('dialog[open] fieldset.nesting'), 3000);
-          res.lc_nesting_shown = /Nesting, in TIMIT/.test((q('dialog[open] fieldset.nesting legend') || {}).textContent || '') && /your copy of this schema/.test((q('dialog[open] fieldset.nesting .hint') || {}).textContent || '');
+          res.lc_nesting_shown = /Nesting, in TIMIT/.test((q('dialog[open] fieldset.nesting legend') || {}).textContent || '') && /own copy of this schema/.test((q('dialog[open] fieldset.nesting .hint') || {}).textContent || '');
           const par = q('dialog[open] fieldset.nesting select'); par.value = 'words'; par.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(200);
           q('dialog[open] button[type=submit]').click();
           await until('nesting_done', () => !q('dialog[open]') && /Made your copy of TIMIT/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
@@ -616,11 +629,11 @@ const selfCheckScript = `
           q('[data-command=properties]').click();
           await until('own_props', () => !!q('dialog[open] fieldset.nesting'), 3000);
           const rn2 = q('dialog[open] input[type=text]'); rn2.value = 'tonal'; rn2.dispatchEvent(new Event('input', { bubbles: true })); await sleep2(200);
-          res.sc_offer_rename = /rename it in the schema TIMIT/.test((q('dialog[open] .schema-offer') || {}).textContent || '');
+          res.sc_offer_rename = /rename .+ in the schema TIMIT/.test((q('dialog[open] .schema-offer') || {}).textContent || '');
           q('dialog[open] input[data-in-schema]').click(); await sleep2(150);
           q('dialog[open] button[type=submit]').click();
           await until('rename_ask3', () => !!q('dialog[open] [data-choice=rename]'), 3000);
-          res.sc_rename_ask = /file of the schema TIMIT too/.test(q('dialog[open] [data-choice=rename]').closest('dialog').textContent || '');
+          res.sc_rename_ask = /renamed in the schema TIMIT too/.test(q('dialog[open] [data-choice=rename]').closest('dialog').textContent || '');
           q('dialog[open] [data-choice=rename]').click();
           await until('own_renamed', () => !q('dialog[open]') && /Wrote tonal in place of tones to/.test(((q('.toolbar .note') || {}).textContent) || ''), 10000);
           res.sc_rename_note = (q('.toolbar .note') || {}).textContent || '';
@@ -631,7 +644,7 @@ const selfCheckScript = `
           await menuOf('tonal');
           q('[data-command=delete]').click();
           await until('own_delete_q', () => !!q('dialog[open]'), 3000);
-          res.sc_delete_warns = /may break any existing annotation/.test((q('dialog[open]') || {}).textContent || '');
+          res.sc_delete_warns = /may break them/.test((q('dialog[open]') || {}).textContent || '');
           q('dialog[open] [data-choice=delete]').click();
           await until('own_deleted', () => !q('.tier[data-tier=tonal]') && !q('.pointlane[data-tier=tonal]') && !q('dialog[open]'), 8000);
           await sleep2(500);
@@ -672,10 +685,10 @@ const selfCheckScript = `
     const lane = (n) => document.querySelector('.tier[data-tier=' + n + ']');
     res.view_default = modeBtn().getAttribute('aria-pressed') === 'false' && document.querySelector('.toolbar button.mode[data-mode=view]').getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.tier .boundary').length === 0;
     // Save is not there in View mode while nothing is unsaved, and the bar says it is read-only.
-    res.save_absent_view = !document.querySelector('.toolbar button.save') && /Switch to Edit/.test((document.querySelector('.toolbar .hint') || {}).textContent || '');
+    res.save_absent_view = !document.querySelector('.toolbar button.save') && /Click Edit/.test((document.querySelector('.toolbar .hint') || {}).textContent || '');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await sleep(300);
-    res.view_f2 = !dlgLabel() && /Edit mode/.test((document.querySelector('.toolbar .note') || {}).textContent || '');
+    res.view_f2 = !dlgLabel() && /Click Edit to change a label/.test((document.querySelector('.toolbar .note') || {}).textContent || '');
     const ensureEdit = async () => { if (!isEditing()) { toggleMode(); await sleep(300); } };
     await ensureEdit();
     res.edit_lane_marked = lane('ipa').classList.contains('editing') && !lane('xsampa').classList.contains('editing') && (isEditing() && /Lane\s+ipa/.test((document.querySelector('.toolbar .status') || {}).textContent || '')) && lane('ipa').querySelectorAll('.boundary').length > 0 && lane('xsampa').querySelectorAll('.boundary').length === 0;
@@ -1495,7 +1508,7 @@ const selfCheckScript = `
       const u1 = unsaved();
       pasted.click(); await sleep(300);
       key('v', { ctrlKey: true }); await sleep(400);
-      res.cp_same_label = /already labelled/.test(stat()) && !/Pasted/.test(stat()) && unsaved() === u1;
+      res.cp_same_label = /already has/.test(stat()) && !/Pasted/.test(stat()) && unsaved() === u1;
       // into one with a label: the label only, the length stays
       const target = labelled().find(b => b !== short && b.textContent.trim() !== label0 && width(b) > 200);
       const tw = width(target), tl = left(target), tname = target.textContent.trim();
@@ -1630,11 +1643,11 @@ const selfCheckScript = `
       // in the landmark lane being edited, with the landmark the cut check above left selected (a handle on it says so)
       res.tb_landmark_selected = !!(document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       if (!(isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''))) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
-      res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM, or on the waveform or spectrogram, to add a landmark there/.test(btn('Insert tool').title);
+      res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM or on the signal to add a landmark/.test(btn('Insert tool').title);
       await selOpen();
-      res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lanes/.test(btn('Merge').title);
+      res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lane/.test(btn('Merge').title);
       await selClose();
-      res.tb_lm_delete = !isOff(btn('Delete tool')) && /click a label, a boundary or a landmark/.test(btn('Delete tool').title);
+      res.tb_lm_delete = !isOff(btn('Delete tool')) && /click an item to remove it/.test(btn('Delete tool').title);
       // the Delete key asks for the selected landmark, naming it and its lane (the Delete tool is checked below)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
       await until('tb_dialog', () => !!q('dialog[open]'), 3000);
@@ -1642,19 +1655,19 @@ const selfCheckScript = `
       q('dialog[open] [data-choice=cancel]').click(); await sleep3(300);
       // in the interval lane being edited, the selection still in the landmark lane
       lane('ipa').querySelector('.name').click(); await sleep3(300);
-      res.tb_iv_insert = /click in ipa, or on the waveform or spectrogram, to cut the interval there in two/.test(btn('Insert tool').title);
+      res.tb_iv_insert = /click in ipa or on the signal to cut the interval/.test(btn('Insert tool').title);
       // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
       await selOpen();
-      res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval first/.test(btn('Merge').title);
+      res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval/.test(btn('Merge').title);
       await selClose();
       await selOpen();
-      res.tb_other_lane_off = isOff(btn('Cut')) && /click that lane's name/.test(btn('Cut').title);
+      res.tb_other_lane_off = isOff(btn('Cut')) && /that lane's name/.test(btn('Cut').title);
       await selClose();
       // back to the landmark lane, as the next check expects
       q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
       // viewing: the editing tools are not there, and a line says that it is read-only and how to edit
       toggleMode(); await sleep3(300);
-      res.tb_view_off = !q('.toolbar [data-tool=insert]') && !q('.toolbar [data-tool=cut]') && !q('.toolbar [data-tool=delete]') && /Switch to Edit/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.find');
+      res.tb_view_off = !q('.toolbar [data-tool=insert]') && !q('.toolbar [data-tool=cut]') && !q('.toolbar [data-tool=delete]') && /Click Edit/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.find');
       toggleMode(); await sleep3(300);
       res.tb_back_editing = (isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''));
       // the Insert tool (design 18): chosen by its button, a click on an interval of the lane being edited cuts it where the pointer is and
@@ -1870,7 +1883,7 @@ const selfCheckScript = `
       // the last interval has no interval after it
       const last = all()[all().length - 1]; last.click(); await sleep(300);
       key('j', { ctrlKey: true }); await sleep(300);
-      res.merge_last_refused = !dlg() && /no interval after/.test(stat()) && all().length === before && unsaved() === base;
+      res.merge_last_refused = !dlg() && /no interval follows/.test(stat()) && all().length === before && unsaved() === base;
     }
     // A boundary stops at a landmark rather than leave it outside the interval the schema says must hold it: with the
     // interval after the boundary unlabeled (it cannot take the landmark), the end of the interval that holds the
@@ -2291,7 +2304,7 @@ const selfCheckScript = `
 
       // the annotation that card 1 holds with an edit not saved cannot be edited in card 2
       q('button.mode[data-mode=edit]', c2).click(); await wait(500);
-      res.mc_edit_refused = q('button.mode[data-mode=edit]', c2).getAttribute('aria-pressed') === 'false' && /edited in another view/.test((q('.toolbar .note', c2) || {}).textContent || '');
+      res.mc_edit_refused = q('button.mode[data-mode=edit]', c2).getAttribute('aria-pressed') === 'false' && /editing this annotation/.test((q('.toolbar .note', c2) || {}).textContent || '');
 
       // each has its own cursor, and a key goes to the active one only
       await goTo(c1, 1000); await goTo(c2, 2500);
@@ -2379,7 +2392,7 @@ const selfCheckScript = `
       q('button.mode[data-mode=edit]', c3).click(); await wait(500);
       res.mc_third_edits_other = q('button.mode[data-mode=edit]', c3).getAttribute('aria-pressed') === 'true' && onOther !== first;
       await pick(new RegExp(first.trim().split(/[ (]/)[0], 'i')); // back to the annotation the second is editing, while editing
-      res.mc_switch_refused = shows() === onOther && /being edited in another view/.test((q('.toolbar .note', c3) || {}).textContent || '');
+      res.mc_switch_refused = shows() === onOther && /editing this annotation/.test((q('.toolbar .note', c3) || {}).textContent || '');
       q('button.mode[data-mode=view]', c3).click(); await wait(400);
 
       // the close question counts both

@@ -220,7 +220,7 @@ describe('the Select tool (design 18): the properties of a label', () => {
 		view.openProperties();
 		view.saving = true;
 		view.commitProperties(values({ label: 'sha' }));
-		expect(view.propertiesError).toMatch(/being saved/);
+		expect(view.propertiesError).toMatch(/Saving your edits/);
 		expect(view.dirty).toBe(false);
 	});
 
@@ -230,7 +230,7 @@ describe('the Select tool (design 18): the properties of a label', () => {
 		view.selectedPoint = null;
 		view.openProperties();
 		expect(view.properties).toBeNull();
-		expect(view.saveNote?.text).toMatch(/Click a label or a landmark/);
+		expect(view.saveNote?.text).toMatch(/Click an item in the lane being edited/);
 	});
 
 	it('leaves Enter alone in the Select tool when nothing is selected', () => {
@@ -504,7 +504,7 @@ describe('a run of labels (design 18, T5)', () => {
 		view.extendRun(lane(), by('ka'));
 		view.saveNote = null;
 		view.pasteHere();
-		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: pasting acts on one/);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels selected\. Click one label to paste over it/);
 		expect(view.dirty).toBe(false);
 	});
 	it('an edit gives the run up: the labels are numbered again', () => {
@@ -535,7 +535,7 @@ describe('a run of labels (design 18, T5)', () => {
 		view.selectLabel(lane(), by('she'));
 		view.extendRun(lane(), by('ka'));
 		view.editLabelByKey(lane(), by('ka'));
-		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: changing a label acts on one/);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels selected\. Click one label to change its label/);
 		expect(view.selectedRef?.id).toBe(by('she').id);
 	});
 	it('what acts on one label is refused, with the reason, and changes nothing', () => {
@@ -544,7 +544,7 @@ describe('a run of labels (design 18, T5)', () => {
 		for (const act of [view.copySelected, view.cutSelected, view.deleteSelected, view.editSelected, view.openProperties]) {
 			view.saveNote = null;
 			act();
-			expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels are selected: .* acts on one/);
+			expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels selected\. Click one label to /);
 		}
 		expect(view.clip).toBeNull();
 		expect(view.properties).toBeNull();
@@ -618,7 +618,7 @@ describe('batch actions on a run (design 18, T6)', () => {
 		flushSync();
 		expect(view.selectedRun?.intervals.length).toBe(2);
 		view.nudgeRun(10);
-		expect((view.saveNote as { text: string } | null)?.text).toMatch(/reaches the start of the lane or the end of the recording/);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/touches the lane start or the recording end/);
 		expect(view.dirty).toBe(false);
 	});
 	it('Ctrl+arrow does nothing with no run, and the page\'s own handling is not taken', () => {
@@ -672,7 +672,7 @@ describe('batch actions on a run (design 18, T6)', () => {
 		view.commitLabel(byL('b').id, 'bb');
 		flushSync();
 		view.doMergeRun('first', ask);
-		expect((view.saveNote as { text: string } | null)?.text).toMatch(/Not merged: the labels have changed/);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/Not merged: the labels changed/);
 		expect(spans().length).toBe(6);
 	});
 	it('a run of labels with one label among them merges without choosing: the question is only to confirm', () => {
@@ -708,7 +708,7 @@ describe('z zooms to what is selected (design 18, T7)', () => {
 		const e = key('z');
 		expect(e.defaultPrevented).toBe(true);
 		expect(view.timeline).toBe(before);
-		expect(view.keyMessage).toMatch(/^Nothing to zoom to: select a label or a landmark, or set a region with w and e/);
+		expect(view.keyMessage).toMatch(/^Nothing to zoom to\. Select an item, or set a region with w and e/);
 	});
 	it('with only a region set (w and e), the view is the region', () => {
 		view.selectionStart = 2 * RATE;

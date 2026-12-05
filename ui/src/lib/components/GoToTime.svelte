@@ -48,11 +48,11 @@
 		const typed = value.trim();
 		const ms = parseTimeMs(value);
 		if (ms === null) {
-			message = `"${typed}" is not a time. Type 10.500 or 10.500 s for seconds, or 10500 ms for milliseconds.`;
+			message = `"${typed}" is not a time. Try 10.500 s or 10500 ms.`;
 		} else if (ms < 0) {
 			message = `Times start at 0, not ${formatSeconds(ms)}.`;
 		} else if (lastMs !== null && ms > lastMs) {
-			message = `"${typed}" is past the end: the recording is ${formatSeconds(lastMs)} long.`;
+			message = `"${typed}" is past the end (${formatSeconds(lastMs)}).`;
 		} else {
 			onGo(ms);
 			return;
@@ -68,7 +68,7 @@
 			<p class="length">The recording is <strong>{formatSeconds(durationMs)}</strong> long.</p>
 		{/if}
 		<label>
-			<span>Time in seconds, up to three decimals (10.500 is 10 s 500 ms). A unit is accepted: 10.500 s, 10500 ms.</span>
+			<span>Seconds, up to 3 decimals. A unit is optional: 10.5 s, 10500 ms.</span>
 			<input
 				bind:this={field}
 				bind:value

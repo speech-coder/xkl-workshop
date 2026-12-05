@@ -127,7 +127,7 @@ describe('planAnnotate', () => {
 	it('refuses a stretch that is labelled (it would cut a name in two)', () => {
 		const p = planAnnotate(noEdits(), SRC, tier, 1.2, 1.6, 'x', MIN);
 		expect(p.ok).toBe(false);
-		if (!p.ok) expect(p.problem).toMatch(/already labelled "she"/);
+		if (!p.ok) expect(p.problem).toMatch(/"she" already labels/);
 		expect(planAnnotate(noEdits(), SRC, tier, 1, 2, 'x', MIN).ok).toBe(false);
 	});
 

@@ -136,7 +136,7 @@ describe('the Delete tool (design 18)', () => {
 		deleteTool();
 		view.askBoundary(1, 2 * RATE);
 		expect(view.askMerge).toBeNull();
-		expect(view.saveNote?.text).toMatch(/no boundary there/);
+		expect(view.saveNote?.text).toMatch(/No boundary there/);
 		view.askBoundary(2, 4 * RATE);
 		expect(view.askMerge).toBeNull();
 		view.selectTool('select');

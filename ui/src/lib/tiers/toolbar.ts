@@ -43,63 +43,63 @@ export function describeSelection(s: Selection): string {
 
 /** A run is selected: what acts on one label does not act on it, and says so. */
 const runOf = (s: Selection | null): number => (s && s.run && s.run > 1 ? s.run : 0);
-const oneLabel = (n: number, verb: string): Tool => ({ enabled: false, title: `${n} labels are selected: ${verb} acts on one. Click one label first (Escape gives up the run)` });
+const oneLabel = (n: number, verb: string): Tool => ({ enabled: false, title: `${n} labels selected. Click one label to ${verb}.` });
 
-const needsEdit = (verb: string): Tool => ({ enabled: false, title: `Switch to Edit mode to ${verb}` });
+const needsEdit = (verb: string): Tool => ({ enabled: false, title: `Click Edit to ${verb}` });
 
 /** Change the label of the selected interval or landmark, in the Properties dialog (F2); the cursor stays where it is. */
 export function labelTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('change a label');
-	if (s.selection === null) return { enabled: false, title: 'Select an interval or a landmark first, then change its label (F2)' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'changing a label');
+	if (s.selection === null) return { enabled: false, title: 'Select an item to change its label (F2)' };
+	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'change its label');
 	return { enabled: true, title: `Change the label of ${describeSelection(s.selection)} (F2)` };
 }
 
 export function insertTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('insert');
-	if (s.editKind === null) return { enabled: false, title: 'Click the name of a lane to edit it first, then put the cursor where the insertion goes (Insert)' };
+	if (s.editKind === null) return { enabled: false, title: 'Click a lane name, then place the cursor (Insert)' };
 	return {
 		enabled: true,
-		title: s.editKind === 'point' ? `Insert a landmark at the cursor, in ${s.editLaneName} (Insert)` : `Insert a boundary: cut the interval under the cursor in two, in ${s.editLaneName} (Insert)`
+		title: s.editKind === 'point' ? `Insert a landmark at the cursor, in ${s.editLaneName} (Insert)` : `Cut the interval at the cursor, in ${s.editLaneName} (Insert)`
 	};
 }
 
 export function mergeTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('merge intervals');
-	if (s.editKind !== 'interval') return { enabled: false, title: 'Merge is for interval lanes: click the name of one to edit it first' };
-	if (s.selection === null || s.selection.kind !== 'interval') return { enabled: false, title: 'Select an interval first, then merge it with the one after it (Ctrl+J)' };
-	if (s.selection.item !== s.editLane) return { enabled: false, title: `The selection is in ${s.selection.lane}: click that lane's name to edit it first` };
-	if (runOf(s.selection)) return { enabled: true, title: `Merge the ${runOf(s.selection)} selected labels of ${s.selection.lane} into one (Ctrl+J): you are asked first` };
-	return { enabled: true, title: `Merge ${describeSelection(s.selection)} with the one after it (Ctrl+J)` };
+	if (s.editKind !== 'interval') return { enabled: false, title: 'Merge needs an interval lane. Click a lane name.' };
+	if (s.selection === null || s.selection.kind !== 'interval') return { enabled: false, title: 'Select an interval to merge it with the next (Ctrl+J)' };
+	if (s.selection.item !== s.editLane) return { enabled: false, title: `The selection is in ${s.selection.lane}. Click that lane's name.` };
+	if (runOf(s.selection)) return { enabled: true, title: `Merge ${runOf(s.selection)} labels of ${s.selection.lane} into one (Ctrl+J). You confirm first.` };
+	return { enabled: true, title: `Merge ${describeSelection(s.selection)} with the next (Ctrl+J)` };
 }
 
 /** A tool that acts on the selection, in the lane being edited. */
 function onSelection(s: ToolbarState, verb: string, key: string, does: (sel: Selection) => string): Tool {
 	if (!s.editMode) return needsEdit(verb);
-	if (s.selection === null) return { enabled: false, title: `Select a label or a landmark first, then ${verb} it (${key})` };
-	if (s.selection.item !== s.editLane) return { enabled: false, title: `The selection is in ${s.selection.lane}: click that lane's name to edit it first` };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), verb);
+	if (s.selection === null) return { enabled: false, title: `Select an item to ${verb} it (${key})` };
+	if (s.selection.item !== s.editLane) return { enabled: false, title: `The selection is in ${s.selection.lane}. Click that lane's name.` };
+	if (runOf(s.selection)) return oneLabel(runOf(s.selection), `${verb} it`);
 	return { enabled: true, title: does(s.selection) };
 }
 
 export function cutTool(s: ToolbarState): Tool {
-	return onSelection(s, 'cut', 'Ctrl+X', (sel) => `Cut ${describeSelection(sel)}: ${sel.kind === 'point' ? 'copied and deleted' : 'copied and cleared (the interval stays, with no label)'} (Ctrl+X)`);
+	return onSelection(s, 'cut', 'Ctrl+X', (sel) => `Cut ${describeSelection(sel)}. ${sel.kind === 'point' ? 'The landmark is removed' : 'The interval stays, unlabeled'} (Ctrl+X)`);
 }
 
 export function deleteTool(s: ToolbarState): Tool {
-	return onSelection(s, 'delete', 'Delete', (sel) => `Delete ${describeSelection(sel)} (Delete): you are asked first`);
+	return onSelection(s, 'delete', 'Delete', (sel) => `Delete ${describeSelection(sel)} (Delete). You confirm first.`);
 }
 
 /** Copy works in View mode too, and from any lane. */
 export function copyTool(s: ToolbarState): Tool {
-	if (s.selection === null) return { enabled: false, title: 'Select a label or a landmark first, then copy it (Ctrl+C)' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'copying');
+	if (s.selection === null) return { enabled: false, title: 'Select an item to copy it (Ctrl+C)' };
+	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'copy it');
 	return { enabled: true, title: `Copy ${describeSelection(s.selection)} (Ctrl+C)` };
 }
 
 export function pasteTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('paste');
 	if (s.clipLabel === null) return { enabled: false, title: 'Nothing copied yet' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'pasting');
-	return { enabled: true, title: `Paste "${s.clipLabel}" (Ctrl+V): a landmark at the cursor; an interval into the selected one` };
+	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'paste over it');
+	return { enabled: true, title: `Paste "${s.clipLabel}" (Ctrl+V): landmarks at the cursor, intervals into the selection` };
 }

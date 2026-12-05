@@ -144,8 +144,8 @@ describe('SearchBar replace', () => {
 		show({ editing: false });
 		expect(withField().disabled).toBe(true);
 		expect(rbuttons().map((b) => b.disabled)).toEqual([true, true, true, true]);
-		expect(rbuttons().every((b) => /Edit mode/.test(b.title))).toBe(true);
-		expect(document.querySelector('.hint')?.textContent).toMatch(/deleting.*Edit mode/);
+		expect(rbuttons().every((b) => /Click Edit/.test(b.title))).toBe(true);
+		expect(document.querySelector('.hint')?.textContent).toMatch(/replace or delete.*Edit/);
 	});
 
 	it('is available while editing: the field, and a button for one and for all', () => {

@@ -36,7 +36,7 @@ describe('making an annotation while a save is under way', () => {
 		view.saving = true;
 		await view.makeAnnotation({ schema: 's', variant: 's' });
 		expect(made).not.toHaveBeenCalled();
-		expect(view.createError).toMatch(/being saved/);
+		expect(view.createError).toMatch(/Saving your edits/);
 		expect(view.creating).toBe(false);
 	});
 	it('is done when no save is under way', async () => {

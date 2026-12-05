@@ -45,10 +45,10 @@
 	<h1 aria-label={BRAND_NAME}>
 		{#each WORDMARK as { letter, token }, i (i)}<span aria-hidden="true" style:color="var({token})">{letter}</span>{/each}
 	</h1>
-	<button class="xk-button xk-small no-print" type="button" disabled={!canAdd} title={canAdd ? 'Open another view of the recording on show' : `At most ${maxViews} views`} onclick={onAdd}>Add view</button>
+	<button class="xk-button xk-small no-print" type="button" disabled={!canAdd} title={canAdd ? 'Open a second view of this recording' : `At most ${maxViews} views`} onclick={onAdd}>Add view</button>
 	<button class="help xk-button xk-small no-print" type="button" onclick={onKeys}>? keys</button>
-	<button class="xk-button xk-small no-print" type="button" title="Print the page: every view as it is on screen (Ctrl+P)" onclick={onPrint}>Print</button>
-	<button class="xk-button xk-small no-print" type="button" title="Save what the views show as a CSV table" onclick={onExport}>Export</button>
+	<button class="xk-button xk-small no-print" type="button" title="Print every view as shown (Ctrl+P)" onclick={onPrint}>Print</button>
+	<button class="xk-button xk-small no-print" type="button" title="Export what the views show as CSV" onclick={onExport}>Export</button>
 	{#if note}<span class="note no-print" role="status">{note}</span>{/if}
 	<span class="grow"></span>
 	{#if showColumns}

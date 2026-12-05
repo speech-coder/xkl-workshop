@@ -12,9 +12,9 @@ export const MAX_LANE_NAME = 200;
 
 /** Why this name cannot be a lane's, or null. `own` is the lane's present name when it is being renamed. */
 export function laneNameProblem(name: string, lanes: readonly string[], own: string | null = null): string | null {
-	if (name.trim() === '') return 'A lane needs a name.';
-	if ([...name].length > MAX_LANE_NAME) return `A lane's name is at most ${MAX_LANE_NAME} characters.`;
-	if (name !== own && lanes.includes(name)) return `There is a lane called ${name} already.`;
+	if (name.trim() === '') return 'Name the lane.';
+	if ([...name].length > MAX_LANE_NAME) return `Use at most ${MAX_LANE_NAME} characters.`;
+	if (name !== own && lanes.includes(name)) return `A lane named ${name} exists. Pick another name.`;
 	return null;
 }
 
@@ -63,15 +63,15 @@ export function laneTools(s: LaneToolsState): LaneTools {
 	const mods = s.modifiedBy[s.lane] ?? [];
 	return {
 		add: on('Add a lane to this annotation'),
-		properties: on(`The name of ${s.lane}`),
+		properties: on(`Edit the name and nesting of ${s.lane}`),
 		up: moveTarget(s.names, s.lane, -1) === null ? off(`${s.lane} is the first lane`) : on(`Move ${s.lane} up one place`),
 		down: moveTarget(s.names, s.lane, 1) === null ? off(`${s.lane} is the last lane`) : on(`Move ${s.lane} down one place`),
 		delete:
 			s.names.length <= 1
-				? off(`${s.lane} is the last lane: an annotation keeps at least one`)
+				? off(`${s.lane} is the only lane. Keep at least one.`)
 				: mods.length > 0
-					? off(`${mods.join(', ')} ${mods.length === 1 ? 'modifies' : 'modify'} ${s.lane}: delete ${mods.length === 1 ? 'it' : 'them'} first`)
-					: on(`Delete ${s.lane} and everything in it: you are asked first`)
+					? off(`${mods.join(', ')} ${mods.length === 1 ? 'modifies' : 'modify'} ${s.lane}. Delete ${mods.length === 1 ? 'it' : 'them'} first.`)
+					: on(`Delete ${s.lane} and its items. You confirm first.`)
 	};
 }
 
@@ -85,18 +85,18 @@ export function deleteLaneQuestion(lane: string, kind: 'interval' | 'point', ite
 				: `${labelled} ${labelled === 1 ? 'label' : 'labels'}`;
 	return {
 		title: `Delete the lane ${lane}?`,
-		body: `It takes ${what} with it. ${BREAKS} The change is saved at once, and the annotation as it was is kept in its history.`
+		body: `This deletes ${what}. ${BREAKS} The change saves at once; the earlier version stays in history.`
 	};
 }
 
 /** Said whenever a lane is deleted or renamed: lanes are found by their names, by rules, by schemas and by other annotations. */
-export const BREAKS = 'Rules, schemas and other annotations find a lane by its name, so this may break any existing annotation that has a lane of this name.';
+export const BREAKS = 'Rules, schemas and other annotations find lanes by name, so this may break them.';
 
 /** The question asked before a lane is renamed, naming both names, and the schema when its file is renamed with it. */
 export function renameLaneQuestion(from: string, to: string, schemaName: string | null): { title: string; body: string } {
 	return {
 		title: `Rename the lane ${from} to ${to}?`,
-		body: `${BREAKS}${schemaName ? ` The lane is renamed in the file of the schema ${schemaName} too, so annotations made from it earlier will have a lane that the schema no longer names.` : ''} The change is saved at once, and the annotation as it was is kept in its history.`
+		body: `${BREAKS}${schemaName ? ` The lane is renamed in the schema ${schemaName} too. Earlier annotations made from it keep the old name.` : ''} The change saves at once; the earlier version stays in history.`
 	};
 }
 

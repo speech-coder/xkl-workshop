@@ -109,9 +109,9 @@
 			: mode === 'add'
 				? schemaLane.lanes.includes(name)
 					? null
-					: `Also add it to the schema ${schemaLane.schemaName}, so that annotations made from it have this lane`
+					: `Also add it to the schema ${schemaLane.schemaName}, so new annotations get this lane`
 				: name !== own && own !== null && schemaLane.mentioned.includes(own) && !schemaLane.lanes.includes(name)
-					? `Also rename it in the schema ${schemaLane.schemaName}, wherever its file names ${own}`
+					? `Also rename ${own} in the schema ${schemaLane.schemaName}`
 					: null
 	);
 	let unchanged = $derived(mode === 'properties' && name === own && !relationsChanged);
@@ -138,7 +138,7 @@
 
 		{#if mode === 'add' && suggestions.length > 0}
 			<div class="suggest">
-				<span>Lanes of its schema that this annotation lacks:</span>
+				<span>Schema lanes this annotation lacks:</span>
 				{#each suggestions as l (l.name)}
 					<button type="button" class="chip" data-suggest={l.name} title={l.description ?? ''} onclick={() => take(l)}>{l.name} <small>{l.kind === 'point' ? 'landmarks' : 'intervals'}</small></button>
 				{/each}
@@ -156,7 +156,7 @@
 			<label><input type="radio" name="lane-kind" value="point" bind:group={kind} /> landmarks (marks at instants)</label>
 		</fieldset>
 		{#if mode === 'properties' && ruleNotice.length > 0}
-			<p class="warn" role="note">Rules of the schema name this lane: {ruleNotice.join('; ')}. A new name would no longer meet them, and nothing else is changed.</p>
+			<p class="warn" role="note">Schema rules that name this lane: {ruleNotice.join('; ')}. A new name would no longer meet them, and nothing else is changed.</p>
 		{/if}
 		{#if mode === 'properties' && nesting}
 			<fieldset class="nesting">

@@ -60,7 +60,7 @@ describe('GoToTime', () => {
 
 	it('asks for seconds: 10.500 is 10 seconds and 500 milliseconds', () => {
 		const { dialog, type, submit, calls } = show();
-		expect(dialog.querySelector('label span')!.textContent).toMatch(/seconds.*10\.500 is 10 s 500 ms/);
+		expect(dialog.querySelector('label span')!.textContent).toMatch(/Seconds.*3 decimals/);
 		type('10.500');
 		submit();
 		expect(calls.go).toEqual([10500]);
@@ -76,7 +76,7 @@ describe('GoToTime', () => {
 	it('takes 5 s as it takes 5000 ms, and says both are accepted', () => {
 		const { dialog, type, submit, calls } = show();
 		const hint = dialog.querySelector('label span')!.textContent!;
-		expect(hint).toContain('10.500 s');
+		expect(hint).toContain('10.5 s');
 		expect(hint).toContain('10500 ms');
 		type('5 s');
 		submit();
@@ -117,7 +117,7 @@ describe('GoToTime', () => {
 		type('32400');
 		submit();
 		expect(calls.go).toEqual([]);
-		expect(dialog.querySelector('[role="alert"]')!.textContent).toContain('past the end: the recording is 10.500 s long');
+		expect(dialog.querySelector('[role="alert"]')!.textContent).toContain('past the end (10.500 s)');
 		expect(dialog.open).toBe(true);
 	});
 

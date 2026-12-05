@@ -262,7 +262,7 @@ describe('the Insert tool (design 18)', () => {
 		toLane(1);
 		view.selectTool('insert');
 		view.insertSpan(2 * rate, 3 * rate);
-		expect(view.saveNote?.text).toMatch(/^Not cut: .*already labelled "she"/);
+		expect(view.saveNote?.text).toMatch(/^Not cut: "she" already labels/);
 		view.insertSpan(0.5 * rate, 3 * rate);
 		expect(view.saveNote?.text).toMatch(/^Not cut: .*crosses the boundary/);
 		expect(view.dirty).toBe(false);

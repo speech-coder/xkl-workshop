@@ -135,7 +135,7 @@ describe('the lane chosen to look at (design 19, §1.2)', () => {
 		expect(view.chosenLane).toBe(was);
 		press('Y');
 		expect(view.chosenLane).toBe(was);
-		expect(view.saveNote?.text).toMatch(/needs a lane/);
+		expect(view.saveNote?.text).toMatch(/Pick a lane to edit/);
 	});
 
 	it('choosing a lane by the lane the reader is looking at does not move the stepping lane', () => {

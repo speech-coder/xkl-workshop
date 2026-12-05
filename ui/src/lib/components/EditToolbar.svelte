@@ -110,14 +110,14 @@
 	const TOOL_ICON: Record<ToolId, IconName> = { select: 'pointer', insert: 'plus', delete: 'trash' };
 	const TOOL_KEY: Record<ToolId, ToolKey> = { select: 'toolSelect', insert: 'toolInsert', delete: 'toolDelete' };
 	// what a command that waits for a save says: one sentence, so the commands cannot drift apart
-	const WAIT_SAVING = 'Wait: the edits are being saved';
+	const WAIT_SAVING = 'Saving your edits. Try again in a moment.';
 	const MAX_LISTED = 8;
 
-	let open = $state<'checks' | 'selection' | null>(null);
+	let open = $state<'checks' | 'actions' | null>(null);
 	// A popup whose button has gone (Edit left, or the last item outside its lane put right) is closed: nothing else would, and the page
 	// leaves its own keys alone while one is open.
 	$effect(() => {
-		if ((open === 'selection' && !editMode) || (open === 'checks' && !showChecks)) open = null;
+		if ((open === 'actions' && !editMode) || (open === 'checks' && !showChecks)) open = null;
 	});
 	$effect(() => {
 		const now = open !== null;
@@ -141,7 +141,7 @@
 	let failed = $derived(!!saveNote?.failed);
 	let showSave = $derived(editMode || dirty || saving || failed);
 	let editOff = $derived(saving || bare !== null || (!editMode && readOnly !== ''));
-	let editWhy = $derived(bare !== null ? `${bare}: make one with New annotation` : editMode ? 'Back to viewing: nothing can be changed by accident' : readOnly ? `This annotation cannot be edited: ${readOnly}` : 'Edit the labels and boundaries of one lane');
+	let editWhy = $derived(bare !== null ? `${bare}. Click New annotation.` : editMode ? 'Back to View: edits are locked' : readOnly ? `Cannot edit: ${readOnly}` : 'Edit labels and boundaries');
 	let setup = $derived(unreadable.length > 0 || !!settingsError);
 	// How many setup notices there are, and what the Checks button counts: everything it has to say, in one number
 	let setupCount = $derived((settingsError ? 1 : 0) + (unreadable.length > 0 ? 1 : 0));
@@ -175,7 +175,7 @@
 	});
 	// A control that is hidden when the bar narrows may be the one that had the Tab stop.
 	function resized() {
-		if (open === 'selection') open = null; // the menu is placed from its button, which may have moved
+		if (open === 'actions') open = null; // the menu is placed from its button, which may have moved
 		queueMicrotask(() => rove());
 	}
 	// A button pressed with the mouse does not keep the keyboard: the arrows then move the page's window and cursor, as they do before the
@@ -214,12 +214,19 @@
 			(body?.querySelector<HTMLElement>('button') ?? body)?.focus();
 		});
 	});
+	// Up and down move between the rows of the open popup (the Actions menu, or the Checks panel), round the ends; Home and End go to the first and last.
 	function menuKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || !open) return;
+		// the rows are real buttons that stay focusable when a command cannot act (aria-disabled, not disabled), so every one can be reached
+		const items = Array.from(root?.querySelectorAll<HTMLElement>(`[data-popup-body="${open}"] button`) ?? []);
+		if (items.length === 0) return;
 		e.preventDefault();
-		const items = Array.from(root?.querySelectorAll<HTMLElement>('[data-popup-body="selection"] button') ?? []);
+		e.stopPropagation(); // these keys move in the popup; they do not also move the page behind it
 		const at = items.indexOf(document.activeElement as HTMLElement);
-		items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+		const down = e.key === 'ArrowDown';
+		// with no row focused (the popup itself is), Down starts at the first row and Up at the last
+		const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at < 0 ? (down ? 0 : items.length - 1) : (at + (down ? 1 : -1) + items.length) % items.length;
+		items[to].focus();
 	}
 </script>
 
@@ -250,7 +257,7 @@
 <div class="toolbar" class:edit={editMode} bind:this={root} onkeydown={popupKey} role="presentation">
 	<div class="bar" role="toolbar" aria-label="Editing annotations" tabindex="-1" bind:this={bar} onkeydown={barKey} onclick={releaseFocus} onfocusin={(e) => rove(e.target as HTMLElement)}>
 		<span class="switch" role="group" aria-label="Mode">
-			<button type="button" class="mode" data-mode="view" aria-pressed={!editMode} title="Viewing: nothing can be changed by accident" onclick={() => editMode && onMode(false)}>View</button>
+			<button type="button" class="mode" data-mode="view" aria-pressed={!editMode} title="View: edits are locked" onclick={() => editMode && onMode(false)}>View</button>
 			<button
 				type="button"
 				class="mode"
@@ -291,20 +298,20 @@
 					{/each}
 				</span>
 			{/if}
-			<span class="more" role="group" aria-label="Selection">
+			<span class="more" role="group" aria-label="Actions">
 				<button
 					type="button"
-					class="xk-button tbtn selection"
-					data-popup="selection"
+					class="xk-button tbtn actions"
+					data-popup="actions"
 					aria-haspopup="menu"
-					aria-expanded={open === 'selection'}
+					aria-expanded={open === 'actions'}
 					title="What to do with the selection: merge, label, cut, copy, paste"
-					onclick={() => (open = open === 'selection' ? null : 'selection')}
+					onclick={() => (open = open === 'actions' ? null : 'actions')}
 				>
-					Selection <Icon name="chevron" size="0.9em" />
+					Actions <Icon name="chevron" size="0.9em" />
 				</button>
-				{#if open === 'selection'}
-					<div class="xk-menu popup" role="menu" aria-label="Selection commands" data-popup-body="selection" onkeydown={menuKey} tabindex="-1">
+				{#if open === 'actions'}
+					<div class="xk-menu popup" role="menu" aria-label="Commands for the selection" data-popup-body="actions" onkeydown={menuKey} tabindex="-1">
 						{#each [['merge', 'merge', 'Merge', tools.merge, true, onMerge], ['label', 'tag', 'Label', tools.label, true, onLabel], ['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste]] as const as [id, icon, label, t, waits, go] (id)}
 							{#if id === 'cut'}<div class="xk-menu-sep" role="separator"></div>{/if}
 							<button
@@ -325,7 +332,7 @@
 				{/if}
 			</span>
 		{:else}
-			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Read-only. Switch to Edit to change labels and boundaries.'}</span>
+			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Click Edit to change labels and boundaries.'}</span>
 		{/if}
 
 		<span class="spacer"></span>
@@ -360,7 +367,7 @@
 					<Icon name={problems > 0 ? 'warn' : 'check'} /> <span class="words">Checks</span>{#if problems > 0}<span class="badge">{problems}</span>{/if}
 				</button>
 				{#if open === 'checks'}
-					<div class="xk-menu popup list" role="dialog" aria-label="Checks" data-popup-body="checks" tabindex="-1">
+					<div class="xk-menu popup list" role="dialog" aria-label="Checks" data-popup-body="checks" onkeydown={menuKey} tabindex="-1">
 						{#if outside.length}
 							<div class="xk-menu-heading" role="presentation" data-section="outside">Outside {outside.length === 1 ? 'its' : 'their'} parent lane ({outside.length})</div>
 							{#each outside.slice(0, MAX_LISTED) as v, i (i)}
@@ -375,8 +382,8 @@
 						{/if}
 						{#if nestingPairs > 0}
 							<div class="xk-menu-heading" role="presentation" data-section="nesting">Nesting ({nestingCount})</div>
-							<button type="button" class="xk-menu-item step" data-step="nesting" title="Where nested lanes disagree: a boundary of the parent lane with none of its child lane near it" onclick={() => choose(onNesting)}>
-								<span class="grow">{nestingOpen ? 'Hide the stepper' : nestingCount > 0 ? `${nestingCount} ${nestingCount === 1 ? 'disagreement' : 'disagreements'}: step through them` : 'No disagreements: open the stepper'}</span>
+							<button type="button" class="xk-menu-item step" data-step="nesting" title="Parent-lane boundaries that the child lane misses" onclick={() => choose(onNesting)}>
+								<span class="grow">{nestingOpen ? 'Hide the stepper' : nestingCount > 0 ? `${nestingCount} ${nestingCount === 1 ? 'disagreement' : 'disagreements'}. Step through them` : 'No disagreements. Open the stepper'}</span>
 								<span class="key">{K.nesting}</span>
 							</button>
 						{/if}
@@ -384,7 +391,7 @@
 							<div class="xk-menu-heading" role="presentation" data-section="setup">Setup</div>
 							{#if settingsError}<div class="setup-row" title={settingsError}><Icon name="warn" size="0.95em" /> settings file not used</div>{/if}
 							{#if unreadable.length > 0}
-								<div class="setup-row" title="The schema's contain rules number {unreadable.join(', ')} could not be read, and are not checked"><Icon name="warn" size="0.95em" /> {unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read</div>
+								<div class="setup-row" title="Contain rules {unreadable.join(', ')} are unreadable and not checked"><Icon name="warn" size="0.95em" /> {unreadable.length} containment {unreadable.length === 1 ? 'rule' : 'rules'} could not be read</div>
 						{/if}
 						{/if}
 					</div>
@@ -400,7 +407,7 @@
 				class:done={!dirty && !saving && !failed}
 				aria-label={saving ? 'Saving…' : failed ? 'Retry save' : dirty ? 'Save' : 'Saved'}
 				aria-disabled={saving || (!dirty && !failed) ? 'true' : undefined}
-				title={saving ? 'Saving…' : failed ? 'Try the save again' : dirty ? `Save (${K.save})` : 'Nothing to save'}
+				title={saving ? 'Saving…' : failed ? 'Retry the save' : dirty ? `Save (${K.save})` : 'Nothing to save'}
 				onclick={() => run(!saving && (dirty || failed), onSave)}
 			>
 				{#if saving}<Icon name="spinner" /> <span class="label">Saving…</span>{:else if failed}<Icon name="save" /> <span class="label">Retry save</span>{:else if dirty}<Icon name="save" /> <span class="label">Save</span> <span class="key">Ctrl S</span>{:else}<Icon name="check" /> <span class="label">Saved</span>{/if}
@@ -411,14 +418,14 @@
 	<div class="strip">
 		<div class="status" role="status" class:failed>
 			{#if editMode && laneName}
-				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}{#if runSize > 1}&nbsp;·&nbsp;<span class="toolchip" data-run-chip title="{runSize} labels are selected: Ctrl+J merges them, Ctrl+← and Ctrl+→ move them 1 ms (Shift: 10 ms), p plays them, Escape gives the run up">{runSize} labels</span>{/if}</span>
+				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}{#if runSize > 1}&nbsp;·&nbsp;<span class="toolchip" data-run-chip title="{runSize} labels selected. Ctrl+J merges, Ctrl+←/→ nudges 1 ms (Shift: 10 ms), p plays, Escape clears">{runSize} labels</span>{/if}</span>
 			{/if}
 			<span class="state" class:dirty class:failed>
 				<span class="dot" aria-hidden="true"></span>
 				{#if saving}<strong>Saving {editCount} {editCount === 1 ? 'edit' : 'edits'}…</strong>{:else if dirty}<strong>{editCount} unsaved {editCount === 1 ? 'edit' : 'edits'}</strong>{:else}No changes{/if}
 			</span>
 			{#if autosave.enabled}
-				<span class="autosave" title="Saves {autosave.seconds} s after the last change, where it was already settled how to save this recording">Autosave on</span>
+				<span class="autosave" title="Saves {autosave.seconds} s after your last change">Autosave on</span>
 			{/if}
 			{#if saveNote}
 				<span class="note" class:failed={saveNote.failed} title={saveNote.text}>{#if saveNote.failed}<Icon name="warn" size="0.95em" /> {/if}{saveNote.text}</span>

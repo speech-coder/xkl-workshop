@@ -5,8 +5,8 @@ const ok = { selected: true, loaded: true, failed: false, sets: 1, lanes: 3 };
 
 describe('bareReason', () => {
 	it('says a recording with no annotation has none, and an annotation with no lanes has none', () => {
-		expect(bareReason({ ...ok, sets: 0, lanes: 0 })).toBe('This recording has no annotation yet');
-		expect(bareReason({ ...ok, lanes: 0 })).toBe('This annotation has no lanes');
+		expect(bareReason({ ...ok, sets: 0, lanes: 0 })).toBe('No annotation yet');
+		expect(bareReason({ ...ok, lanes: 0 })).toBe('No lanes in this annotation');
 	});
 	it('says nothing when there is something to edit, or when it cannot be known yet', () => {
 		expect(bareReason(ok)).toBeNull();
@@ -18,10 +18,10 @@ describe('bareReason', () => {
 
 describe('newAnnotationButton', () => {
 	it('is on, or dimmed with the reason: a save under way first, then the open form', () => {
-		expect(newAnnotationButton({ saving: false, open: false })).toEqual({ off: false, title: 'Make another annotation of this recording from a schema' });
-		expect(newAnnotationButton({ saving: true, open: false })).toEqual({ off: true, title: 'Wait: the edits are being saved' });
-		expect(newAnnotationButton({ saving: true, open: true }).title).toBe('Wait: the edits are being saved');
-		expect(newAnnotationButton({ saving: false, open: true })).toEqual({ off: true, title: 'The form that makes another annotation is open' });
+		expect(newAnnotationButton({ saving: false, open: false })).toEqual({ off: false, title: 'Make a new annotation from a schema' });
+		expect(newAnnotationButton({ saving: true, open: false })).toEqual({ off: true, title: 'Saving your edits. Try again in a moment.' });
+		expect(newAnnotationButton({ saving: true, open: true }).title).toBe('Saving your edits. Try again in a moment.');
+		expect(newAnnotationButton({ saving: false, open: true })).toEqual({ off: true, title: 'The New annotation form is open.' });
 	});
 });
 describe('toolbarShown and canMakeAnother', () => {

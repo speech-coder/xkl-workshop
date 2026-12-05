@@ -159,7 +159,7 @@
 	<div class="head">
 		<strong>{title}</strong>
 		<span class="at">{at}</span>
-		<button type="button" class="x" title={fresh ? 'Close (Esc): drops what was inserted' : 'Close (Esc): leaves it as it was'} aria-label="Close" tabindex="-1" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(false)}>✕</button>
+		<button type="button" class="x" title={fresh ? 'Close (Esc): discard the insert' : 'Close (Esc): keep it unchanged'} aria-label="Close" tabindex="-1" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(false)}>✕</button>
 	</div>
 	<label class="row">
 		<span class="name">Label</span>
@@ -179,7 +179,7 @@
 	</label>
 	{#if problem}<div id="{uid}-problem" class="problem" role="alert">{problem}</div>{:else}<div class="hint"><kbd>Enter</kbd> keeps it · <kbd>Esc</kbd> {fresh ? 'drops what was inserted' : 'leaves it as it was'}</div>{/if}
 	<DialogActions>
-		<button type="button" class="more" title="Open the Properties dialog: the other edge, the place, snap to a parent" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(true, true)}>More…</button>
+		<button type="button" class="more" title="Open Properties: edit times, snap to a parent" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(true, true)}>More…</button>
 		<button type="button" class="cancel" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(false)}>Cancel</button>
 		<button type="button" class="primary ok" onpointerdown={holdFocus} onmousedown={holdFocus} onclick={() => finish(true)}>OK</button>
 	</DialogActions>

@@ -20,10 +20,10 @@ export function recordingName(id: string): string {
 
 /** Why this variant cannot be used, or null. `taken` are the variants the recording already has. */
 export function variantProblem(variant: string, taken: readonly string[]): string | null {
-	if (variant === '') return 'Give the annotation a name for its file.';
-	if (!VARIANT.test(variant)) return 'Use letters, digits, _ and - only, up to 64 of them: the name is part of a file name.';
+	if (variant === '') return 'Name the annotation.';
+	if (!VARIANT.test(variant)) return 'Use up to 64 letters, digits, _ or -.';
 	// compared without case: on Windows and macOS a file called Lamit is the file called lamit
-	if (taken.some((t) => t.toLowerCase() === variant.toLowerCase())) return `This recording already has an annotation called ${variant}: give another name.`;
+	if (taken.some((t) => t.toLowerCase() === variant.toLowerCase())) return `An annotation called ${variant} exists. Pick another name.`;
 	return null;
 }
 
@@ -31,7 +31,7 @@ export function variantProblem(variant: string, taken: readonly string[]): strin
 export function lanesProblem(schema: AnnotationSchema, ticked: ReadonlySet<string>): string | null {
 	if (ticked.size === 0) return 'Tick at least one lane.';
 	for (const l of schema.lanes) {
-		if (ticked.has(l.name) && l.modifies && !ticked.has(l.modifies)) return `${l.name} modifies ${l.modifies}: tick ${l.modifies} too, or leave ${l.name} out.`;
+		if (ticked.has(l.name) && l.modifies && !ticked.has(l.modifies)) return `${l.name} modifies ${l.modifies}. Tick ${l.modifies}, or untick ${l.name}.`;
 	}
 	return null;
 }

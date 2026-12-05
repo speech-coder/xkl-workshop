@@ -71,7 +71,7 @@
 		aria-haspopup="menu"
 		aria-expanded={open}
 		bind:this={trigger}
-		title="Show or hide the tracks of the page"
+		title="Show or hide tracks"
 		onclick={() => (open = !open)}
 	>Show ▾</button>
 	{#if open}
@@ -82,7 +82,7 @@
 			{/each}
 			<hr class="xk-menu-rule" />
 			<div class="xk-menu-heading" role="presentation">Tracks</div>
-			<button type="button" class="xk-menu-item" role="menuitemcheckbox" aria-checked="true" disabled title="The waveform is always shown, with its time axis">Waveform</button>
+			<button type="button" class="xk-menu-item" role="menuitemcheckbox" aria-checked="true" disabled title="The waveform and time axis always show">Waveform</button>
 			{#each TRACKS as t (t)}
 				<button
 					type="button"

@@ -178,7 +178,7 @@ export class ViewController implements CardLike {
 	 */
 	setShown = (next: Shown) => {
 		if (hidesAnnotations(this.shown, next)) {
-			const why = this.saving ? 'Saving: hide the annotations when it is done.' : this.editingId !== null || this.editingPoint || this.dragging !== null ? 'Finish or cancel the label being edited, then hide the annotations.' : null;
+			const why = this.saving ? 'Saving. Hide the annotations when it is done.' : this.editingId !== null || this.editingPoint || this.dragging !== null ? 'Finish or cancel the label edit first.' : null;
 			if (why) {
 				this.shown = withAnnotations(next);
 				this.sayKey(why);
@@ -203,7 +203,7 @@ export class ViewController implements CardLike {
 		const next = this.askHide;
 		this.askHide = null;
 		if (!next) return;
-		if (this.saving) return this.sayKey('Saving: undo and hide the annotations when it is done.'); // nothing is dropped under a save in flight
+		if (this.saving) return this.sayKey('Saving. Undo and hide when it is done.'); // nothing is dropped under a save in flight
 		this.edits = noEdits();
 		this.saveNote = null;
 		this.setShown(next);
@@ -220,7 +220,7 @@ export class ViewController implements CardLike {
 			this.schemasProblems = got.problems;
 		} catch (e) {
 			this.schemasList = [];
-			this.schemasError = `The annotation schemas could not be read: ${e instanceof Error ? e.message : String(e)}`;
+			this.schemasError = `Cannot read the annotation schemas: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	};
 
@@ -287,14 +287,14 @@ export class ViewController implements CardLike {
 	 * selection does not).
 	 */
 	editSelected = () => {
-		if (this.refuseRun('changing a label')) return;
+		if (this.refuseRun('change its label')) return;
 		if (this.selectedPoint) {
 			this.requestEditLandmark();
 			return;
 		}
 		const hit = this.selectedInterval();
 		if (!hit) {
-			this.saveNote = { text: 'Click a label first, then press F2 (or Enter on it) to edit it.', failed: false };
+			this.saveNote = { text: 'Click a label, then press F2 (or Enter on it) to edit it.', failed: false };
 			return;
 		}
 		this.requestEdit(hit.lane.item, hit.iv.id);
@@ -342,7 +342,7 @@ export class ViewController implements CardLike {
 			this.sayKey('Playing the region w\u2192e');
 			this.waveform?.playRegion(Math.min(this.selectionStart!, this.selectionEnd!), Math.max(this.selectionStart!, this.selectionEnd!));
 		} else {
-			this.error = 'Nothing to play: select a label, or set a region with w and e.';
+			this.error = 'Nothing to play. Select a label, or set a region with w and e.';
 		}
 	};
 
@@ -353,7 +353,7 @@ export class ViewController implements CardLike {
 	openForEditing = (): boolean => {
 		if (this.editMode) return true;
 		if (this.setReadOnly) {
-			this.saveNote = { text: `This annotation cannot be edited: ${this.setReadOnly}.`, failed: false };
+			this.saveNote = { text: `Cannot edit: ${this.setReadOnly}.`, failed: false };
 			return false;
 		}
 		this.setEditMode(true);
@@ -362,7 +362,7 @@ export class ViewController implements CardLike {
 
 	/** Enter or F2 on a focused label: it is the selection and is edited, unless a run is selected (the editor is for one label). */
 	editLabelByKey = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
-		if (this.refuseRun('changing a label')) return;
+		if (this.refuseRun('change its label')) return;
 		this.activeTier = tier.name;
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
@@ -415,7 +415,7 @@ export class ViewController implements CardLike {
 	requestEditLandmark = () => {
 		if (!this.selectedPoint) return;
 		if (!this.editMode) {
-			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
+			this.saveNote = { text: 'Click Edit to change a label.', failed: false };
 			return;
 		}
 		if (this.saving || !this.canChangeNow()) return;
@@ -428,7 +428,7 @@ export class ViewController implements CardLike {
 	/** Edit a label: in Edit mode, and then that lane is the one being edited. */
 	requestEdit = (item: number, id: string) => {
 		if (!this.editMode) {
-			this.saveNote = { text: 'Switch to Edit mode (the Edit switch above the lanes) to change a label.', failed: false };
+			this.saveNote = { text: 'Click Edit to change a label.', failed: false };
 			return;
 		}
 		if (this.saving || !this.canChangeNow()) return;
@@ -443,7 +443,7 @@ export class ViewController implements CardLike {
 	chooseSet = (i: number) => {
 		if (i === this.tierSetIndex || !this.tierSets[i]) return;
 		if (this.editMode && this.app.editingElsewhere(this, this.tierSets[i].source)) {
-			this.saveNote = { text: 'That annotation is being edited in another view: save there, or go back to viewing, first.', failed: true };
+			this.saveNote = { text: 'Another view is editing this annotation. Save there, or switch it to View.', failed: true };
 			return;
 		}
 		this.tierSetIndex = i;
@@ -452,12 +452,12 @@ export class ViewController implements CardLike {
 	setEditMode = (on: boolean) => {
 		if (on === this.editMode || this.saving) return;
 		if (on && this.setReadOnly) {
-			this.saveNote = { text: `This annotation cannot be edited: ${this.setReadOnly}.`, failed: false };
+			this.saveNote = { text: `Cannot edit: ${this.setReadOnly}.`, failed: false };
 			return;
 		}
 		// An annotation is edited in one view at a time: the others show it.
 		if (on && this.app.editingElsewhere(this)) {
-			this.saveNote = { text: 'This annotation is being edited in another view: save there, or go back to viewing, first.', failed: true };
+			this.saveNote = { text: 'Another view is editing this annotation. Save there, or switch it to View.', failed: true };
 			return;
 		}
 		// the lane looked at goes with the reader into Edit and back out (design 19, §1.2)
@@ -522,7 +522,7 @@ export class ViewController implements CardLike {
 	/** The `Y` key: no lane. Not in Edit, where an edit needs a lane. */
 	noLane = () => {
 		if (this.editMode) {
-			this.saveNote = { text: 'An edit needs a lane: go back to viewing to look at none.', failed: false };
+			this.saveNote = { text: 'Pick a lane to edit, or switch to View.', failed: false };
 			return;
 		}
 		this.setViewLane(null);
@@ -650,7 +650,7 @@ export class ViewController implements CardLike {
 		this.editingId = null;
 		const meta = id ? this.labelMeta[id] : undefined;
 		if (meta && this.isJustAdded('interval', meta.ref)) {
-			this.saveNote = { text: 'The interval was cut and has no label: it is out of view; scroll to it, click it and press F2 to name it.', failed: false };
+			this.saveNote = { text: 'The interval is cut but out of view. Scroll to it, click it and press F2 to name it.', failed: false };
 		}
 		this.justAdded = null;
 	};
@@ -806,7 +806,7 @@ export class ViewController implements CardLike {
 	landmarkLabelUnshown = () => {
 		this.editingPoint = false;
 		if (this.selectedPoint && this.isJustAdded('point', this.selectedPoint)) {
-			this.saveNote = { text: 'The landmark was added as "?", out of view: scroll to it, click it and press F2 to name it.', failed: false };
+			this.saveNote = { text: 'The landmark is added as "?", out of view. Scroll to it, click it and press F2 to name it.', failed: false };
 		}
 		this.justAdded = null;
 	};
@@ -939,7 +939,7 @@ export class ViewController implements CardLike {
 			this.restoredLevel = null;
 			const why = sets.find((x) => x.rules_error)?.rules_error;
 			const notes: string[] = [];
-			if (why) notes.push(`The annotation schema did not load, so a boundary moves alone, in its own lane: ${why}`);
+			if (why) notes.push(`Schema not loaded, so boundaries move alone: ${why}`);
 			if (skipped.length > 0) {
 				// never just missing: which TextGrid, and why it could not be made an annotation
 				const list = skipped.slice(0, 3).map((x) => `${x.source} (${x.reason})`).join('; ');
@@ -963,8 +963,8 @@ export class ViewController implements CardLike {
 			schemaName: sch.name,
 			where:
 				sch.source === 'user'
-					? `A change is written to ${sch.path}, with its comments kept.`
-					: 'A change is written to your copy of this schema, made in your schemas folder with the first change; the shipped schema is not touched.',
+					? `Changes go to ${sch.path}; its comments stay.`
+					: 'Your first change makes your own copy of this schema. The shipped schema stays as is.',
 			intervalLanes: this.allLanes.filter((l) => l.kind === 'interval' && l.name !== lane).map((l) => l.name),
 			otherLanes: this.allLanes.filter((l) => l.name !== lane).map((l) => l.name)
 		};
@@ -986,8 +986,8 @@ export class ViewController implements CardLike {
 			await this.loadSchemas();
 			this.saveNote = {
 				text: got.copied
-					? `Made your copy of ${sch.name} (${got.path}) and opened it. Changes you save in the editor are read here within a few seconds.`
-					: `Opened ${got.path}. Changes you save in the editor are read here within a few seconds.`,
+					? `Made your copy of ${sch.name} (${got.path}) and opened it. Saved changes appear here within seconds.`
+					: `Opened ${got.path}. Saved changes appear here within seconds.`,
 				failed: false
 			};
 		} catch (e) {
@@ -1033,7 +1033,7 @@ export class ViewController implements CardLike {
 			await this.refreshRules();
 			this.saveNote = {
 				text: copied
-					? `Made your copy of ${sch.name} (${where}) and wrote ${saying?.copied ?? `the nesting of ${lane}`} to it. The shipped schema is not touched.`
+					? `Made your copy of ${sch.name} (${where}) and wrote ${saying?.copied ?? `the nesting of ${lane}`} to it. The shipped schema stays as is.`
 					: `Wrote ${saying?.done ?? `the nesting of ${lane}`} to ${where}.`,
 				failed: false
 			};
@@ -1062,7 +1062,7 @@ export class ViewController implements CardLike {
 				const at = this.currentSchema?.lanes.some((l) => l.name === r.before) ? r.before : '';
 				// the lane is in the annotation whatever the schema says, so the dialog closes either way (a retry would add it twice);
 				// the status line says whether the schema took it
-				await this.runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `The lane ${r.name} is in the annotation; the schema was not changed: ` });
+				await this.runSchemaEdits(r.name, [{ op: 'add_lane', lane: r.name, kind: r.kind, ...(at ? { before: at } : {}) }], { done: `the lane ${r.name}`, copied: `the lane ${r.name}`, unwritten: `Added ${r.name} to the annotation; the schema is unchanged: ` });
 			}
 		} else {
 			const own = d.name ?? '';
@@ -1073,7 +1073,7 @@ export class ViewController implements CardLike {
 			// asked first: the schema's file follows the rename only with the box ticked, and then carries the lane's relations along
 			let followed = false;
 			if (done && renamed && r.inSchema) {
-				done = await this.runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `${own} is renamed ${r.name} in the annotation; the schema was not changed: ` });
+				done = await this.runSchemaEdits(r.name, [{ op: 'rename_lane', lane: own, new_name: r.name }], { done: `${r.name} in place of ${own}`, copied: `${r.name} in place of ${own}`, unwritten: `Renamed ${own} to ${r.name} in the annotation; the schema is unchanged: ` });
 				followed = done;
 				// the annotation has its new name, so the dialog does not stay on a rename it cannot repeat: the status line says what is where
 				if (!done) this.laneDialog = null;
@@ -1147,7 +1147,7 @@ export class ViewController implements CardLike {
 			this.editLaneRaw = name && now ? ([...now.tiers, ...(now.point_tiers ?? [])].find((t) => t.name === name)?.item ?? null) : null;
 			this.saveNote = {
 				text:
-					change.op === 'add' ? `Added the lane ${change.name}.` : change.op === 'move' ? `Moved the lane ${change.name}.` : change.op === 'rename' ? `Renamed ${change.name} to ${change.new_name}.` : `Deleted the lane ${change.name}. The annotation as it was is in its history.`,
+					change.op === 'add' ? `Added the lane ${change.name}.` : change.op === 'move' ? `Moved the lane ${change.name}.` : change.op === 'rename' ? `Renamed ${change.name} to ${change.new_name}.` : `Deleted the lane ${change.name}. The earlier version stays in history.`,
 				failed: false
 			};
 			return true;
@@ -1169,7 +1169,7 @@ export class ViewController implements CardLike {
 		// The form can be open when a save starts (Ctrl+S, autosave); making an annotation switches the view to the new one, and the save
 		// puts it back on its own when it is over. So it waits: the reader says Create again.
 		if (this.saving) {
-			this.createError = 'The edits are being saved. Create it again when that is done.';
+			this.createError = 'Saving your edits. Create it again in a moment.';
 			return;
 		}
 		this.creating = true;
@@ -1185,12 +1185,12 @@ export class ViewController implements CardLike {
 				const at = sets.findIndex((x) => x.source === made.source);
 				this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
 				this.tiersLoaded = true;
-				this.saveNote = { text: `Made ${made.source}: one empty interval in each interval lane, to be cut and labelled.`, failed: false };
+				this.saveNote = { text: `Made ${made.source}. Each interval lane has one empty interval to cut and label.`, failed: false };
 				this.setEditMode(true);
 			} catch (e) {
 				// made, but not read back: say so, and offer to read again (the form would only meet "that name exists")
 				this.tiersLoaded = false;
-				this.tiersError = `${made.source} was made, but its lanes could not be read: ${e instanceof Error ? e.message : String(e)}`;
+				this.tiersError = `Made ${made.source}, but its lanes are unreadable: ${e instanceof Error ? e.message : String(e)}`;
 			}
 		} catch (e) {
 			this.createError = e instanceof Error ? e.message : String(e);
@@ -1210,7 +1210,7 @@ export class ViewController implements CardLike {
 			this.tierSets = mergeSets(this.tierSets, sets, sourcesEdited(this.edits));
 			const at = sets.findIndex((x) => x.source === source);
 			this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
-			this.saveNote = { text: `Reloaded ${source}; your edits to it were dropped.`, failed: false };
+			this.saveNote = { text: `Reloaded ${source}; your edits to it are dropped.`, failed: false };
 		} catch (e) {
 			this.saveNote = { text: `Not reloaded: ${e instanceof Error ? e.message : String(e)}`, failed: true };
 		}
@@ -1738,7 +1738,7 @@ export class ViewController implements CardLike {
 		this.intervalEnd = gesture === 'span' ? { start: sp.begin, end: sp.end } : null;
 		this.annotateError = null;
 		if (this.canAnnotateNow()) this.annotate = { kind: gesture, begin: sp.begin, end: sp.end };
-		else if (gesture === 'span') this.saveNote = { text: 'The region is set. Switch to Edit to annotate it; p plays it.', failed: false };
+		else if (gesture === 'span') this.saveNote = { text: 'Region set. Click Edit to annotate it, or press p to play it.', failed: false };
 	};
 
 	// --- the Annotate dialog (design 17) -----------------------------------------------------------------------------------------------
@@ -1771,14 +1771,14 @@ export class ViewController implements CardLike {
 	 * else. The end at the recording's last sample is the recording's end, as for a drag. Cancel leaves the region, so a opens it again.
 	 */
 	annotateRegion = () => {
-		if (!this.editMode) return this.sayKey('Switch to Edit to annotate the region.');
-		if (!this.spanEnabled) return this.sayKey('There is no lane to annotate: make one with New annotation.');
+		if (!this.editMode) return this.sayKey('Click Edit to annotate the region.');
+		if (!this.spanEnabled) return this.sayKey('No lane to annotate. Click New annotation.');
 		if (this.annotate !== null || this.annotateBusy || this.helpOpen || !this.canAnnotateNow()) return; // the dialog is open already, or a list of keys is
 		const b = this.selectionStart;
 		const e = this.selectionEnd;
-		if (b === null && e === null) return this.sayKey('Set the region first: w at its beginning, e at its end.');
-		if (b === null) return this.sayKey('The beginning of the region is missing: press w where it begins.');
-		if (e === null) return this.sayKey('The end of the region is missing: press e where it ends.');
+		if (b === null && e === null) return this.sayKey('Set a region first: w marks the start, e the end.');
+		if (b === null) return this.sayKey('No region start. Press w where it begins.');
+		if (e === null) return this.sayKey('No region end. Press e where it ends.');
 		const sp = spanOf(Math.min(b, e), Math.max(b, e), this.timeline.totalSamples);
 		const kind = sp.begin === sp.end ? 'point' : 'span';
 		this.sayKey(null);
@@ -1832,7 +1832,7 @@ export class ViewController implements CardLike {
 		const a = this.annotate;
 		if (!a || this.annotateBusy) return;
 		if (this.saving) {
-			this.annotateError = 'Wait: the edits are being saved.';
+			this.annotateError = 'Saving your edits. Try again in a moment.';
 			return;
 		}
 		this.annotateBusy = true;
@@ -1845,7 +1845,7 @@ export class ViewController implements CardLike {
 			const end = a.kind === 'point' ? begin : Math.min(this.ms2sample(r.endMs), total);
 			if (r.lane.schema) {
 				// a lane of the schema is saved at once, so what can be refused is refused before it is added
-				const bad = annotateLabelProblem(r.label.trim()) ?? (a.kind === 'span' && !(end > begin) ? 'There is no span: the end must be after the start.' : null);
+				const bad = annotateLabelProblem(r.label.trim()) ?? (a.kind === 'span' && !(end > begin) ? 'The end must come after the start.' : null);
 				const set0 = this.tierSets[this.tierSetIndex];
 				const rule = r.lane.kind === 'point' && set0 ? insertProblem({ rules: this.linkRules, lanes: this.containLanes, lane: r.lane.name, sample: begin, sampleRate: rate, endSample: lastSampleInside(set0.xmax_s, rate) }) : null;
 				if (bad || rule) return void (this.annotateError = bad ?? `Not added: ${rule}`);
@@ -2084,7 +2084,7 @@ export class ViewController implements CardLike {
 			return;
 		}
 		// it was changed since the list was drawn: say so rather than do nothing
-		this.saveNote = { text: `"${v.item.label}" in ${v.lane} is not where it was: the list has changed, open it again.`, failed: false };
+		this.saveNote = { text: `"${v.item.label}" in ${v.lane} has moved. Open the list again.`, failed: false };
 	};
 
 	/** The file's reference to a matched label, and what the file has there. */
@@ -2107,7 +2107,7 @@ export class ViewController implements CardLike {
 			const text = replaceIn(here.label, this.query, this.replacement);
 			const target = this.labelTarget(here);
 			if (here.item !== this.editLane) {
-				this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+				this.saveNote = { text: 'Click the lane name to edit it first.', failed: false };
 				return;
 			}
 			if (text !== null && text !== here.label && target) {
@@ -2217,11 +2217,11 @@ export class ViewController implements CardLike {
 		const lane = this.labelTiers.find((t) => t.item === this.editLane);
 		const file = set?.tiers.find((t) => t.item === this.editLane);
 		if (!set || !lane || !file) {
-			this.saveNote = { text: 'Choose the lane to cut in first (click its name), then put the cursor where the new boundary goes.', failed: false };
+			this.saveNote = { text: 'Click a lane name, then place the cursor where the boundary goes.', failed: false };
 			return;
 		}
 		if (this.cursorSample === null) {
-			this.saveNote = { text: 'Click in the waveform to put the cursor where the new boundary goes.', failed: false };
+			this.saveNote = { text: 'Click the waveform to place the boundary.', failed: false };
 			return;
 		}
 		this.keepCursorInView();
@@ -2294,11 +2294,11 @@ export class ViewController implements CardLike {
 		const set = this.tierSets[this.tierSetIndex];
 		const file = set?.tiers.find((t) => t.item === this.editLane);
 		if (!set || !file) {
-			this.saveNote = { text: 'Choose the lane to merge in first (click its name), then click the interval.', failed: false };
+			this.saveNote = { text: 'Click a lane name, then the interval to merge.', failed: false };
 			return;
 		}
 		if (!this.selectedRef || this.selectedRef.item !== file.item) {
-			this.saveNote = { text: 'Click the interval in the lane being edited first: it is merged with the one after it.', failed: false };
+			this.saveNote = { text: 'Click an interval in the lane being edited. It merges with the next.', failed: false };
 			return;
 		}
 		this.startMerge(file.item, Number(this.selectedRef.id.split(':').pop()));
@@ -2314,7 +2314,7 @@ export class ViewController implements CardLike {
 		if (!set || !file) return;
 		const pair = pairAfter(this.edits, set.source, file, index);
 		if (!pair) {
-			this.saveNote = { text: 'Not merged: there is no interval after this one.', failed: true };
+			this.saveNote = { text: 'Not merged: no interval follows.', failed: true };
 			return;
 		}
 		this.saveNote = null;
@@ -2339,7 +2339,7 @@ export class ViewController implements CardLike {
 		else if (point && rate) this.timeline = zoomAroundPoint(this.timeline, Math.round(point.t_s * rate), w); // a landmark that was picked wins over the interval the cursor is in
 		else if (hit) this.timeline = zoomToInterval(this.timeline, hit.iv.start_sample, hit.iv.end_sample, w);
 		else if (this.selectionStart !== null && this.selectionEnd !== null) this.timeline = zoomToInterval(this.timeline, Math.min(this.selectionStart, this.selectionEnd), Math.max(this.selectionStart, this.selectionEnd), w);
-		else this.sayKey('Nothing to zoom to: select a label or a landmark, or set a region with w and e');
+		else this.sayKey('Nothing to zoom to. Select an item, or set a region with w and e.');
 	};
 
 	/** The labels of the run, merged into one (design 18, T6): asks first, and which label is kept when they differ. */
@@ -2361,7 +2361,7 @@ export class ViewController implements CardLike {
 		if (!this.canChangeNow()) return;
 		const r = this.runInFile();
 		if (!r) {
-			this.saveNote = { text: 'Not merged: the run is not in the lane as it was selected. Select it again.', failed: true };
+			this.saveNote = { text: 'Not merged: the run changed. Select it again.', failed: true };
 			return;
 		}
 		this.saveNote = null;
@@ -2377,7 +2377,7 @@ export class ViewController implements CardLike {
 		const r = this.runInFile();
 		// What was answered is about the labels that were shown: if the run has changed since, say so.
 		if (!r || r.index !== asked.index || r.count !== asked.count || runLabels(r.live).join('\u0000') !== asked.labels.join('\u0000')) {
-			this.saveNote = { text: 'Not merged: the labels have changed since you were asked.', failed: true };
+			this.saveNote = { text: 'Not merged: the labels changed meanwhile.', failed: true };
 			return;
 		}
 		const merged = mergeRun(this.edits, r.set.source, r.file, r.index, r.count, how);
@@ -2410,7 +2410,7 @@ export class ViewController implements CardLike {
 		if (delta === 0) return;
 		const bounds = [...run.intervals.map((x) => x.startBound), run.intervals[run.intervals.length - 1].endBound];
 		if (bounds.some((b) => b === null)) {
-			this.saveNote = { text: 'Not moved: the run reaches the start of the lane or the end of the recording, which do not move.', failed: true };
+			this.saveNote = { text: 'Not moved: the run touches the lane start or the recording end.', failed: true };
 			return;
 		}
 		const before = this.edits;
@@ -2479,7 +2479,7 @@ export class ViewController implements CardLike {
 		if (!set || !file) return;
 		const pair = pairAt(this.edits, set.source, file, sample, this.timeline.sampleRate);
 		if (!pair) {
-			this.saveNote = { text: 'There is no boundary there to remove.', failed: false };
+			this.saveNote = { text: 'No boundary there to remove.', failed: false };
 			return;
 		}
 		this.startMerge(item, pair.first.index, true);
@@ -2519,13 +2519,13 @@ export class ViewController implements CardLike {
 	};
 
 	openProperties = () => {
-		if (this.refuseRun('Properties')) return;
+		if (this.refuseRun('open its properties')) return;
 		if (!this.canChangeNow()) return;
 		let pick: { item: number; id: string | null; index: number } | null = null;
 		if (this.selectedPoint) {
 			if (this.selectedPoint.item === this.editLane) pick = { item: this.selectedPoint.item, id: null, index: this.selectedPoint.index };
 			else {
-				this.saveNote = { text: 'Choose the lane of that landmark to edit first (click its name).', failed: false };
+				this.saveNote = { text: 'Click the lane name to edit it first.', failed: false };
 				return;
 			}
 		} else {
@@ -2534,7 +2534,7 @@ export class ViewController implements CardLike {
 		}
 		const subject = pick ? this.propertiesSubject(pick.item, pick.id, pick.index) : null;
 		if (!pick || !subject) {
-			this.saveNote = { text: 'Click a label or a landmark in the lane being edited first.', failed: false };
+			this.saveNote = { text: 'Click an item in the lane being edited.', failed: false };
 			return;
 		}
 		this.properties = { subject, ...pick };
@@ -2553,7 +2553,7 @@ export class ViewController implements CardLike {
 		const rate = this.timeline.sampleRate;
 		if (!p || !set || !rate) return;
 		if (this.saving) {
-			this.propertiesError = 'Wait: the edits are being saved.';
+			this.propertiesError = 'Saving your edits. Try again in a moment.';
 			return;
 		}
 		// the room and the label are asked again of the page as it is now: what the dialog was opened on may have changed under it
@@ -2662,7 +2662,7 @@ export class ViewController implements CardLike {
 		// What the reader answered is about the two labels they were shown: if the pair has changed since, say so.
 		const now = pairAfter(this.edits, set.source, file, index);
 		if (asked && (!now || now.first.text.trim() !== asked.first || now.second.text.trim() !== asked.second)) {
-			this.saveNote = { text: 'Not merged: the two intervals have changed since you were asked.', failed: true };
+			this.saveNote = { text: 'Not merged: the intervals changed meanwhile.', failed: true };
 			return;
 		}
 		const merged = mergeIntervals(this.edits, set.source, file, index, how);
@@ -2678,7 +2678,7 @@ export class ViewController implements CardLike {
 
 	/** The selected interval or landmark, as something to copy (View mode too, in any lane). */
 	copySelected = () => {
-		if (this.refuseRun('copying')) return;
+		if (this.refuseRun('copy it')) return;
 		const set = this.tierSets[this.tierSetIndex];
 		if (!set) return;
 		const rate = this.timeline.sampleRate;
@@ -2692,7 +2692,7 @@ export class ViewController implements CardLike {
 			if (p) made = copyPoint(p.text);
 		}
 		if (!made) {
-			this.saveNote = { text: 'Click a label or a landmark first, then copy it.', failed: false };
+			this.saveNote = { text: 'Select an item to copy it.', failed: false };
 			return;
 		}
 		if ('problem' in made) {
@@ -2705,17 +2705,17 @@ export class ViewController implements CardLike {
 
 	/** Ctrl+X: the selected label or landmark, in the lane being edited, is copied and taken out of it (one Undo). */
 	cutSelected = () => {
-		if (this.refuseRun('cutting')) return;
+		if (this.refuseRun('cut it')) return;
 		if (!this.canChangeNow()) return;
 		const set = this.tierSets[this.tierSetIndex];
 		if (!set) return;
 		const pick = this.selectedRef ? { item: this.selectedRef.item } : this.selectedPoint ? { item: this.selectedPoint.item } : null;
 		if (!pick) {
-			this.saveNote = { text: 'Click a label or a landmark first, then cut it.', failed: false };
+			this.saveNote = { text: 'Select an item to cut it.', failed: false };
 			return;
 		}
 		if (pick.item !== this.editLane) {
-			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			this.saveNote = { text: 'Click the lane name to edit it first.', failed: false };
 			return;
 		}
 		if (this.selectedRef) {
@@ -2729,7 +2729,7 @@ export class ViewController implements CardLike {
 			this.clip = done.clip;
 			this.edits = done.edits;
 			this.justAdded = null;
-			this.saveNote = { text: `Cut "${done.clip.label}" (${(done.clip.duration * 1000).toFixed(0)} ms): the interval stays, with no label.`, failed: false };
+			this.saveNote = { text: `Cut "${done.clip.label}" (${(done.clip.duration * 1000).toFixed(0)} ms). The interval stays, unlabeled.`, failed: false };
 			return;
 		}
 		const lane = this.pointTiers.find((t) => t.item === this.selectedPoint!.item);
@@ -2749,23 +2749,23 @@ export class ViewController implements CardLike {
 	};
 
 	pasteHere = () => {
-		if (this.refuseRun('pasting')) return;
+		if (this.refuseRun('paste over it')) return;
 		if (!this.canChangeNow()) return;
 		const set = this.tierSets[this.tierSetIndex];
 		if (!set) return;
 		if (!this.clip) {
-			this.saveNote = { text: 'Nothing copied yet: click a label or a landmark and copy it (Ctrl+C).', failed: false };
+			this.saveNote = { text: 'Nothing copied yet. Select an item and press Ctrl+C.', failed: false };
 			return;
 		}
 		const rate = this.timeline.sampleRate;
 		if (this.clip.kind === 'point') {
 			const lane = this.pointTiers.find((t) => t.item === this.editLane);
 			if (!lane) {
-				this.saveNote = { text: 'A copied landmark goes into a landmark lane: click the name of one, then put the cursor where it goes.', failed: false };
+				this.saveNote = { text: 'Landmarks paste into a landmark lane. Click one, then place the cursor.', failed: false };
 				return;
 			}
 			if (this.cursorSample === null) {
-				this.saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+				this.saveNote = { text: 'Click the waveform to place the landmark.', failed: false };
 				return;
 			}
 			const why =
@@ -2787,20 +2787,20 @@ export class ViewController implements CardLike {
 		const lane = this.labelTiers.find((t) => t.item === this.editLane);
 		const file = set.tiers.find((t) => t.item === this.editLane);
 		if (!lane || !file) {
-			this.saveNote = { text: 'A copied interval goes into an interval lane: click the name of one, then the interval to paste into.', failed: false };
+			this.saveNote = { text: 'Intervals paste into an interval lane. Click one, then the interval.', failed: false };
 			return;
 		}
 		// the selected interval if it is in this lane, else the one under the cursor
 		const all = [...lane.intervals, ...lane.empties];
 		if (this.selectedRef && this.selectedRef.item !== lane.item) {
-			this.saveNote = { text: 'The selected interval is in another lane: click the interval to paste into in the lane being edited.', failed: false };
+			this.saveNote = { text: 'The selection is in another lane. Click an interval in the lane being edited.', failed: false };
 			return;
 		}
 		const here =
 			(this.selectedRef ? all.find((x) => x.id === this.selectedRef!.id) : undefined) ??
 			(this.cursorSample === null ? undefined : all.find((x) => x.start_sample <= this.cursorSample! && this.cursorSample! < x.end_sample));
 		if (!here) {
-			this.saveNote = { text: 'Click the interval to paste into, or put the cursor in it.', failed: false };
+			this.saveNote = { text: 'Click the interval to paste into, or place the cursor in it.', failed: false };
 			return;
 		}
 		const index = Number(here.id.split(':').pop());
@@ -2810,7 +2810,7 @@ export class ViewController implements CardLike {
 			return;
 		}
 		if (done.edits === this.edits) {
-			this.saveNote = { text: `Nothing pasted: that interval is already labelled "${this.clip.label}".`, failed: false };
+			this.saveNote = { text: `Nothing pasted: that interval already has "${this.clip.label}".`, failed: false };
 			return;
 		}
 		this.edits = done.edits;
@@ -2832,11 +2832,11 @@ export class ViewController implements CardLike {
 		const set = this.tierSets[this.tierSetIndex];
 		const lane = this.pointTiers.find((t) => t.item === this.editLane);
 		if (!set || !lane) {
-			this.saveNote = { text: 'Choose a landmark lane to edit first (click its name), then put the cursor where the landmark goes.', failed: false };
+			this.saveNote = { text: 'Click a landmark lane name, then place the cursor.', failed: false };
 			return;
 		}
 		if (this.cursorSample === null) {
-			this.saveNote = { text: 'Click in the waveform to put the cursor where the landmark goes.', failed: false };
+			this.saveNote = { text: 'Click the waveform to place the landmark.', failed: false };
 			return;
 		}
 		const rate = this.timeline.sampleRate;
@@ -2867,7 +2867,7 @@ export class ViewController implements CardLike {
 		if (!ctx) return;
 		const plan = planDelete(ctx, picks);
 		if (plan.targets.length === 0) {
-			this.saveNote = { text: plan.refused > 0 ? 'Nothing deleted: the last interval of a lane cannot be, nor one that is gone.' : 'Nothing to delete.', failed: false };
+			this.saveNote = { text: plan.refused > 0 ? 'Nothing deleted: a lane keeps its last interval, and a deleted item cannot be deleted again.' : 'Nothing to delete.', failed: false };
 			return;
 		}
 		this.saveNote = null;
@@ -2890,7 +2890,7 @@ export class ViewController implements CardLike {
 
 	/** The selected interval or landmark (Delete key). */
 	deleteSelected = () => {
-		if (this.refuseRun('deleting')) return;
+		if (this.refuseRun('delete it')) return;
 		if (!this.canDeleteNow()) return;
 		const pick: DeletePick | null = this.selectedRef
 			? { item: this.selectedRef.item, kind: 'interval', index: Number(this.selectedRef.id.split(':').pop()) }
@@ -2898,11 +2898,11 @@ export class ViewController implements CardLike {
 				? { item: this.selectedPoint.item, kind: 'point', index: this.selectedPoint.index }
 				: null;
 		if (!pick) {
-			this.saveNote = { text: 'Click a label or a landmark first, then press Delete.', failed: false };
+			this.saveNote = { text: 'Select an item, then press Delete.', failed: false };
 			return;
 		}
 		if (pick.item !== this.editLane) {
-			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			this.saveNote = { text: 'Click the lane name to edit it first.', failed: false };
 			return;
 		}
 		this.requestDelete([pick]);
@@ -2917,7 +2917,7 @@ export class ViewController implements CardLike {
 			return;
 		}
 		if (here.item !== this.editLane) {
-			this.saveNote = { text: 'Choose that lane to edit first (click its name).', failed: false };
+			this.saveNote = { text: 'Click the lane name to edit it first.', failed: false };
 			return;
 		}
 		// on to the match after it, which is the one after the match before it once this one is gone (the cursor
@@ -2931,7 +2931,7 @@ export class ViewController implements CardLike {
 		if (!this.canDeleteNow()) return;
 		const mine = this.matches.filter((m) => m.item === this.editLane);
 		if (mine.length === 0) {
-			this.saveNote = { text: this.matches.length > 0 ? `Nothing to delete in ${this.laneName(this.editLane) ?? 'this lane'}: the ${this.matches.length} ${this.matches.length === 1 ? 'match is' : 'matches are'} in other lanes: click a lane's name to edit it.` : 'Nothing matches.', failed: false };
+			this.saveNote = { text: this.matches.length > 0 ? `Nothing to delete in ${this.laneName(this.editLane) ?? 'this lane'}. The ${this.matches.length} ${this.matches.length === 1 ? 'match is' : 'matches are'} in other lanes. Click a lane name to edit it.` : 'Nothing matches.', failed: false };
 			return;
 		}
 		this.requestDelete(mine.map(this.pickOf), this.matches.length - mine.length);
@@ -3071,7 +3071,7 @@ export class ViewController implements CardLike {
 			if (this.sliceTimer !== null) clearTimeout(this.sliceTimer);
 			this.sliceToken++;
 			this.slice = null;
-			this.sliceNote = `No spectrum within ${(this.SLICE_WINDOW_MS / 2).toFixed(1)} ms of either end — the ${this.SLICE_WINDOW_MS} ms window would run off the signal.`;
+			this.sliceNote = `No spectrum within ${(this.SLICE_WINDOW_MS / 2).toFixed(1)} ms of an end: a ${this.SLICE_WINDOW_MS} ms window would run off the signal.`;
 			return;
 		}
 
@@ -3669,7 +3669,7 @@ export class ViewController implements CardLike {
 	private refuseRun = (verb: string): boolean => {
 		const n = this.selectedRun?.intervals.length ?? 0;
 		if (n < 2) return false;
-		this.saveNote = { text: `${n} labels are selected: ${verb} acts on one. Click one label first (Escape gives up the run).`, failed: false };
+		this.saveNote = { text: `${n} labels selected. Click one label to ${verb}.`, failed: false };
 		return true;
 	};
 
@@ -3923,9 +3923,9 @@ export class ViewController implements CardLike {
 	/** Why no lane of this annotation can be changed now, or null: lane changes are saved at once, and name lanes by their place. */
 	laneBlocked = $derived(
 		this.setReadOnly
-			? `This annotation cannot be changed: ${this.setReadOnly}`
+			? `Cannot change: ${this.setReadOnly}`
 			: this.tierSets[this.tierSetIndex] && sourcesEdited(this.edits).includes(this.tierSets[this.tierSetIndex].source)
-				? 'Save or undo your edits to this annotation first: lane changes are saved at once'
+				? 'Save or undo your edits first. Lane changes save at once.'
 				: null
 	);
 

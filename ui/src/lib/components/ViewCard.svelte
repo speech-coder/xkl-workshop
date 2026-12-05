@@ -704,7 +704,7 @@
 <PropertiesDialog
 	open={view.properties !== null}
 	subject={view.properties?.subject ?? null}
-	waiting={view.saving ? 'Wait: the edits are being saved' : null}
+	waiting={view.saving ? 'Saving your edits. Try again in a moment.' : null}
 	error={view.propertiesError}
 	onEdit={() => (view.propertiesError = null)}
 	onSubmit={view.commitProperties}
@@ -717,7 +717,7 @@
 	endMs={view.annotate ? (view.annotate.end / (view.timeline.sampleRate || 1)) * 1000 : 0}
 	totalMs={(view.timeline.totalSamples / (view.timeline.sampleRate || 1)) * 1000}
 	choices={view.annotateChoices}
-	waiting={view.saving ? 'Wait: the edits are being saved' : null}
+	waiting={view.saving ? 'Saving your edits. Try again in a moment.' : null}
 	blocked={view.laneBlocked}
 	error={view.annotateError}
 	busy={view.annotateBusy}

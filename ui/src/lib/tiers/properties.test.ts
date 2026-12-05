@@ -35,8 +35,8 @@ describe('what is wrong with the properties typed', () => {
 	});
 	it('refuses an end that is not after the begin, though each is in its own room', () => {
 		const wide = { ...iv, beginRoom: { lo: 1, hi: 47999 }, endRoom: { lo: 1, hi: 47999 } };
-		expect(propertiesProblem(wide, { ...same, beginMs: 2500, endMs: 2000 })).toBe('It must end after it begins.');
-		expect(propertiesProblem(wide, { ...same, beginMs: 2000, endMs: 2000 })).toBe('It must end after it begins.');
+		expect(propertiesProblem(wide, { ...same, beginMs: 2500, endMs: 2000 })).toBe('The end must come after the start.');
+		expect(propertiesProblem(wide, { ...same, beginMs: 2000, endMs: 2000 })).toBe('The end must come after the start.');
 		expect(propertiesProblem(wide, { ...same, beginMs: 1999.9375, endMs: 2000 })).toBeNull();
 	});
 	it('refuses a label that is not one, and allows an empty one for an interval (a stretch with no label) but not for a landmark', () => {
@@ -83,7 +83,7 @@ describe('times typed relative to the other edge', () => {
 		expect(resolveTimes(iv, '1500', '+20')).toMatchObject({ beginMs: 1500, endMs: 1520 });
 	});
 	it('refuses both relative, and a signed text that is not a number', () => {
-		expect(resolveTimes(iv, '-10', '+10').problem).toBe('Only one edge can be typed relative to the other.');
+		expect(resolveTimes(iv, '-10', '+10').problem).toBe('Type only one edge relative to the other.');
 		expect(Number.isNaN(resolveTimes(iv, '1000', '+abc').endMs)).toBe(true);
 		expect(Number.isNaN(resolveTimes(iv, '1000', '+').endMs)).toBe(true);
 	});

@@ -45,12 +45,12 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="check" role="region" aria-label="{label} check" onkeydown={keydown}>
 	<strong class="label">{label}</strong>
-	{#if enforced}<span class="enforced" title="The schema asks before a file with one is saved">enforced</span>{/if}
+	{#if enforced}<span class="enforced" title="The schema asks before saving a file with one">enforced</span>{/if}
 	<button type="button" title="Previous (Shift+F8)" aria-label="Previous finding" onclick={(e) => { onStep(-1); release(e); }}>↑</button>
 	<button type="button" title="Next (F8)" aria-label="Next finding" onclick={(e) => { onStep(1); release(e); }}>↓</button>
 	<span class="summary" role="status">{summary}</span>
 	{#if sentence}<span class="sentence">{sentence}</span>{/if}
-	<label class="zoom" title="Zoom to each as it is stepped to; otherwise the view only moves to show it">
+	<label class="zoom" title="Zoom to each one. Off: the view only scrolls to it">
 		<input type="checkbox" bind:checked={zoom} onchange={(e) => e.currentTarget.blur()} /> Zoom to it
 	</label>
 	<button type="button" class="close" title="Close (Esc)" aria-label="Close {label} check" onclick={(e) => { onClose(); release(e); }}>✕</button>

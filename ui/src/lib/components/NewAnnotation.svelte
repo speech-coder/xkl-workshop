@@ -66,7 +66,7 @@
 		});
 	});
 
-	let why = $derived(!schema ? 'There is no schema to make an annotation from.' : variantProblem(variant, taken) ?? lanesProblem(schema, ticked));
+	let why = $derived(!schema ? 'No schema to make an annotation from.' : variantProblem(variant, taken) ?? lanesProblem(schema, ticked));
 
 	function toggle(name: string) {
 		if (ticked.has(name)) ticked.delete(name);
@@ -82,11 +82,11 @@
 
 {#snippet body()}
 <form class="new-annotation" class:inline={!asDialog} onsubmit={submit} aria-labelledby="{uid}-title">
-	<h2 id="{uid}-title">{hasAnnotation ? 'Another annotation of this recording' : 'This recording has no annotation yet'}</h2>
-	<p class="what">Make one from a schema: the lanes you tick, one empty interval over the whole recording in each interval lane, to be cut and labelled.</p>
+	<h2 id="{uid}-title">{hasAnnotation ? 'New annotation' : 'No annotation yet'}</h2>
+	<p class="what">Pick a schema and tick its lanes. Each interval lane starts as one empty interval to cut and label.</p>
 
 	{#if schemas.length === 0}
-		<p class="problem" role="alert">No annotation schema is available.</p>
+		<p class="problem" role="alert">No schema available.</p>
 	{:else}
 		<label class="row">
 			<span>Schema</span>
@@ -114,14 +114,14 @@
 			<span>Name</span>
 			<input type="text" value={variant} oninput={(e) => (typed = e.currentTarget.value)} aria-label="Name of the annotation" spellcheck="false" autocomplete="off" />
 		</label>
-		<p class="file">It will be saved as <code>{fileNameOf(recording, variant)}</code>, beside the recording.</p>
+		<p class="file">Saved as <code>{fileNameOf(recording, variant)}</code>, beside the recording.</p>
 
 		{#if why}<p class="problem" role="note">{why}</p>{/if}
 		{#if error}<p class="problem" role="alert">{error}</p>{/if}
 
 		<DialogActions>
 			{#if onCancel}<button type="button" class="cancel" disabled={busy} onclick={leave}>Cancel</button>{/if}
-			<button type="submit" class="primary" disabled={why !== null || busy}>{busy ? 'Making it…' : 'Create'}</button>
+			<button type="submit" class="primary" disabled={why !== null || busy}>{busy ? 'Creating…' : 'Create'}</button>
 		</DialogActions>
 	{/if}
 </form>

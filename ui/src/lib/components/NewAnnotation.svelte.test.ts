@@ -64,7 +64,7 @@ function show(props: Partial<{ taken: string[]; busy: boolean; error: string | n
 describe('NewAnnotation', () => {
 	it('says there is no annotation, offers the schema with every lane ticked, and says the file it will write', () => {
 		const { q, box, button } = show();
-		expect(q('h2').textContent).toBe('This recording has no annotation yet');
+		expect(q('h2').textContent).toBe('No annotation yet');
 		expect(q('code').textContent).toBe('MGDB_003_v1.lamit.annot.json');
 		for (const l of ['words', 'LM', 'LmMods']) expect(box(l).checked).toBe(true);
 		expect(q('.lane .kind').textContent).toBe('intervals');
@@ -90,7 +90,7 @@ describe('NewAnnotation', () => {
 	it('is off, with the reason, for an illegal or used name, no lanes, and a modification lane without its lane', () => {
 		const { tick, type, button, q } = show({ taken: ['lamit'] });
 		expect(button().disabled).toBe(true);
-		expect(q('.problem').textContent).toMatch(/already/);
+		expect(q('.problem').textContent).toMatch(/exists/);
 		type('has space');
 		expect(button().disabled).toBe(true);
 		expect(q('.problem').textContent).toMatch(/letters, digits/);
@@ -122,7 +122,7 @@ describe('NewAnnotation', () => {
 
 	it('for a recording that has an annotation it says another, and can be put away', () => {
 		const { q, cancelled } = show({ hasAnnotation: true });
-		expect(q('h2').textContent).toBe('Another annotation of this recording');
+		expect(q('h2').textContent).toBe('New annotation');
 		q<HTMLButtonElement>('button.cancel').click();
 		expect(cancelled()).toBe(1);
 	});
@@ -131,12 +131,12 @@ describe('NewAnnotation', () => {
 		const { q, button } = show({ error: '409: that variant exists', busy: true });
 		expect(q('[role=alert]').textContent).toBe('409: that variant exists');
 		expect(button().disabled).toBe(true);
-		expect(button().textContent).toContain('Making');
+		expect(button().textContent).toContain('Creating');
 	});
 
 	it('with no schemas says so', () => {
 		show({ schemas: [] });
-		expect(document.body.textContent).toContain('No annotation schema is available');
+		expect(document.body.textContent).toContain('No schema available');
 	});
 });
 

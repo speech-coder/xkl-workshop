@@ -49,7 +49,7 @@ describe('LaneDialog adding a lane', () => {
 		expect(ok().disabled).toBe(true);
 		type('words');
 		expect(ok().disabled).toBe(true);
-		expect(q('.problem').textContent).toMatch(/already/);
+		expect(q('.problem').textContent).toMatch(/exists/);
 		type('notes');
 		expect(ok().disabled).toBe(false);
 	});
@@ -215,7 +215,7 @@ describe('LaneDialog and the schema', () => {
 		const a = show({ mode: 'properties', own: 'words', ownKind: 'interval', schemaLane });
 		expect(box()).toBeNull();
 		a.type('tokens');
-		expect(document.querySelector('.schema-offer')?.textContent).toContain('rename it in the schema TIMIT');
+		expect(document.querySelector('.schema-offer')?.textContent).toContain('rename words in the schema TIMIT');
 		box()!.click();
 		flushSync();
 		a.submit();

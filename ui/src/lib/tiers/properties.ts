@@ -72,7 +72,7 @@ export function propertiesProblem(s: Subject, v: Values): string | null {
 		if (e) return e;
 		const begin = same(v.beginMs, s.begin, s.sampleRate) ? s.begin : sampleOf(v.beginMs, s.sampleRate);
 		const end = same(v.endMs, s.end, s.sampleRate) ? s.end : sampleOf(v.endMs, s.sampleRate);
-		if (end <= begin) return 'It must end after it begins.';
+		if (end <= begin) return 'The end must come after the start.';
 	}
 	return null;
 }
@@ -108,7 +108,7 @@ export function resolveTimes(s: Subject, beginText: string, endText: string): { 
 	const num = (t: string) => (t === '' ? NaN : Number(t));
 	if (s.kind !== 'interval' || s.end === null) return { beginMs: rel(b) ? Number(b.slice(1)) * (b[0] === '-' ? -1 : 1) : num(b), endMs: 0, relative: { begin: false, end: false }, problem: null };
 	const relative = { begin: rel(b), end: rel(e) };
-	if (relative.begin && relative.end) return { beginMs: NaN, endMs: NaN, relative, problem: 'Only one edge can be typed relative to the other.' };
+	if (relative.begin && relative.end) return { beginMs: NaN, endMs: NaN, relative, problem: 'Type only one edge relative to the other.' };
 	let beginMs = relative.begin ? NaN : num(b);
 	let endMs = relative.end ? NaN : num(e);
 	// at most one is relative, so the other is a number typed: the relative one is counted from it

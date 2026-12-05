@@ -423,7 +423,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: ['y', 'Y'],
 		display: 'y / Y',
-		action: 'Look at the next lane (its boundaries are drawn over the signal) / at no lane'
+		action: 'Look at the next lane (its boundaries show over the signal), or none'
 	},
 	{
 		group: 'Annotation',
@@ -435,7 +435,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'F2 / Enter',
-		action: 'Change the selected item (label, edges) in the Properties dialog'
+		action: 'Edit the selected item in the Properties dialog'
 	},
 	{
 		group: 'Annotation',
@@ -459,13 +459,13 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'Shift + \u2190 / \u2192, Shift+click, drag',
-		action: 'Select: take a run of labels in the lane being edited (Escape gives it up); p plays it'
+		action: 'Select a run of labels in the lane being edited. Escape clears it; p plays it'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Ctrl+\u2190 / Ctrl+\u2192 on a run',
-		action: 'Move every boundary of the selected run 1 ms (Shift 10 ms), in this lane; all or none; Ctrl+J merges the run'
+		action: 'Nudge every boundary of the run 1 ms (Shift: 10 ms), all or none. Ctrl+J merges the run'
 	},
 	{ group: 'Annotation', keys: [], display: 'Ctrl+Z / Ctrl+Shift+Z', action: 'Undo / redo an edit or a move' },
 	{
@@ -478,19 +478,19 @@ export const BINDINGS: Binding[] = [
 		group: 'Zoom',
 		keys: [],
 		display: 'z',
-		action: 'Zoom to the selected label, run or landmark, or else the region w\u2192e, with half its length either side'
+		action: 'Zoom to the selection, or to the region w\u2192e, with half its length either side'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'a',
-		action: 'Annotate the region w\u2192e: opens the dialog (Edit mode)'
+		action: 'Annotate the region w\u2192e (Edit mode)'
 	},
 	{
 		group: 'Annotation',
 		keys: [],
 		display: 'Insert',
-		action: 'Add a landmark, or split the interval, at the cursor'
+		action: 'Add a landmark or split the interval at the cursor'
 	},
 	{
 		group: 'Annotation',
@@ -526,7 +526,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Annotation',
 		keys: [],
 		display: 'Alt+S / Alt+I / Alt+D',
-		action: 'Choose the Select / Insert / Delete tool (Edit mode); Esc goes back to Select'
+		action: 'Pick the Select, Insert or Delete tool (Edit mode). Esc returns to Select'
 	},
 	{
 		group: 'Annotation',
@@ -577,7 +577,7 @@ export const BINDINGS: Binding[] = [
 		display: 'Shift + wheel',
 		action: 'Pan the view'
 	},
-	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor there (first click on another view: make it active)' },
+	{ group: 'Mouse', keys: [], display: 'Click', action: 'Move the cursor there (a first click on another view only activates it)' },
 	{ group: 'Mouse', keys: [], display: 'Hover a label', action: 'Show it whole' },
 	{
 		group: 'Mouse',
@@ -589,7 +589,7 @@ export const BINDINGS: Binding[] = [
 		group: 'Mouse',
 		keys: [],
 		display: 'Right-click a label or a landmark',
-		action: 'Change its label and edges in the Properties dialog (Shift: the browser\'s menu)'
+		action: 'Edit it in the Properties dialog (Shift: the browser\'s menu)'
 	},
 	{
 		group: 'Mouse',

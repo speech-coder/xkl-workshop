@@ -595,7 +595,7 @@
 		{:else if editState === 'editing'}
 			<span class="tier-name"><span aria-hidden="true">✎ </span>{name}<span class="sr-only"> (being edited)</span></span>
 		{:else if onChoose}
-			<button type="button" class="tier-name choose view-choose" aria-pressed={chosen} title={chosen ? 'Stop looking at this lane' : 'Look at this lane: its boundaries are drawn over the signal'} onclick={onChoose}>{name}</button>
+			<button type="button" class="tier-name choose view-choose" aria-pressed={chosen} title={chosen ? 'Stop looking at this lane' : 'Look at this lane: its boundaries show over the signal'} onclick={onChoose}>{name}</button>
 		{:else}
 			<span class="tier-name">{name}</span>
 		{/if}

@@ -78,7 +78,7 @@ describe('OK in the Annotate dialog', () => {
 	it('refuses a labelled stretch', async () => {
 		ask('span', 1.2 * RATE, 1.6 * RATE);
 		await view.submitAnnotate({ lane: lane('word', 1), label: 'x', beginMs: 1200, endMs: 1600 });
-		expect(view.annotateError).toMatch(/already labelled/);
+		expect(view.annotateError).toMatch(/already labels/);
 		expect(view.dirty).toBe(false);
 	});
 
@@ -96,7 +96,7 @@ describe('OK in the Annotate dialog', () => {
 		ask('span', 2.25 * RATE, 2.75 * RATE);
 		view.saving = true;
 		await view.submitAnnotate({ lane: lane('word', 1), label: 'x', beginMs: 2250, endMs: 2750 });
-		expect(view.annotateError).toMatch(/being saved/);
+		expect(view.annotateError).toMatch(/Saving your edits/);
 		expect(view.dirty).toBe(false);
 		expect(view.annotate).not.toBeNull();
 	});
@@ -141,7 +141,7 @@ describe('a lane of the schema', () => {
 		await view.submitAnnotate({ lane: { name: 'syl', kind: 'interval', schema: true, item: null }, label: '  ', beginMs: 2250, endMs: 2750 });
 		expect(view.annotateError).toMatch(/label/);
 		await view.submitAnnotate({ lane: { name: 'syl', kind: 'interval', schema: true, item: null }, label: 'x', beginMs: 2250, endMs: 2250 });
-		expect(view.annotateError).toMatch(/end must be after/);
+		expect(view.annotateError).toMatch(/end must come after/);
 		expect(changed).not.toHaveBeenCalled();
 	});
 	it('keeps the end mark when the lane is added and the dialog goes on', async () => {

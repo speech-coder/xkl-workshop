@@ -199,16 +199,16 @@ export function intentProblem(i: Intent): string | null {
 
 /** Why a tool cannot be chosen now, or null when it can. Tools are dimmed only for reasons that hold for every tool, never because of another tool. */
 export function toolProblem(s: ToolbarState, tool: ToolId): string | null {
-	if (!s.editMode) return 'Switch to Edit mode to use the editing tools';
+	if (!s.editMode) return 'Click Edit to use the tools';
 	if (tool === 'select') return null;
-	if (s.editKind === null) return 'Click the name of a lane to edit it first';
+	if (s.editKind === null) return 'Click a lane name to edit it';
 	return null;
 }
 
 const WHAT: Record<ToolId, string> = {
-	select: 'Select: click a label or landmark; drag a boundary or landmark to move it; double-click or right-click a label, a boundary or a landmark, or press Enter on the selected one, to change its label and times',
-	insert: 'Insert: click in the lane or on the signal to cut an interval or add a landmark; drag across an unlabelled stretch of the lane to make an interval',
-	delete: 'Delete: click a label, a boundary or a landmark in the lane being edited; you are asked first, and Undo puts it back'
+	select: 'Select: click to select, drag to move, double-click to edit',
+	insert: 'Insert: click to cut an interval or add a landmark. Drag across a blank stretch to make an interval',
+	delete: 'Delete: click an item to remove it. You confirm first, and Undo restores it'
 };
 
 /** The tool's button: on or dimmed, and its tooltip, which says what it does or why it cannot be chosen. */
@@ -217,7 +217,7 @@ export function toolButton(s: ToolbarState, tool: ToolId): Tool {
 	if (why !== null) return { enabled: false, title: why };
 	// Insert says what a click will do in the lane being edited, which is the one thing a newcomer cannot guess
 	if (tool === 'insert' && s.editLaneName !== null)
-		return { enabled: true, title: `Insert: click in ${s.editLaneName}, or on the waveform or spectrogram, to ${s.editKind === 'point' ? 'add a landmark there' : 'cut the interval there in two'}; the Insert key does it at the cursor` };
+		return { enabled: true, title: `Insert: click in ${s.editLaneName} or on the signal to ${s.editKind === 'point' ? 'add a landmark' : 'cut the interval'}. The Insert key works at the cursor` };
 	return { enabled: true, title: WHAT[tool] };
 }
 

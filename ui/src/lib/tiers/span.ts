@@ -76,18 +76,18 @@ export function planAnnotate(e: Edits, source: string, tier: FileTier, begin: nu
  */
 export function cutSpan(e: Edits, source: string, tier: FileTier, begin: number, end: number, minSeconds: number): Plan {
 	const no = (problem: string): Plan => ({ ok: false, problem });
-	if (!(Number.isFinite(begin) && Number.isFinite(end)) || !(end > begin)) return no('There is no span: the end must be after the start.');
+	if (!(Number.isFinite(begin) && Number.isFinite(end)) || !(end > begin)) return no('The end must come after the start.');
 	const tol = Math.max(minSeconds, 1e-9);
 	const live = liveIntervals(e, source, tier);
 	const holder = live.find((iv) => begin >= iv.t0 - tol && begin < iv.t1 - tol);
 	if (!holder) return no('That is outside the recording.');
 	// an end past the recording's end is its end
 	if (holder === live[live.length - 1] && end > holder.t1) end = holder.t1;
-	if (!(end > begin)) return no('There is no span: the end must be after the start.');
+	if (!(end > begin)) return no('The end must come after the start.');
 	if (end > holder.t1 + tol) {
-		return no(`Not made: it crosses the boundary at ${fmt(holder.t1)}. Make it inside one stretch of the lane.`);
+		return no(`Not made: it crosses the boundary at ${fmt(holder.t1)}. Stay inside one interval.`);
 	}
-	if (holder.text.trim() !== '') return no(`Not made: that part of the lane is already labelled "${holder.text.trim()}".`);
+	if (holder.text.trim() !== '') return no(`Not made: "${holder.text.trim()}" already labels that part.`);
 	const ref = (index: number): Ref => ({ source, item: tier.item, index });
 	let cur = e;
 	let middle = ref(holder.index);
