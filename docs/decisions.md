@@ -1958,6 +1958,36 @@ The toolbar button that cut an interval in two (W78) is now called **Split**: it
 
 **Step 4 (the tip over the signal), built the same day.** While a lane is chosen (W120) and the pointer is over a signal track (waveform, spectrogram, F0, energy; mouse and pen only), the item of the chosen lane at the time under the pointer is shown in a tip near the pointer (its label and length; a landmark: its label and time) and its span is shaded over the signal stack, in `--lane-focus` at 12%. Which item: for an interval lane the interval that contains the time, and on a shared boundary the one that starts there (Q63); for a landmark lane the landmark within 6 CSS px (a hit area, not a guess); nothing otherwise. The pointer is the only source of position: no key moves the tip. It is a layer of its own, so moving the pointer redraws no track. Settings `ui.annotation.hover.over_signal` and `shade_span` (both true).
 
+#### W122 — Source: the recording is chosen in a dialog with a pattern (design 20, step S1)
+
+**Decided 2026-12-14 (design 20, Q1–Q3), built the same day.** The `<select>` in a card's header is gone. `Source.svelte` is a button with the recording's name; it opens a dialog (`ModalDialog`) with a pattern box and the list of recordings. The pattern is on the name the list shows (the folder and the file name, no extension: `timit/sa1`), ignores case and has three modes only: **contains** (the default), **starts with**, **ends with**. Nothing in it is special: no wildcards, no regular expressions. Enter picks the first match; a pattern with no match says "No match. Change the pattern." The rule is `tiers/source.ts` (`filterRecordings`), pure and tested.
+
+- **Deviation from design 20 §5:** the list is still the whole `GET /api/corpus` list and is filtered in the page; a server-side filter comes when a folder is too big to send whole. The sources (several folders, a base URL), recording and saving are S2 and later.
+- `chooseRecording(next)` no longer takes the `<select>`; with unsaved edits it still asks first.
+- The desktop check reads and sets a card's recording through the dialog (`recOf`, `pickRec`, a shim `recSel` that keeps the old call sites), and checks the dialog itself.
+
+
+#### W123 — Sources: one folder per card, and the references that name them (design 20, S1b, step 1)
+
+**Decided 2026-12-14 (design 20, §3.1a), the API built the same day.** A source is a folder of recordings; each card opens its recordings from one. The first source is the corpus of `config.yaml`; the others are folders the user added, kept in `sources.json` in the user's data folder (`config.sources`; empty means none can be added, as on the hosted deployment). A recording's **reference** says which source: the first's are as they always were (`timit/sa1`), another's are `@name/timit/sa1`, so every route that takes a recording (`/api/audio`, `/api/tiers`, `/api/analyze`, saving, lanes) takes it unchanged, and the workspace file records the source with the recording. A source's name is its folder's name reduced to letters, digits, `.`, `_` and `-`, made different from the others (`corpus-2`). The annotation documents, their history and the schema files stay in their source.
+
+- `GET /api/sources` lists them (name, base folder, missing, and `can_add`); `POST /api/sources {path}` adds an absolute folder that exists (403 where none can be kept, or behind the hosted identity); `GET /api/corpus?source=name` lists one source's recordings by reference.
+- A reference that names no source is not found; one that climbs out of its source is refused as it is for the corpus (`corpus.Resolve`).
+- **Step 2, the page (built 2026-12-14):** each view has a `sourceName` (the controller; it follows the source of the recording it opens, however that was chosen) and the Source dialog's first row, **Folder**, is a menu of the base folders (a folder that is not there is dimmed). Choosing a folder lists its recordings for that view only and leaves the open recording alone; opening one of another folder's moves the view there. `AppContext` holds the sources (`sources`, `canAddSource`) and each source's list (`itemsOf`, `loadSource`). The workspace needs nothing new: a view's recording is its reference, and a start lists the sources the saved views are on before putting them back. The row is not shown with one folder and no way to add another.
+- Not yet: Add folder… (the system folder dialog that gives it its path; the menu entry appears when the page is given a way to ask for one).
+
+
+#### W124 — The Source dialog: choose, then Open; it is as it was left; the name is cut in the middle (design 20, S1c)
+
+**Decided 2026-12-14, built the same day.** A click on a row of the Source dialog only **chooses** it (the row is marked); **Open** (last in the row of buttons, dimmed with its reason until a row is chosen and shown by the pattern), Enter, or a double click on a row opens it. Enter in the pattern box opens the chosen row, else the first match of a pattern that was typed, else nothing. Why not open on a click: with a long list a slip of the mouse would ask "discard your edits?" about a recording nobody meant to open, and a chosen row leaves room for the file's details beside the list later.
+
+- **Remembered** while the view is there (in memory, not in the workspace file): the pattern, the way to match and the chosen row; the dialog opens on the recording that is open when nothing was chosen before. An old pattern is not kept across starts: it would make the list look empty.
+- **The name on the card's button** is read-only text (it is a button, not a field), shown whole when it fits and otherwise cut in the middle: the start, an ellipsis and the end, the end larger since it is the file name (`compactMiddle`, measured with the font it is drawn in and again when the width changes). The whole reference is its tooltip.
+
+#### W125 — Add folder… opens the system's folder dialog (design 20, S1b step 3)
+
+**Decided 2026-12-14, built the same day.** On the desktop the Folder menu ends with **Add folder…**, shown when the API says a folder can be added (`can_add`). It asks the shell (`POST /__shell/folder`, `desktop/save.go`, `folderHandler`), which opens the operating system's own folder dialog (Wails `OpenFile` with `CanChooseDirectories`); the path comes back as JSON, or 204 for a cancel. The page (`export/folder.ts`, `pickFolder`) hands the path to `POST /api/sources` (the API is what checks that it is a folder, W123), lists the new source and puts **this** view on it; the other views keep theirs. A browser has no such route: the answer is "none" and the dialog says that adding a folder needs the desktop app. A dialog that fails shows the shell's message. In a check the shell answers `XKL_CHECK_FOLDER` instead, as `XKL_CHECK_SAVE_DIR` stands in for the Save dialog.
+
 ---
 
 ## 3. Still open

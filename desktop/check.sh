@@ -49,11 +49,16 @@ cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zebra.wav"; cp "$tmp/data/corpu
 cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/tone_B.TextGrid"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zebra_B.TextGrid"
 # a recording with no annotation at all: the page offers to make one from a schema
 cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zzbare.wav"
+# a second source (design 20, S1b): a folder kept in the data folder's sources.json, with a recording and its TextGrid of its own
+mkdir -p "$tmp/other"; cp "$tmp/data/corpus/tone.wav" "$tmp/other/elsewhere.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/other/elsewhere.TextGrid"
+printf '["%s"]' "$tmp/other" > "$tmp/data/sources.json"
+# a third folder, the one the shell answers in place of the folder dialog (Add folder…)
+mkdir -p "$tmp/third"; cp "$tmp/data/corpus/tone.wav" "$tmp/third/afar.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/third/afar.TextGrid"
 # a recording in a folder that cannot be written to: its TextGrid is shown, and cannot be edited
 mkdir -p "$tmp/data/corpus/zz/ro"; cp "$tmp/data/corpus/tone.wav" "$tmp/data/corpus/zz/ro/ro.wav"; cp "$tmp/data/corpus/tone.TextGrid" "$tmp/data/corpus/zz/ro/ro.TextGrid"; sed -i 's/name = "loose" /name = "" /' "$tmp/data/corpus/zz/ro/ro.TextGrid"; chmod 555 "$tmp/data/corpus/zz/ro"
 # the editor the schema file is opened in: it returns at once, and three seconds later changes the file as a person's editor would
 printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n( sleep 3; sed -i "s/^revision: .*/revision: 3/" "$1"; echo "# a person added this in an editor" >> "$1" ) >/dev/null 2>&1 &\n' "$tmp" > "$tmp/fake-editor"; chmod +x "$tmp/fake-editor"
-XKL_CHECK_SAVE_DIR="$tmp/saved" MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME="$tmp/config" timeout 330 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
+XKL_CHECK_SAVE_DIR="$tmp/saved" XKL_CHECK_FOLDER="$tmp/third" MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME="$tmp/config" timeout 330 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
 [[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
@@ -63,6 +68,8 @@ export DECOY
 # run sets up three views and waits for the page to keep them; one recording is then taken out of the folder; the second reports.
 ws="$tmp/ws"; mkdir -p "$ws/data/corpus"
 for f in tone.wav tone.TextGrid zebra.wav zebra.TextGrid zzbare.wav schema.yaml; do cp "$tmp/data/corpus/$f" "$ws/data/corpus/$f"; done
+# view 2 of the workspace is on a recording of a second folder, which must come back from the kept workspace (design 20, S1b)
+printf '["%s"]' "$tmp/other" > "$ws/data/sources.json"
 XKL_CHECK_MODE=ws_a XDG_CONFIG_HOME="$tmp/config_ws" timeout 120 "$tmp/shell" -data "$ws/data" -ui ../ui/build -check "$ws/a.json" >"$ws/a.log" 2>&1
 cp "$ws/data/workspaces/Workspace.json" "$ws/kept.json" 2>/dev/null
 rm -f "$ws/data/corpus/zzbare.wav"
@@ -169,6 +176,10 @@ checks = [
   ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
   ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
   ("no sign-out button",                             d.get("sign_out_shown") is False),
+  ("source: the dialog lists every recording with the open one marked, the pattern box has the focus, contains finds the name anywhere, starts with does not, a pattern with no match says so, and Enter opens the first match", safe(lambda: d.get("src_all") == ["tone", "zebra", "zz/ro/ro", "zzbare"] and d.get("src_focus") is True and d.get("src_current") == d["first_rec"] and d.get("src_contains") == ["zebra"] and d.get("src_starts_none") == [] and d.get("src_starts") == ["zebra"] and d.get("src_none_text") == "No match. Change the pattern." and not d.get("src_zebra_timed_out") and not d.get("src_back_timed_out"))),
+  ("source: a click on a row only chooses it (the page stays on its recording and the dialog stays open), Open opens it, the open recording is chosen when the dialog opens, and opened again after Cancel the dialog has the pattern, the way to match and the row it was left with", safe(lambda: d.get("src_open_marked") == d["first_rec"] and d.get("src_open_enabled") is True and d.get("src_row_opened_nothing") is True and d.get("src_zebra_marked") == "zebra" and d.get("src_remembered") == ["zeb", "starts", "zebra"])),
+  ("source: Add folder… in the Folder menu takes the folder the shell answers, makes it a source (kept), puts the view on it, and lists its recordings by reference", safe(lambda: d.get("addf_list") == ["@third/afar"] and d.get("addf_menu") == ["", "other", "third", "__add__"] and d.get("addf_kept") == ["", "other", "third"] and not d.get("addf_closed_timed_out"))),
+  ("source: with two folders the dialog has a Folder menu of both base folders (the first chosen); choosing the other lists its recordings by reference, opening one loads its audio and its annotation from that folder, and the view goes back to the first folder's recording", safe(lambda: d.get("srcf_menu") == 2 and d.get("srcf_add_entry") is True and d.get("srcf_first_selected") == "" and d.get("srcf_list") == ["@other/elsewhere"] and d.get("srcf_opened") == "@other/elsewhere" and (d.get("srcf_intervals") or 0) > 0 and d.get("srcf_back") == d["first_rec"] and not d.get("srcf_open_timed_out") and not d.get("srcf_back_timed_out"))),
   ("the recordings are listed (and one in a folder that cannot be written to)", d.get("recordings") == ["tone", "zebra", "zz/ro/ro", "zzbare"]),
   ("analysed through xkl-ws (4.00 s shown)",         "4.00 s" in (d.get("meta") or "")),
   ("no error on the page",                           d.get("page_error") is None and "exception" not in d),
@@ -212,8 +223,8 @@ checks = [
   ("...and leaving it removes the label",             d.get("hover_gone") is True),
   ("selecting a label draws its end as a line in the waveform, the spectrogram and the energy and F0 traces", all((d.get(k) if d.get(k) is not None else 999) <= 12 for k in ("end_line_wave", "end_line_gram", "end_line_energy", "end_line_f0"))),
   ("...and in the time axis and the tier lane",       d.get("end_line_time") is True and (d.get("end_line_tiers") or 0) >= 1),
-  # the waveform is probed at one pixel that can sit near the line's colour where the (unzoomed) tone is drawn: 30 there, 60 for the blank ones
-  ("...and every one of those goes when the cursor moves", (d.get("end_gone_wave") or 0) >= 30 and all((d.get(k) or 0) >= 60 for k in ("end_gone_gram", "end_gone_energy", "end_gone_f0")) and d.get("end_gone_elements") == 0),
+  # the waveform is probed at one pixel that can sit near the line's colour where the (unzoomed) tone is drawn: 20 there (a drawn tone can be 28 away), 60 for the blank ones
+  ("...and every one of those goes when the cursor moves", (d.get("end_gone_wave") or 0) >= 20 and all((d.get(k) or 0) >= 60 for k in ("end_gone_gram", "end_gone_energy", "end_gone_f0")) and d.get("end_gone_elements") == 0),
   ("F2 on a selected label opens a field over it, focused, with the label in it", d.get("edit_field_label") == "tʰɪŋ" and d.get("edit_field_focused") is True),
   ("Enter keeps the new label, closes the field, and marks it as unsaved", d.get("edit_label_shown") is True and d.get("edit_field_gone") is True and d.get("edit_marked") is True and "1 unsaved edit" in (d.get("edit_status") or "")),
   ("Ctrl+S saves at once and asks nothing, every id in the annotation is the same after the save; the page says which annotation and which revision, clears the unsaved mark and shows the label", d.get("save_asked") is False and d.get("ids_kept") is True and ("Saved " + first + ".textgrid.annot.json (revision 2)") in (d.get("save_note") or "") and d.get("save_unsaved_left") is False and d.get("save_level") == "textgrid" and d.get("save_label_after") is True),

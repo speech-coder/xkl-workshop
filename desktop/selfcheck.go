@@ -21,9 +21,34 @@ const selfCheckScript = `
   const res = { href: location.href, protocol: location.protocol };
   const until = async (name, fn, ms = 20000) => {
     const end = Date.now() + ms;
-    while (Date.now() < end) { try { const v = fn(); if (v) return v; } catch {} await new Promise(r => setTimeout(r, 100)); }
+    while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch {} await new Promise(r => setTimeout(r, 100)); }
     res[name + '_timed_out'] = true; return null;
   };
+  // The recording of a card is chosen in the Source dialog (design 20): these read it and choose another the way the old list did
+  const recOf = (c) => { const b = (c || document).querySelector('header .source-open'); return b && /^Recording /.test(b.getAttribute('aria-label') || '') ? b.querySelector('[data-full]').getAttribute('data-full') : ''; };
+  const pickRec = async (id, c) => {
+    for (let i = 0; i < 50 && !(c || document).querySelector('header .source-open'); i++) await new Promise(r => setTimeout(r, 100));
+    (c || document).querySelector('header .source-open').click();
+    await until('src_open', () => document.querySelector('dialog[open] ul.files'), 5000);
+    clearPattern();
+    const want = /^@[^@]/.test(id) ? id.slice(1, id.indexOf('/')) : '';
+    const menu = document.querySelector('dialog[open] select.source-menu');
+    if (menu && menu.value !== want) {
+      menu.value = want; menu.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('src_listed', () => Array.from(document.querySelectorAll('dialog[open] ul.files button')).some(x => x.textContent.trim() === id), 5000);
+    }
+    const b = Array.from(document.querySelectorAll('dialog[open] ul.files button')).find(x => x.textContent.trim() === id);
+    if (b) { b.click(); await new Promise(r => setTimeout(r, 50)); const ob = document.querySelector('dialog[open] button.open'); if (ob && !ob.disabled) ob.click(); } else { res['src_missing_' + id] = true; const x = document.querySelector('dialog[open] button.cancel'); if (x) x.click(); }
+    await until('src_closed', () => !document.querySelector('dialog[open] ul.files'), 5000);
+  };
+  // the dialog keeps its pattern and way to match from one opening to the next: a script that wants the whole list starts them over
+  const clearPattern = () => {
+    const inp = document.querySelector('dialog[open] input.pattern'), md = document.querySelector('dialog[open] select.mode');
+    if (md && md.value !== 'contains') { md.value = 'contains'; md.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (inp && inp.value !== '') { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  const loadRecIds = async () => { window.__recIds = ((await (await fetch('/api/corpus')).json()).items || []).map(i => i.id); return window.__recIds; };
+  const recSel = (c) => ({ get value() { return recOf(c); }, set value(id) { void pickRec(id, c); }, get options() { return (window.__recIds || []).map(v => ({ value: v, textContent: v })); }, dispatchEvent() {} });
   // what is already there is changed in the Properties dialog (F2, the toolbar's Label, a double-click): its label field, OK, and Cancel
   const dlgLabel = () => document.querySelector('dialog[open] input.label');
   const dlgPause = (ms) => new Promise(r => setTimeout(r, ms));
@@ -41,13 +66,76 @@ const selfCheckScript = `
   const selOpen = async () => { if (!document.querySelector('.toolbar [data-popup-body=actions]')) { const o = document.querySelector('.toolbar [data-popup=actions]'); if (o) { o.click(); await new Promise(r => setTimeout(r, 120)); } } };
   const selClose = async () => { if (document.querySelector('.toolbar [data-popup-body=actions]')) { document.querySelector('.toolbar [data-popup=actions]').click(); await new Promise(r => setTimeout(r, 120)); } };
   try {
-    await until('app', () => document.querySelector('header select'));
-    await until('listed', () => document.querySelectorAll('header select option').length > 0);
+    await until('app', () => document.querySelector('header .source-open'));
+    await until('listed', async () => (await loadRecIds()).length > 0);
     await until('tiers', () => document.querySelectorAll('.interval span').length > 0);
     await document.fonts.ready; await new Promise(r => setTimeout(r, 300)); await document.fonts.ready;
     res.login_card_shown = !!document.querySelector('.tiny-auth');
     res.sign_out_shown = !!Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Sign out');
-    res.recordings = Array.from(document.querySelectorAll('header select option')).map(o => o.textContent.trim());
+    res.recordings = window.__recIds.slice();
+    // Source (design 20): the dialog lists the recordings, the pattern narrows them (contains, then starts with), Enter opens the first match; the first is opened again
+    {
+      const first = recOf();
+      document.querySelector('header .source-open').click();
+      await until('src_dlg', () => document.querySelector('dialog[open] ul.files'), 5000);
+      const rows = () => Array.from(document.querySelectorAll('dialog[open] ul.files button')).map(x => x.textContent.trim());
+      const inp = document.querySelector('dialog[open] input.pattern');
+      res.src_all = rows(); res.src_focus = document.activeElement === inp; res.src_current = (document.querySelector('dialog[open] ul.files button[aria-current=true]') || {}).textContent;
+      const type = async (t) => { inp.value = t; inp.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 150)); };
+      await type('BRA'); res.src_contains = rows();
+      const mode = document.querySelector('dialog[open] select.mode'); mode.value = 'starts'; mode.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 150));
+      res.src_starts_none = rows(); await type('zeb'); res.src_starts = rows();
+      await type('qqq'); res.src_none_text = (document.querySelector('dialog[open] .none') || {}).textContent;
+      // choosing a row opens nothing; Open does; the dialog is as it was left when it is opened again
+      await type('');
+      res.src_open_marked = (document.querySelector('dialog[open] ul.files button[aria-pressed=true]') || {}).textContent;
+      res.src_open_enabled = document.querySelector('dialog[open] button.open').disabled === false;
+      Array.from(document.querySelectorAll('dialog[open] ul.files button')).find(x => x.textContent.trim() === 'zebra').click();
+      await new Promise(r => setTimeout(r, 150));
+      res.src_row_opened_nothing = recOf() === first && !!document.querySelector('dialog[open] ul.files');
+      res.src_zebra_marked = (document.querySelector('dialog[open] ul.files button[aria-pressed=true]') || {}).textContent;
+      await type('zeb');
+      document.querySelector('dialog[open] button.cancel').click();
+      await until('src_closed0', () => !document.querySelector('dialog[open]'), 5000);
+      document.querySelector('header .source-open').click();
+      await until('src_dlg2', () => document.querySelector('dialog[open] ul.files'), 5000);
+      res.src_remembered = [document.querySelector('dialog[open] input.pattern').value, document.querySelector('dialog[open] select.mode').value, (document.querySelector('dialog[open] ul.files button[aria-pressed=true]') || {}).textContent];
+      document.querySelector('dialog[open] button.open').click();
+      await until('src_closed1', () => !document.querySelector('dialog[open]'), 5000);
+      await until('src_zebra', () => recOf() === 'zebra', 10000);
+      // the second folder (sources.json): the menu has both, choosing the other lists its recordings by reference, and opening one loads it
+      document.querySelector('header .source-open').click();
+      await until('srcf_dlg', () => document.querySelector('dialog[open] select.source-menu'), 5000);
+      const menu = document.querySelector('dialog[open] select.source-menu');
+      res.srcf_menu = Array.from(menu.options).filter(o => o.value !== '__add__').length; res.srcf_add_entry = Array.from(menu.options).some(o => o.value === '__add__' && /Add folder/.test(o.textContent)); res.srcf_first_selected = menu.value;
+      clearPattern();
+      menu.value = 'other'; menu.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('srcf_listed', () => document.querySelectorAll('dialog[open] ul.files button').length > 0 && /^@other\//.test(document.querySelector('dialog[open] ul.files button').textContent.trim()), 5000);
+      res.srcf_list = Array.from(document.querySelectorAll('dialog[open] ul.files button')).map(x => x.textContent.trim());
+      document.querySelector('dialog[open] ul.files button').click();
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('dialog[open] button.open').click();
+      await until('srcf_open', () => recOf() === '@other/elsewhere', 10000);
+      res.srcf_opened = recOf();
+      await until('srcf_tiers', () => document.querySelectorAll('.interval span').length > 0, 10000);
+      res.srcf_intervals = document.querySelectorAll('.interval span').length;
+      await pickRec(first);
+      await until('src_back', () => recOf() === first, 10000);
+      res.srcf_back = recOf();
+      await until('tiers_back', () => document.querySelectorAll('.interval span').length > 0, 10000);
+      // Add folder…: the shell answers the folder (XKL_CHECK_FOLDER, in place of the system's dialog); it becomes a source, the menu is on it, and it is kept
+      document.querySelector('header .source-open').click();
+      await until('addf_dlg', () => document.querySelector('dialog[open] select.source-menu'), 5000);
+      const addMenu = document.querySelector('dialog[open] select.source-menu');
+      addMenu.value = '__add__'; addMenu.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('addf_menu', () => document.querySelector('dialog[open] select.source-menu')?.value === 'third', 10000);
+      await until('addf_listed', () => document.querySelectorAll('dialog[open] ul.files button').length > 0 && /^@third\//.test(document.querySelector('dialog[open] ul.files button').textContent.trim()), 5000);
+      res.addf_list = Array.from(document.querySelectorAll('dialog[open] ul.files button')).map(x => x.textContent.trim());
+      res.addf_menu = Array.from(document.querySelector('dialog[open] select.source-menu').options).map(o => o.value);
+      res.addf_kept = (await (await fetch('/api/sources')).json()).sources.map(x => x.name);
+      document.querySelector('dialog[open] button.cancel').click();
+      await until('addf_closed', () => !document.querySelector('dialog[open]'), 5000);
+    }
     // The recording is 4 s long; the page shows its default 1 s until the analysis has answered.
     await until('analysed', () => /\b4\.00 s/.test(document.querySelector('header .meta')?.textContent || ''));
     res.page_error = document.querySelector('p.error')?.textContent || null;
@@ -183,7 +271,7 @@ const selfCheckScript = `
       const lat = [];
       for (let k = 0; k < 6; k++) {
         const t = performance.now();
-        await realFetch('/api/spectral-slice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: document.querySelector('header select').value, t0_ms: 2000 + k * 7.3, window_ms: 25.6, representation: 'smoothed' }) }).then(r => r.text());
+        await realFetch('/api/spectral-slice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: recSel().value, t0_ms: 2000 + k * 7.3, window_ms: 25.6, representation: 'smoothed' }) }).then(r => r.text());
         lat.push(Math.round((performance.now() - t) * 10) / 10);
       }
       res.slice_round_trip_ms = lat;
@@ -236,11 +324,11 @@ const selfCheckScript = `
       res.tracks_key_note = (document.querySelector('[data-key-message]') || {}).textContent || null;
       // Another recording with every track hidden asks only for what it is (the manifest, as the 10 ms of energy), and
       // showing a track there asks for it then, once: the slice for the instant the cursor is on, the F0 contour, the energy.
-      const sel = document.querySelector('header select');
+      const sel = recSel();
       const home = sel.value;
       const other = Array.from(sel.options).map(o => o.value).find(v => v !== home);
       asked.length = 0;
-      sel.value = other; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pickRec(other);
       await wait(2500);
       res.tracks_switch_asked = asked.slice();
       await cursorAt('1.000');
@@ -267,7 +355,7 @@ const selfCheckScript = `
       await wait(500);
       res.tracks_edit_left = !isEditing();
       res.tracks_back_lanes = lanes();
-      sel.value = home; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pickRec(home);
       await wait(2500);
       window.fetch = realFetch;
     }
@@ -367,11 +455,11 @@ const selfCheckScript = `
     // An annotation that cannot be saved (its folder is read-only) is shown, and cannot be edited: the level says so,
     // the Edit segment is off with the reason, and nothing is written to the folder.
     {
-      const sel = document.querySelector('header select');
+      const sel = recSel();
       const back = sel.value;
       const ro = Array.from(sel.options).map(o => o.value).find(v => v.startsWith('zz/'));
       if (ro) {
-        sel.value = ro; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await pickRec(ro);
         await until('ro_loaded', () => document.querySelectorAll('.tier .interval').length > 0 && sel.value === ro, 10000);
         await new Promise(r => setTimeout(r, 600));
         const mb = document.querySelector('.toolbar button.mode[data-mode=edit]');
@@ -381,7 +469,7 @@ const selfCheckScript = `
         mb.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         await new Promise(r => setTimeout(r, 300));
         res.ro_stays_viewing = !isEditing();
-        sel.value = back; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await pickRec(back);
         await until('ro_back', () => sel.value === back && document.querySelectorAll('.tier .interval').length > 0, 10000);
         await new Promise(r => setTimeout(r, 600));
       }
@@ -391,7 +479,7 @@ const selfCheckScript = `
     // interval lane one empty stretch; it is cut, labelled and given a landmark, undone and redone, saved, and a second
     // annotation (TIMIT) of the same recording appears beside it.
     {
-      const sel = document.querySelector('header select');
+      const sel = recSel();
       const back = sel.value;
       const bare = Array.from(sel.options).map(o => o.value).find(v => v === 'zzbare');
       if (bare) {
@@ -406,7 +494,7 @@ const selfCheckScript = `
           const f = q('input.label-field'); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true }));
           f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep2(400);
         };
-        sel.value = bare; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await pickRec(bare);
         // The recording has no annotation: its annotation area has the toolbar, empty and saying so; the one thing it offers is New annotation, and
         // the form is not on the page until that is clicked, and then it is the same dialog as for another annotation.
         await until('na_bar', () => /no annotation yet/i.test((q('.toolbar .hint') || {}).textContent || '') && !!q('header button.new'), 10000);
@@ -663,14 +751,14 @@ const selfCheckScript = `
         res.na_levels = lv ? Array.from(lv.options).map(o => o.textContent.trim()).join(',') : null;
         if (lv) { lv.value = '0'; lv.dispatchEvent(new Event('change', { bubbles: true })); await sleep2(500); }
         res.na_first_still = Array.from(document.querySelectorAll('.tier[data-tier=words] button.interval')).map(b => b.textContent.trim()).filter(Boolean).join('|');
-        sel.value = back; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await pickRec(back);
         await until('na_back', () => sel.value === back && document.querySelectorAll('.tier .interval').length > 0, 10000);
         await sleep2(600);
       }
     }
     // Editing: a label selected, then F2, opens a field over it with the label in it; Enter keeps the new text and
     // marks the label as unsaved; Ctrl+S saves the annotation at once (a new revision of its document), asking nothing.
-    const rec = document.querySelector('header select');
+    const rec = recSel();
     const firstRec = rec.value;
     res.first_rec = firstRec;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -770,7 +858,7 @@ const selfCheckScript = `
     // A second recording, for two files with unsaved edits: both are saved, one after the other, and a copy
     // that would write over an earlier copy asks first. Choosing it with nothing unsaved asks nothing.
     const secondRec = Array.from(rec.options).map(o => o.value).find(v => v !== firstRec);
-    rec.value = secondRec; rec.dispatchEvent(new Event('change', { bubbles: true }));
+    await pickRec(secondRec);
     await until('tone2_loaded', () => ivs().length > 0 && rec.value === secondRec, 10000);
     await sleep(800);
     res.switch_asked = !!document.querySelector('dialog[open]');
@@ -1243,7 +1331,7 @@ const selfCheckScript = `
       res.delete_linked_one_undo = n('ipa') === before.ipa && n('xsampa') === before.xs;
       // and saved: both lanes are numbered down in the file, and the interval before runs to where the deleted one ended
       const counts = (served) => Object.fromEntries(served.sets.map(x => [x.source, [(x.tiers.find(t => t.name === 'ipa') || { intervals: [] }).intervals.length, (x.tiers.find(t => t.name === 'xsampa') || { intervals: [] }).intervals.length]]));
-      const recName = document.querySelector('header select').value;
+      const recName = recSel().value;
       const filesBefore = counts(await (await fetch('/api/tiers/' + recName)).json());
       iv3().click(); await sleep(400);
       key('Delete');
@@ -1252,7 +1340,7 @@ const selfCheckScript = `
       await until('delete_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
       await until('delete_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
       await sleep(600);
-      const served = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
+      const served = await (await fetch('/api/tiers/' + recSel().value)).json();
       const now = counts(served);
       const set = served.sets.find(x => filesBefore[x.source] && now[x.source][0] === filesBefore[x.source][0] - 1 && now[x.source][1] === filesBefore[x.source][1] - 1);
       res.delete_saved_file = !!set;
@@ -1313,7 +1401,7 @@ const selfCheckScript = `
       // the name of what Insert just made is typed in a popup over the page; the name of a label that is changed (F2) over its own interval
       const field = () => document.querySelector('[role=dialog] input.label-field');
       const typeAndEnter = async (text) => { const f = field(); f.value = text; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await sleep(300); };
-      const lmCount = async () => { const sv = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json(); return Object.fromEntries(sv.sets.map(x => [x.source, ((x.point_tiers.find(t => t.name === 'LM') || { points: [] }).points || []).length])); };
+      const lmCount = async () => { const sv = await (await fetch('/api/tiers/' + recSel().value)).json(); return Object.fromEntries(sv.sets.map(x => [x.source, ((x.point_tiers.find(t => t.name === 'LM') || { points: [] }).points || []).length])); };
       if (!(isEditing() && /Lane\s+LM/.test(stat()))) { res.insert_not_in_lm = stat(); }
       key('f'); await sleep(300); // 10 ms on from the landmark that is selected: inside the same phone
       const base = unsaved();
@@ -1372,7 +1460,7 @@ const selfCheckScript = `
       await until('insert_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
       await until('insert_saved2', () => /Saved/.test(((q('.toolbar .note') || {}).textContent) || '') && !/unsaved/.test(stat()), 10000);
       await sleep(600);
-      const sv2 = await (await fetch('/api/tiers/' + document.querySelector('header select').value)).json();
+      const sv2 = await (await fetch('/api/tiers/' + recSel().value)).json();
       const after = Object.fromEntries(sv2.sets.map(x => [x.source, ((x.point_tiers.find(t => t.name === 'LM') || { points: [] }).points || []).length]));
       const src2 = Object.keys(after).find(k => before[k] !== undefined && after[k] === before[k] + 1);
       const pts = src2 ? sv2.sets.find(x => x.source === src2).point_tiers.find(t => t.name === 'LM').points : [];
@@ -1822,7 +1910,7 @@ const selfCheckScript = `
       key('z', { ctrlKey: true }); await sleep(300);
       res.cut_unlabeled_kept = res.cut_unlabeled_kept && unsaved() === base + 1;
       // saved: the file has one more, and the parts meet
-      const recName = document.querySelector('header select').value;
+      const recName = recSel().value;
       const filesBefore = counts(await (await fetch('/api/tiers/' + recName)).json());
       key('s', { ctrlKey: true });
       await until('cut_saved', () => !!q('dialog[open]') || /Saved/.test(((q('.toolbar .note') || {}).textContent) || ''), 8000);
@@ -2041,15 +2129,15 @@ const selfCheckScript = `
       let enforcedOk = false;
       if (unsaved() === 0) {
         const schema = 'schema: 1\ncontain:\n  - {child: loose, parent: ipa}\n  - {child: LM, parent: ipa}\n  - {child: LM, parent: "[ix]*"}\nsiblings:\n  - [ipa, xsampa]\nempty_means:\n  - {lane: ipa, means: silence}\n';
-        const recSel = document.querySelector('header select');
-        const here = recSel.value, other = Array.from(recSel.options).map(o => o.value).find(v => v !== here);
+        const recSel0 = recSel();
+        const here = recSel0.value, other = Array.from(recSel0.options).map(o => o.value).find(v => v !== here);
         const reload = async (schemaText) => {
           await fetch('/__check/schema', { method: 'POST', body: schemaText });
-          recSel.value = other; recSel.dispatchEvent(new Event('change', { bubbles: true }));
-          await until('nest_other', () => recSel.value === other && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
+          await pickRec(other);
+          await until('nest_other', () => recSel0.value === other && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
           await sleep(500);
-          recSel.value = here; recSel.dispatchEvent(new Event('change', { bubbles: true }));
-          await until('nest_here', () => recSel.value === here && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
+          await pickRec(here);
+          await until('nest_here', () => recSel0.value === here && lane('ipa') && lane('ipa').querySelectorAll('button.interval').length > 0, 10000);
           await sleep(700);
         };
         // no lanes related, declared or inferred: there is nothing to list, and no button
@@ -2300,7 +2388,7 @@ const selfCheckScript = `
       await until('mc_second', () => cards().length === 2, 5000); await wait(1500);
       const [c1, c2] = cards();
       res.mc_two_cards = cards().length === 2 && c2.classList.contains('active') && !c1.classList.contains('active') && qa('button.close-view').length === 2 && !!q('label.columns');
-      res.mc_same_recording = q('header select', c1).value === q('header select', c2).value;
+      res.mc_same_recording = recSel(c1).value === recSel(c2).value;
 
       // the annotation that card 1 holds with an edit not saved cannot be edited in card 2
       q('button.mode[data-mode=edit]', c2).click(); await wait(500);
@@ -2344,10 +2432,9 @@ const selfCheckScript = `
       }
 
       // card 2 looks at the other recording and edits it: an edit there is its own
-      const s2 = q('header select', c2);
-      s2.value = 'zzbare'; s2.dispatchEvent(new Event('change', { bubbles: true }));
+      await pickRec('zzbare', c2);
       await until('mc_other', () => !!q('.tier[data-tier=words]', c2), 10000); await wait(800);
-      res.mc_other_recording = q('header select', c1).value !== 'zzbare' && q('header select', c2).value === 'zzbare';
+      res.mc_other_recording = recSel(c1).value !== 'zzbare' && recSel(c2).value === 'zzbare';
       q('button.mode[data-mode=edit]', c2).click(); await wait(500);
       await goTo(c2, 3500);
       // the first interval of the lane being edited gets a label (one edit), through its label popup

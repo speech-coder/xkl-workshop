@@ -115,10 +115,31 @@ async function json<T>(res: Response): Promise<T> {
 	return res.json() as Promise<T>;
 }
 
-export async function listCorpus(): Promise<CorpusItem[]> {
-	const res = await apiFetch('/api/corpus');
+/** The recordings of a source (design 20): the first, or one named by `listSources`. Each id is the reference that opens it. */
+export async function listCorpus(source = ''): Promise<CorpusItem[]> {
+	const res = await apiFetch(source ? `/api/corpus?source=${encodeURIComponent(source)}` : '/api/corpus');
 	const body = await json<{ items: CorpusItem[] }>(res);
 	return body.items ?? [];
+}
+
+export interface SourceList {
+	sources: { name: string; path: string; missing: boolean }[];
+	can_add: boolean;
+}
+
+export async function listSources(): Promise<SourceList> {
+	const body = await json<SourceList>(await apiFetch('/api/sources'));
+	return { sources: body.sources ?? [], can_add: body.can_add === true };
+}
+
+/** Makes a folder a source (the desktop's); resolves to the source it is, which may be one it already was. */
+export async function addSource(path: string): Promise<{ name: string; path: string }> {
+	const res = await apiFetch('/api/sources', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ path })
+	});
+	return json<{ name: string; path: string }>(res);
 }
 
 export function audioUrl(id: string): string {

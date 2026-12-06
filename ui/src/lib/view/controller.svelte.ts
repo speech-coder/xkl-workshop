@@ -42,10 +42,12 @@ import { wheelPixels } from '$lib/waveform/render';
 import { decodeAtRate, type DecodedAudio } from '$lib/waveform/decode';
 import { gotoMs, handleKey, moveCursorSamples, wheelStepSamples, type NavState } from '$lib/timeline/keys';
 import { emptyName, emptyWord } from '$lib/tiers/empty';
+import { sourceOfRef } from '$lib/tiers/source';
 import type { CardState } from '$lib/workspace/snapshot';
 import { clampScroll, clampZoom, createTimeline, visibleRange, scrollBySamples, sampleToMs, sampleToX, xToSample, type TimelineState } from '$lib/timeline/timeline';
 import type { ExportView } from '$lib/export/csv';
 import type { LegendData } from '$lib/export/legend';
+import { pickFolder } from '$lib/export/folder';
 import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictError, tiersFor, saveTiers, annotationSchemas, openSchemaFile, changeLanes, editSchema, type SchemaEdit, createAnnotation, type LaneOp, type AnnotationSchema, type NewAnnotation as NewAnnotationRequest, type Layer, type TierSet } from '$lib/api/client';
 
 	/**
@@ -83,9 +85,59 @@ export class ViewController implements CardLike {
 	get drawKey() {
 		return this.app.drawKey;
 	}
-	get items() {
-		return this.app.items;
+	/** The source this view opens its recordings from (design 20, §3.1a): "" is the first. It follows the recording that is open. */
+	sourceName = $state('');
+	/** The sources to choose from, and whether a folder can be added. */
+	get sources() {
+		return this.app.sources;
 	}
+	get canAddSource() {
+		return this.app.canAddSource;
+	}
+	/** Why this view's source could not be listed, or null. */
+	get sourceError() {
+		return this.app.sourceErrors[this.sourceName] ?? null;
+	}
+	/** The recordings of this view's source. */
+	get items() {
+		return this.app.itemsOf(this.sourceName);
+	}
+	/** The dialog was left with no recording chosen: the view looks in the folder of the recording that is open again. */
+	resetSource = () => {
+		this.folderError = null;
+		this.sourceName = sourceOfRef(this.selected);
+	};
+	/** The view looks in another source (the Source dialog's first row); the recording that is open stays until another is chosen. */
+	chooseSource = (name: string) => {
+		this.folderError = null;
+		this.sourceName = name;
+		if (name !== '') void this.app.loadSource(name);
+	};
+	/** Why a folder could not be added, or null. */
+	folderError = $state<string | null>(null);
+	private addingFolder = false;
+	/** The person chooses a folder in the system's dialog; it becomes a source, and this view looks in it (design 20, §3.1a). */
+	addFolderFromDialog = async () => {
+		if (this.addingFolder) return; // the system's dialog is open: asking again would open a second one
+		this.addingFolder = true;
+		this.folderError = null;
+		let got: Awaited<ReturnType<typeof pickFolder>>;
+		try {
+			got = await pickFolder();
+		} finally {
+			this.addingFolder = false;
+		}
+		if (got.how === 'cancelled') return;
+		if (got.how === 'none') this.folderError = 'Adding a folder needs the desktop app.';
+		else if (got.how === 'failed') this.folderError = got.message;
+		else {
+			try {
+				this.chooseSource(await this.app.addFolder(got.path));
+			} catch (e) {
+				this.folderError = e instanceof Error ? e.message : String(e);
+			}
+		}
+	};
 	get autosave() {
 		return this.app.autosave;
 	}
@@ -1216,11 +1268,10 @@ export class ViewController implements CardLike {
 		}
 	};
 
-	/** Choosing another recording with edits unsaved asks first; the list is put back where it was. */
-	chooseRecording = (next: string, select: HTMLSelectElement) => {
+	/** Choosing another recording with edits unsaved asks first. */
+	chooseRecording = (next: string) => {
 		if (next === this.selected) return;
 		if (this.dirty) {
-			select.value = this.selected ?? '';
 			this.askDiscard = next;
 			return;
 		}
@@ -4141,7 +4192,16 @@ export class ViewController implements CardLike {
 		this.app = app;
 		// the first recording, when none was given
 		$effect(() => {
-			if (!this.selected && !this.missing && this.app.items.length > 0) this.selected = this.app.items[0].id;
+			if (!this.selected && !this.missing && this.app.items.length > 0 && this.sourceName === '') this.selected = this.app.items[0].id;
+		});
+		// the view looks in the source of the recording it opens, however that was chosen (the list, a workspace, an answer to a question)
+		$effect(() => {
+			const sel = this.selected;
+			if (!sel) return;
+			const name = sourceOfRef(sel);
+			this.sourceName = name;
+			// a recording of a source not listed yet (given to a new view, say): its folder is listed for the dialog
+			if (name !== '' && untrack(() => !(name in this.app.otherItems))) void this.app.loadSource(name);
 		});
 		// a recording chosen after one that had gone is the view's again
 		$effect(() => {

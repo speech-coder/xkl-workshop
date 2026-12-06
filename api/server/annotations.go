@@ -24,12 +24,6 @@ import (
 // (W84, W87, design 14). A TextGrid beside a recording is the legacy form: it is imported once, the first time the
 // recording is opened, and never written again.
 
-// docStore is the corpus folder's annotation store, opened on first use.
-func (s *Server) docStore() (*document.Store, error) {
-	s.docsOnce.Do(func() { s.docs, s.docsErr = document.Open(s.corpus.Root()) })
-	return s.docs, s.docsErr
-}
-
 // local is who saves on the desktop: the one person there is. The hosted deployment does not save here at all.
 var (
 	local       = object.Identity{UserID: "local"}
@@ -150,17 +144,17 @@ type skipped struct {
 
 // tiers returns the annotations of a recording, importing its TextGrids the first time (design 14 §4).
 func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
-	wav, err := s.corpus.Resolve(r.PathValue("id"))
+	src, wav, err := s.resolveRef(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return
 	}
-	ds, err := s.docStore()
+	ds, err := src.docStore()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot open the annotations", err.Error())
 		return
 	}
-	relPath, err := filepath.Rel(s.corpus.Root(), wav)
+	relPath, err := src.rel(wav)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot place the recording", err.Error())
 		return
@@ -181,7 +175,7 @@ func (s *Server) tiers(w http.ResponseWriter, r *http.Request) {
 	}
 	avail, _ := s.availableSchemas()
 	for i := range out.Sets {
-		out.Sets[i].Rules, out.Sets[i].RulesError = s.rulesFor(wav, out.Sets[i], avail)
+		out.Sets[i].Rules, out.Sets[i].RulesError = s.rulesFor(src, wav, out.Sets[i], avail)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -304,14 +298,14 @@ func importTextGrid(wav, tg, rel, label string, info wavinfo.Info, infoErr error
 }
 
 // rulesFor is the schema's rules for the recording's lanes, or why they did not load (annotation.Load).
-func (s *Server) rulesFor(wav string, set tierSet, avail []annotation.Available) (*linkRules, string) {
+func (s *Server) rulesFor(src *source, wav string, set tierSet, avail []annotation.Available) (*linkRules, string) {
 	var under *annotation.Schema // the schema the annotation was made under, when it is one we have
 	for _, a := range avail {
 		if set.SchemaID != "" && *a.Schema.ID == set.SchemaID {
 			under = a.Schema
 		}
 	}
-	rules, _, err := annotation.LoadUnder(s.corpus.Root(), filepath.Dir(wav), s.schemaFile, under)
+	rules, _, err := annotation.LoadUnder(src.corpus.Root(), filepath.Dir(wav), s.schemaFile, under)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -384,7 +378,7 @@ func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
 			"annotations are saved by the desktop application; the hosted corpus is shared and read-only")
 		return
 	}
-	wav, err := s.corpus.Resolve(r.PathValue("id"))
+	src, wav, err := s.resolveRef(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return
@@ -396,12 +390,12 @@ func (s *Server) saveTiers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "body must be one JSON value with source, base_revision and tiers", err.Error())
 		return
 	}
-	ds, err := s.docStore()
+	ds, err := src.docStore()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot open the annotations", err.Error())
 		return
 	}
-	relPath, err := filepath.Rel(s.corpus.Root(), wav)
+	relPath, err := src.rel(wav)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot place the recording", err.Error())
 		return

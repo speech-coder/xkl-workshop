@@ -9,6 +9,7 @@
 	import { saveFile } from '$lib/export/save';
 	import { getWorkspace, putWorkspace } from '$lib/api/client';
 	import { fromNames } from '$lib/tracks/tracks';
+	import { sourceOfRef } from '$lib/tiers/source';
 	import { columnsFromText, DEFAULT_NAME, fromWire, toWire, type Snapshot } from '$lib/workspace/snapshot';
 	import { AppContext } from '$lib/view/app.svelte';
 	import { ViewController } from '$lib/view/controller.svelte';
@@ -54,12 +55,16 @@
 		if (snap && snap.cards.length > 0) {
 			workspaceName = snap.name;
 			columns = columnsFromText(snap.columns);
-			const have = new Set(app.items.map((i) => i.id));
+			// a view on another source needs that source's recordings listed before it can be put back
+			const names = new Set(snap.cards.map((c) => sourceOfRef(c.recording)).filter((n) => n !== ''));
+			await Promise.all([...names].map((n) => app.loadSource(n)));
+			const have = new Set([app.items, ...[...names].map((n) => app.itemsOf(n))].flat().map((i) => i.id));
 			const made = snap.cards.map((c) => {
 				const v = makeView();
 				v.shown = fromNames(c.tracks);
 				v.tracksDefaulted = true; // the view's own choice is not the settings file's to replace
-				if (c.recording !== null && (app.itemsError || have.has(c.recording))) {
+				// a folder that could not be listed (a drive not plugged in) says nothing of its recordings: the view keeps its recording
+				if (c.recording !== null && (app.itemsError || app.sourceErrors[sourceOfRef(c.recording)] || have.has(c.recording))) {
 					v.putBack(c);
 				} else if (c.recording !== null) {
 					// not in the folder any more: the view keeps its place, empty, and says which recording it was on

@@ -79,3 +79,28 @@ func TestAFailureToWriteIsSaidNotHidden(t *testing.T) {
 		t.Errorf("status %d, want 500", rec.Code)
 	}
 }
+
+func TestAFolderIsAnsweredWhereTheDialogSays(t *testing.T) {
+	dir := t.TempDir()
+	rec := httptest.NewRecorder()
+	folderHandler(func() (string, error) { return dir, nil }).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/__shell/folder", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") || !strings.Contains(rec.Body.String(), dir) {
+		t.Errorf("status %d, type %q, body %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
+func TestCancellingTheFolderDialogSaysSo(t *testing.T) {
+	rec := httptest.NewRecorder()
+	folderHandler(func() (string, error) { return "", nil }).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/__shell/folder", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("status %d, want 204", rec.Code)
+	}
+}
+
+func TestAFolderDialogThatFailsIsAnError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	folderHandler(func() (string, error) { return "", os.ErrPermission }).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/__shell/folder", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status %d, want 500", rec.Code)
+	}
+}

@@ -5,6 +5,7 @@
 	import { recordingName } from '../tiers/newannotation';
 	import NewAnnotation from './NewAnnotation.svelte';
 	import AnnotateDialog from './AnnotateDialog.svelte';
+	import Source from './Source.svelte';
 	import PropertiesDialog from './PropertiesDialog.svelte';
 	import { bareReason, canMakeAnother, newAnnotationButton, toolbarShown } from '../tiers/bare';
 	import LaneMenu from './LaneMenu.svelte';
@@ -157,11 +158,7 @@
 			onActivate();
 		}} onfocusin={onActivate} aria-label="View of {view.selected ?? 'a recording'}">
 	<header>
-		<select value={view.selected} onchange={(e) => view.chooseRecording(e.currentTarget.value, e.currentTarget)}>
-			{#each view.items as item (item.id)}
-				<option value={item.id}>{item.id}</option>
-			{/each}
-		</select>
+		<Source items={view.items} selected={view.selected} sources={view.sources} source={view.sourceName} onSource={view.chooseSource} onCancel={view.resetSource} onAdd={view.canAddSource ? view.addFolderFromDialog : null} error={view.sourceError} addError={view.folderError} onChoose={view.chooseRecording} />
 		<span class="meta">
 			{view.timeline.sampleRate.toLocaleString()} Hz ·
 			{sampleToSeconds(view.timeline, view.timeline.totalSamples).toFixed(2)} s ·
@@ -952,12 +949,14 @@
 			display: none !important;
 		}
 		/* the recording's name, as text rather than a control */
-		header select {
-			appearance: none;
+		header :global(.source-open) {
 			border: none;
 			background: none;
 			padding-left: 0;
 			font-weight: 600;
+		}
+		header :global(.source-open .caret) {
+			display: none;
 		}
 		/* every tier, not the six that fit the window */
 		.tiers {
@@ -987,8 +986,9 @@
 		flex: none;
 	}
 	/* The recording's name gives way first: it may be a long path, and it is the one item that can be cut short. */
-	header > select {
+	header :global(.source-open) {
 		flex: 1 1 12rem;
+		justify-content: space-between;
 		min-width: 0;
 		max-width: 42rem;
 	}

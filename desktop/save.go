@@ -51,3 +51,22 @@ func saveHandler(choose func(name string) (string, error)) http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(map[string]string{"saved": path})
 	}
 }
+
+// folderHandler lets the person choose a folder in the operating system's own dialog, for a source (design 20, §3.1a): `choose` is that
+// dialog (in a check, a fixed folder) and answers the path chosen, or "" if the person cancelled. The page then hands the path to the API
+// (POST /api/sources), which is what checks that it is a folder.
+func folderHandler(choose func() (string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		path, err := choose()
+		if err != nil {
+			http.Error(w, "the folder dialog failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if path == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"folder": path})
+	}
+}

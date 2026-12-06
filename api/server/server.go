@@ -24,7 +24,6 @@ import (
 
 	"github.com/speech-coder/xkl-workshop/api/config"
 	"github.com/speech-coder/xkl-workshop/api/corpus"
-	"github.com/speech-coder/xkl-workshop/api/document"
 	"github.com/speech-coder/xkl-workshop/api/logging"
 	"github.com/speech-coder/xkl-workshop/api/praat"
 	"github.com/speech-coder/xkl-workshop/api/registry"
@@ -33,6 +32,8 @@ import (
 type Server struct {
 	cfg    config.Config
 	corpus *corpus.Corpus
+	// srcs are the sources of recordings (design 20): the corpus above, then the folders the user added.
+	srcs   *sourceSet
 	reg    *registry.Registry
 	log    *slog.Logger
 	client *http.Client
@@ -50,11 +51,6 @@ type Server struct {
 	workspaces *workspace.Store
 	// settingsFile is the user's preferences (settings.Load); empty for the defaults.
 	settingsFile string
-
-	// docs is the annotation store of the corpus folder, opened on first use (annotations.go).
-	docs     *document.Store
-	docsErr  error
-	docsOnce sync.Once
 
 	// schemaEdit serialises edits to the schema files.
 	schemaEdit sync.Mutex
@@ -152,6 +148,7 @@ func New(cfg config.Config, c *corpus.Corpus, r *registry.Registry, log *slog.Lo
 	return &Server{
 		cfg:       cfg,
 		corpus:    c,
+		srcs:      newSources(c, cfg.Sources),
 		reg:       r,
 		log:       log,
 		client:    &http.Client{Timeout: cfg.ServiceTimeout},
@@ -171,6 +168,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/workspace", s.getWorkspace)
 	mux.HandleFunc("PUT /api/workspace", s.putWorkspace)
 	mux.HandleFunc("GET /api/corpus", s.listCorpus)
+	mux.HandleFunc("GET /api/sources", s.listSources)
+	mux.HandleFunc("POST /api/sources", s.addSource)
 	mux.HandleFunc("GET /api/audio/{id...}", s.audio)
 	mux.HandleFunc("GET /api/tiers/{id...}", s.tiers)
 	mux.HandleFunc("POST /api/tiers/{id...}", s.saveTiers)
@@ -309,13 +308,22 @@ func (s *Server) services(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listCorpus(w http.ResponseWriter, r *http.Request) {
-	items, err := s.corpus.List()
+	// ?source=name lists another source's recordings, each by its reference (design 20, §3.1a); with none, the first source's
+	src, ok := s.srcs.byName(r.URL.Query().Get("source"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such source", r.URL.Query().Get("source"))
+		return
+	}
+	items, err := src.corpus.List()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot read corpus", err.Error())
 		return
 	}
+	for i := range items {
+		items[i].ID = src.ref(items[i].ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"root":  s.corpus.Root(),
+		"root":  src.corpus.Root(),
 		"items": items,
 	})
 }
@@ -333,7 +341,7 @@ func (s *Server) listCorpus(w http.ResponseWriter, r *http.Request) {
 // analysis ran on, after decoding and any resample, so a client draws exactly
 // the array the DSP measured and never decodes a container itself.
 func (s *Server) audio(w http.ResponseWriter, r *http.Request) {
-	path, err := s.corpus.Resolve(r.PathValue("id"))
+	_, path, err := s.resolveRef(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return
@@ -503,7 +511,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, path string) {
 		writeError(w, http.StatusBadRequest, "item must be a string", err.Error())
 		return
 	}
-	file, err := s.corpus.Resolve(item)
+	_, file, err := s.resolveRef(item)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return

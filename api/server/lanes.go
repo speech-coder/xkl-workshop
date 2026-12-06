@@ -39,7 +39,7 @@ func (s *Server) changeLanes(w http.ResponseWriter, r *http.Request) {
 			"lanes are changed by the desktop application; the hosted corpus is shared and read-only")
 		return
 	}
-	wav, err := s.corpus.Resolve(r.PathValue("id"))
+	src, wav, err := s.resolveRef(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such item", err.Error())
 		return
@@ -49,12 +49,12 @@ func (s *Server) changeLanes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "body must be one JSON value with source, base_revision, op and what the op needs", err.Error())
 		return
 	}
-	ds, err := s.docStore()
+	ds, err := src.docStore()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot open the annotations", err.Error())
 		return
 	}
-	relPath, err := filepath.Rel(s.corpus.Root(), wav)
+	relPath, err := src.rel(wav)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot place the recording", err.Error())
 		return

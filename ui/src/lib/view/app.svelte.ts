@@ -3,7 +3,8 @@ import { durationUnitFrom, type DurationUnit } from '../tiers/duration';
 import { BOUNDARY_LINES_DEFAULTS, boundaryLinesFrom, type BoundaryLinesSetting } from '../tiers/focuslines';
 import { F0_LANE_DEFAULTS, f0LaneFrom, type F0Lane } from '../trace/f0lane';
 import { latestOnly } from '$lib/api/latest';
-import { listCorpus, userSettings, type CorpusItem } from '$lib/api/client';
+import { addSource, listCorpus, listSources, userSettings, type CorpusItem } from '$lib/api/client';
+import type { SourceInfo } from '$lib/tiers/source';
 import { NO_AUTOSAVE } from '$lib/tiers/autosave';
 import { apply, readStoredMode, storeMode, type ThemeMode } from '$lib/theme/theme';
 import { onFontsLoaded } from '$lib/theme/fonts';
@@ -55,6 +56,68 @@ export class AppContext {
 	/** The list has been read (or could not be): what a workspace is put back against. */
 	itemsLoaded = $state(false);
 	itemsError = $state<string | null>(null);
+
+	/** The sources of recordings (design 20, §3.1a), the first with the name "". Each card opens its recordings from one. */
+	sources = $state<SourceInfo[]>([{ name: '', path: '', missing: false }]);
+	/** Whether a folder can be added as a source here (the desktop). */
+	canAddSource = $state(false);
+	/** The recordings of the sources other than the first, once listed (the first's are `items`). */
+	otherItems = $state<Record<string, CorpusItem[]>>({});
+	/** What went wrong listing a source, by name. */
+	sourceErrors = $state<Record<string, string>>({});
+
+	/** The recordings of a source, as far as they have been listed. */
+	itemsOf = (name: string): CorpusItem[] => (name === '' ? this.items : (this.otherItems[name] ?? []));
+
+	/** Lists a source's recordings again (a card chose it, or a folder was added). A refusal is kept, not thrown. */
+	loadSource = async (name: string): Promise<CorpusItem[]> => {
+		// the answer to the latest asking is the one kept: a slower, older one must not land over it
+		const mine = (this.loadSeq[name] = (this.loadSeq[name] ?? 0) + 1);
+		const latest = () => this.loadSeq[name] === mine;
+		try {
+			const got = await listCorpus(name);
+			if (!latest()) return got;
+			if (name === '') this.items = got;
+			else this.otherItems = { ...this.otherItems, [name]: got };
+			const { [name]: _gone, ...rest } = this.sourceErrors;
+			this.sourceErrors = rest;
+			return got;
+		} catch (e) {
+			if (latest()) this.sourceErrors = { ...this.sourceErrors, [name]: e instanceof Error ? e.message : String(e) };
+			return [];
+		}
+	};
+	private loadSeq: Record<string, number> = {};
+
+	/** Reads the list of sources. Without an answer the page has the first one, as it always had. */
+	loadSources = async () => {
+		try {
+			const got = await listSources();
+			if (got.sources.length > 0) this.sources = got.sources;
+			this.canAddSource = got.can_add;
+		} catch {
+			/* the first source only */
+		}
+	};
+
+	/** Reads the sources and the lists already read again. */
+	refreshSources = async () => {
+		await this.loadSources();
+		// what a source that is no longer listed had is dropped, and it is not asked for again
+		const names = this.sources.map((x) => x.name);
+		const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([n]) => names.includes(n)));
+		this.otherItems = keep(this.otherItems);
+		this.sourceErrors = keep(this.sourceErrors);
+		await Promise.all(['', ...Object.keys(this.otherItems)].map((n) => this.loadSource(n)));
+	};
+
+	/** Makes a folder a source and lists it; resolves to its name. */
+	addFolder = async (path: string): Promise<string> => {
+		const added = await addSource(path);
+		await this.loadSources();
+		await this.loadSource(added.name);
+		return added.name;
+	};
 
 	/** The preferences (the settings file), read at the start and whenever focus returns to the window. */
 	autosave = $state(NO_AUTOSAVE);
@@ -153,9 +216,20 @@ export class AppContext {
 		});
 
 		$effect(() => {
+			void this.loadSources();
+		});
+
+		$effect(() => {
 			this.loadSettings();
 			window.addEventListener('focus', this.loadSettings);
 			return () => window.removeEventListener('focus', this.loadSettings);
+		});
+
+		// The folders are read again when focus returns to the window: a recording copied in, a folder added, a drive plugged in
+		$effect(() => {
+			const again = () => void this.refreshSources();
+			window.addEventListener('focus', again);
+			return () => window.removeEventListener('focus', again);
 		});
 
 		// The shell tells the page by answering a request the page keeps waiting on. In a browser there is no such route (a 404, or the site's

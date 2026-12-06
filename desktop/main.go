@@ -82,6 +82,7 @@ func run() error {
 	cfg := config.Default()
 	cfg.Corpus = filepath.Join(*data, "corpus")
 	cfg.Workspaces = filepath.Join(*data, "workspaces") // the page's workspace: its views, kept for the next start (design 15, §5.4)
+	cfg.Sources = filepath.Join(*data, "sources.json")  // the folders the user added as sources of recordings (design 20, §3.1a)
 	cfg.Objects.Root = filepath.Join(*data, "objects")
 	cfg.Objects.Catalog = filepath.Join(*data, "catalog.db")
 	cfg.Objects.DevUser = "me" // the desktop has one user (design 02)
@@ -176,6 +177,13 @@ func run() error {
 			return d.PromptForSingleSelection()
 		})(w, r)
 	})
+	// The person chooses a folder for a source in the system's folder dialog; a check answers with XKL_CHECK_FOLDER instead.
+	mux.Handle("POST /__shell/folder", folderHandler(func() (string, error) {
+		if *check != "" {
+			return os.Getenv("XKL_CHECK_FOLDER"), nil
+		}
+		return wails.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(false).AttachToWindow(win).PromptForSingleSelection()
+	}))
 	if *check != "" {
 		opts.JS = selfCheckScript
 		// the workspace check runs the window twice on one data folder (selfcheck_workspace.go)

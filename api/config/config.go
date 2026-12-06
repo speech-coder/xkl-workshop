@@ -43,6 +43,11 @@ type Config struct {
 	// directory.
 	Workspaces string `yaml:"workspaces"`
 
+	// Sources is the file the folders a user added as sources are kept in (design 20, §3.1a): a JSON list of absolute paths. Empty
+	// means none can be added (the hosted deployment: its sources are set by the operator). A relative path resolves against the
+	// config file's directory.
+	Sources string `yaml:"sources"`
+
 	Services []Service `yaml:"services"`
 
 	// Auth says who is calling the object routes.
@@ -588,6 +593,12 @@ func Load(path string) (Config, error) {
 	// place.
 	if !filepath.IsAbs(cfg.Corpus) {
 		cfg.Corpus = filepath.Join(filepath.Dir(path), cfg.Corpus)
+	}
+	if cfg.Sources != "" {
+		cfg.Sources = expandHome(cfg.Sources)
+		if !filepath.IsAbs(cfg.Sources) {
+			cfg.Sources = filepath.Join(filepath.Dir(path), cfg.Sources)
+		}
 	}
 	if cfg.Workspaces != "" {
 		cfg.Workspaces = expandHome(cfg.Workspaces)
