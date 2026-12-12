@@ -166,17 +166,22 @@ func run() error {
 	// The page hands a file here (an export) and the person chooses where it goes, in the system's Save dialog; a check writes to the
 	// folder named by XKL_CHECK_SAVE_DIR instead, since a modal dialog cannot be answered from inside it.
 	mux.HandleFunc("POST /__shell/save", func(w http.ResponseWriter, r *http.Request) {
-		saveHandler(func(name string) (string, error) {
+		saveHandler(func(name, dir string) (string, error) {
 			if *check != "" {
 				return filepath.Join(os.Getenv("XKL_CHECK_SAVE_DIR"), name), nil
 			}
 			d := wails.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(win)
+			if dir != "" {
+				d.SetDirectory(dir)
+			}
 			if ext := filepath.Ext(name); ext != "" {
 				d.AddFilter(strings.ToUpper(ext[1:])+" file", "*"+ext)
 			}
 			return d.PromptForSingleSelection()
 		})(w, r)
 	})
+	// The page reports a warning or an error here (the audio devices, say), and it is written to the terminal: the window has no console.
+	mux.Handle("POST /__shell/log", logHandler(os.Stderr))
 	// The person chooses a folder for a source in the system's folder dialog; a check answers with XKL_CHECK_FOLDER instead.
 	mux.Handle("POST /__shell/folder", folderHandler(func() (string, error) {
 		if *check != "" {

@@ -1,8 +1,11 @@
 <script lang="ts">
+	import { report } from '../log';
 	import { canvasFont } from '../theme/fonts';
 	import { onDestroy, onMount } from 'svelte';
 	import { createBlobSource, needsBlobSource } from '../audio/source';
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
+	import { describePlayError, playFailed } from '../audio/playerror';
+	import { missingDevice, watchStall } from '../audio/devices';
 	import type { DecodedAudio } from '../waveform/decode';
 	import {
 		amplitudeTicks,
@@ -52,6 +55,7 @@
 		windowSamples = 0,
 
 		onTrackWidth = (_px: number) => {},
+		onPlayError = (_message: string) => {},
 		spanReadout = null,
 		onPress = null,
 		onDrag = null,
@@ -82,6 +86,8 @@
 		/** Width of the analysis window to overlay at the cursor. 0 draws none. */
 		windowSamples?: number;
 		onTrackWidth?: (px: number) => void;
+		/** The system would not play (no output device, the sound server, its autoplay rule): what to tell the person. It is also logged to the console. */
+		onPlayError?: (message: string) => void;
 		/** The length of the span being dragged, drawn over it (design 17); null when none is. */
 		spanReadout?: string | null;
 		/** The pointer, for dragging a span over the waveform (the page decides what it means). Each is given the track element. */
@@ -300,25 +306,46 @@
 				if (el.src !== objectUrl) el.src = objectUrl;
 				go(el);
 			},
-			(e) => console.error(e)
+			(e) => {
+				report('error', 'Play: the sound could not be played', e);
+				onPlayError(describePlayError(e));
+			}
 		);
 	}
 
+	/** play(), and what the system says when it refuses is told (an interrupted play is not a failure). */
+	let stopWatching: (() => void) | null = null;
+	let outputChecked = false;
+	function start(a: HTMLAudioElement) {
+		stopWatching?.();
+		stopWatching = null;
+		if (!outputChecked) {
+			// said once per page: an output device the system does not list (the sound may still come out of one it does not say)
+			outputChecked = true;
+			void missingDevice('audiooutput').then((w) => w && onPlayError(w));
+		}
+		a.play()?.then(
+			() => (stopWatching = watchStall(a, onPlayError)),
+			(e) => {
+				if (e?.name !== 'AbortError') onPlayError(playFailed('Play', e));
+			}
+		);
+	}
 	export function playPause() {
-		withSource((a) => (a.paused ? a.play() : a.pause()));
+		withSource((a) => (a.paused ? start(a) : a.pause()));
 	}
 	export function playAll() {
 		withSource((a) => {
 			stopAt = null;
 			a.currentTime = 0;
-			a.play();
+			start(a);
 		});
 	}
 	export function playRegion(startSample: number, endSample: number) {
 		withSource((a) => {
 			stopAt = endSample / timeline.sampleRate;
 			a.currentTime = startSample / timeline.sampleRate;
-			a.play();
+			start(a);
 		});
 	}
 	export function stop() {
@@ -328,6 +355,9 @@
 		audio.currentTime = 0;
 	}
 
+	function onElementError() {
+		if (audio?.error) onPlayError(playFailed('Audio element', audio.error));
+	}
 	function onTimeUpdate() {
 		if (stopAt !== null && audio && audio.currentTime >= stopAt) {
 			audio.pause();
@@ -341,7 +371,7 @@
      it, and an eager audio element fetched it twice more - a range probe and
      the whole thing - for a playback that may never happen. It loads on the
      first p, P or space instead. -->
-<audio bind:this={audio} src={blobMode ? undefined : audioUrl} preload="none" ontimeupdate={onTimeUpdate}></audio>
+<audio bind:this={audio} src={blobMode ? undefined : audioUrl} preload="none" ontimeupdate={onTimeUpdate} onerror={onElementError}></audio>
 
 <div class="lane" style="height: {height}px">
 	<div class="name" style="flex-basis: {gutter}">{name}</div>
@@ -357,7 +387,8 @@
 		ondblclick={(e) => onDouble?.(e, e.currentTarget)}
 		role="presentation"
 	>
-		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
+		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
+		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>
 		{:else if !decoded}

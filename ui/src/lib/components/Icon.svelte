@@ -24,17 +24,22 @@
 		warn: [['path', 'm21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3'], ['path', 'M12 9v4'], ['path', 'M12 17h.01']],
 		chevron: [['path', 'm6 9 6 6 6-6']],
 		more: [['circle', 5, 12, 1], ['circle', 12, 12, 1], ['circle', 19, 12, 1]],
-		spinner: [['path', 'M21 12a9 9 0 1 1-6.2-8.6']]
+		spinner: [['path', 'M21 12a9 9 0 1 1-6.2-8.6']],
+		mic: [['path', 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z'], ['path', 'M19 10v2a7 7 0 0 1-14 0v-2'], ['path', 'M12 19v3']],
+		record: [['circle', 12, 12, 7]],
+		play: [['path', 'M6 3l14 9-14 9z']],
+		stop: [['rect', 6, 6, 12, 12, 2]]
 	} satisfies Record<string, Shape[]>;
 	export type IconName = keyof typeof ICONS;
 </script>
 
 <script lang="ts">
-	let { name, size = '1.1em' }: { name: IconName; size?: string } = $props();
+	/** `filled`: the inside is the colour of the text too (the dot of a recording). */
+	let { name, size = '1.1em', filled = false }: { name: IconName; size?: string; filled?: boolean } = $props();
 	let shapes = $derived<Shape[]>(ICONS[name]);
 </script>
 
-<svg class="icon" class:spin={name === 'spinner'} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+<svg class="icon" class:spin={name === 'spinner'} width={size} height={size} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 	{#each shapes as s, i (i)}
 		{#if s[0] === 'path'}<path d={s[1]} />{:else if s[0] === 'circle'}<circle cx={s[1]} cy={s[2]} r={s[3]} />{:else}<rect x={s[1]} y={s[2]} width={s[3]} height={s[4]} rx={s[5]} />{/if}
 	{/each}

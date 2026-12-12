@@ -97,7 +97,8 @@ describe('p plays the selected label', () => {
 		view.intervalEnd = null;
 		view.playSelected();
 		expect(played).not.toHaveBeenCalled();
-		expect(view.error).toMatch(/Select a label/);
+		expect(view.keyMessage).toMatch(/Select a label/); // a hint (polite status), not an error (an alert)
+		expect(view.error).toBeFalsy();
 	});
 });
 

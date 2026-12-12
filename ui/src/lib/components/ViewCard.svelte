@@ -158,7 +158,7 @@
 			onActivate();
 		}} onfocusin={onActivate} aria-label="View of {view.selected ?? 'a recording'}">
 	<header>
-		<Source items={view.items} selected={view.selected} sources={view.sources} source={view.sourceName} onSource={view.chooseSource} onCancel={view.resetSource} onAdd={view.canAddSource ? view.addFolderFromDialog : null} error={view.sourceError} addError={view.folderError} onChoose={view.chooseRecording} />
+		<Source items={view.items} selected={view.selected} sources={view.sources} source={view.sourceName} onSource={view.chooseSource} onCancel={view.resetSource} onAdd={view.canAddSource ? view.addFolderFromDialog : null} error={view.sourceError} addError={view.folderError} maxRecordMinutes={view.maxRecordMinutes} onRecordSaved={view.recordingSaved} onChoose={view.chooseRecording} />
 		<span class="meta">
 			{view.timeline.sampleRate.toLocaleString()} Hz ·
 			{sampleToSeconds(view.timeline, view.timeline.totalSamples).toFixed(2)} s ·
@@ -183,7 +183,7 @@
 		{/if}
 	</header>
 
-	{#if view.error}<p class="error">{view.error}</p>{/if}
+	{#if view.error}<p class="error" role="alert">{view.error}</p>{/if}
 	{#if view.missing}<p class="hint problem" role="note">The recording {view.missing} is not in the folder any more. Choose another from the list; this view keeps its place until you do.</p>{/if}
 	{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
 
@@ -237,6 +237,7 @@
 						decoded={view.decoded}
 						error={view.decodeError}
 						onTrackWidth={view.setLaneWidth}
+						onPlayError={view.playError}
 						windowSamples={Math.round((view.SLICE_WINDOW_MS * view.timeline.sampleRate) / 1000)}
 						cursorSample={view.cursorSample}
 						endSample={view.intervalEnd ? otherOf(view.intervalEnd) : null}
@@ -705,6 +706,7 @@
 	error={view.propertiesError}
 	onEdit={() => (view.propertiesError = null)}
 	onSubmit={view.commitProperties}
+	onPlay={view.playAnnotate}
 	onClose={view.closeProperties}
 />
 <AnnotateDialog

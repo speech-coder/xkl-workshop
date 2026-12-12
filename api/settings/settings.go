@@ -67,6 +67,28 @@ type UI struct {
 	FontSize   float64    `yaml:"font_size" json:"font_size"`
 	Tracks     []string   `yaml:"tracks" json:"tracks"`
 	Annotation Annotation `yaml:"annotation" json:"annotation"`
+	Source     Source     `yaml:"source" json:"source"`
+}
+
+// Source is `ui.source`, the Source component (design 20). MaxRecordMinutes is how long a take may be before it stops by itself (§3.3a):
+// 1 to 60, 30 if the file leaves it out.
+type Source struct {
+	MaxRecordMinutes int `yaml:"max_record_minutes" json:"max_record_minutes"`
+}
+
+// DefaultMaxRecordMinutes is the longest take when the file says nothing; MaxMaxRecordMinutes is the most it may be set to. The page holds the
+// take as 16-bit samples: at 48 kHz, mono, 60 minutes is about 345 MB, and about twice that for a moment while the file's Blob is made
+// (the page's own limit, ui/src/lib/tiers/recording.ts, is the same and a test keeps the two in step).
+const (
+	DefaultMaxRecordMinutes = 30
+	MaxMaxRecordMinutes     = 60
+)
+
+func (s Source) validate() error {
+	if s.MaxRecordMinutes < 1 || s.MaxRecordMinutes > MaxMaxRecordMinutes {
+		return fmt.Errorf("ui.source.max_record_minutes is %d: give whole minutes from 1 to %d", s.MaxRecordMinutes, MaxMaxRecordMinutes)
+	}
+	return nil
 }
 
 // Annotation holds the keys of `ui.annotation`. Design 19 adds the boundary lines and the hover tip to it in
@@ -208,7 +230,8 @@ func Defaults() Settings {
 		HeightFactor: DefaultF0HeightFactor, MaxHeightFactor: DefaultF0MaxHeightFactor, Range: F0Range{Preset: "auto"},
 		FloorHz: DefaultF0FloorHz, CeilingHz: DefaultF0CeilingHz},
 		Hover:         Hover{DurationUnit: "auto", OverSignal: true, ShadeSpan: true},
-		BoundaryLines: BoundaryLines{Enabled: true, Alpha: 0.45, AlphaNear: 0.8, MinSpacingPx: 4, ThicknessPx: 1}}}}
+		BoundaryLines: BoundaryLines{Enabled: true, Alpha: 0.45, AlphaNear: 0.8, MinSpacingPx: 4, ThicknessPx: 1}},
+		Source: Source{MaxRecordMinutes: DefaultMaxRecordMinutes}}}
 }
 
 // Error names the file a problem is in.
@@ -268,6 +291,9 @@ func (s Settings) validate() error {
 		return err
 	}
 	if err := s.UI.Annotation.Hover.validate(); err != nil {
+		return err
+	}
+	if err := s.UI.Source.validate(); err != nil {
 		return err
 	}
 	for _, name := range s.UI.Tracks {

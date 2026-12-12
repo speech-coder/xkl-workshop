@@ -745,6 +745,17 @@
 		background: var(--edited);
 		opacity: 0.55;
 	}
+	/* a finger: the handle takes hold 24 px wide (a transparent reach on each side), the hairline stays where it is */
+	@media (pointer: coarse) {
+		.handle::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: -8px;
+			right: -8px;
+		}
+	}
 	.handle.picked::after {
 		opacity: 0.9;
 	}

@@ -143,9 +143,18 @@ extra = [n for n in os.listdir(corpus) if not n.startswith(("zebra", "tone", "sc
 import re
 import csv as _csv, io as _io
 EXPORT_COLS = ["recording", "view", "time_ms", "f0_hz", "energy_db", "f1_hz", "f2_hz", "f3_hz", "f4_hz", "boundary_type", "tier", "boundary_label", "annotation"]
+import struct
+try:
+    wavp = os.path.join(os.path.dirname(sys.argv[1]), "saved", "check-take.wav")
+    wavbytes = open(wavp, "rb").read()
+    wav_rate = struct.unpack("<I", wavbytes[24:28])[0]
+    wav_ok = (wavbytes[:4] == b"RIFF" and wavbytes[8:16] == b"WAVEfmt " and struct.unpack("<HH", wavbytes[20:24]) == (1, 1) and struct.unpack("<H", wavbytes[34:36])[0] == 16
+        and wavbytes[36:40] == b"data" and struct.unpack("<I", wavbytes[40:44])[0] == len(wavbytes) - 44 and len(wavbytes) - 44 >= 2 * wav_rate // 2 and struct.unpack("<I", wavbytes[4:8])[0] == len(wavbytes) - 8)
+except Exception:
+    wav_ok, wav_rate = False, 0
 try:
     sd = os.path.join(os.path.dirname(sys.argv[1]), "saved")
-    files = sorted(os.listdir(sd))
+    files = sorted(f for f in os.listdir(sd) if f.endswith(".csv"))
     raw = open(os.path.join(sd, files[0]), "rb").read()
     table = list(_csv.reader(_io.StringIO(raw.decode("utf-8")[1:], newline="")))
     hdr, body = table[0], table[1:]
@@ -178,6 +187,8 @@ checks = [
   ("no sign-out button",                             d.get("sign_out_shown") is False),
   ("source: the dialog lists every recording with the open one marked, the pattern box has the focus, contains finds the name anywhere, starts with does not, a pattern with no match says so, and Enter opens the first match", safe(lambda: d.get("src_all") == ["tone", "zebra", "zz/ro/ro", "zzbare"] and d.get("src_focus") is True and d.get("src_current") == d["first_rec"] and d.get("src_contains") == ["zebra"] and d.get("src_starts_none") == [] and d.get("src_starts") == ["zebra"] and d.get("src_none_text") == "No match. Change the pattern." and not d.get("src_zebra_timed_out") and not d.get("src_back_timed_out"))),
   ("source: a click on a row only chooses it (the page stays on its recording and the dialog stays open), Open opens it, the open recording is chosen when the dialog opens, and opened again after Cancel the dialog has the pattern, the way to match and the row it was left with", safe(lambda: d.get("src_open_marked") == d["first_rec"] and d.get("src_open_enabled") is True and d.get("src_row_opened_nothing") is True and d.get("src_zebra_marked") == "zebra" and d.get("src_remembered") == ["zeb", "starts", "zebra"])),
+  ("microphone (design 20, Q5): the window is a secure context and has getUserMedia, MediaRecorder, AudioContext and AudioWorklet, and asking for the microphone gets a stream, (with a track that a context can take as its source), or NotFoundError / NotReadableError where there is no microphone or it is busy, never NotAllowedError (the shell refused), a timeout (a prompt nobody answered) or a missing API", safe(lambda: d.get("mic_secure") is True and d.get("mic_api") is True and d.get("mic_recorder") is True and d.get("mic_audio_context") is True and d.get("mic_worklet") is True and ((d.get("mic_result") == "stream" and (d.get("mic_tracks") or 0) >= 1 and d.get("mic_source") is True) or d.get("mic_result") in ("NotFoundError", "NotReadableError")))),
+  ("recording (design 20, S2): Record… is offered where the page can record; the dialog starts with a name from the date and time and nothing to stop, play or save; Record opens the real microphone, says the rate, and the clock runs; Stop keeps the take, the media element takes it as a WAV (muted: a click made by a script may not play aloud), Play answers with playing or with the message that it was blocked, and Save As… writes a WAV under the chosen name into the folder the shell answers: RIFF, mono, 16-bit, the rate the dialog said, and at least half a second of samples", safe(lambda: re.fullmatch(r"recording-\d{4}-\d{2}-\d{2}-\d{6}", d.get("rec_name0") or "") is not None and d.get("rec_idle") is True and ("%d Hz" % wav_rate) in (d.get("rec_rate_text") or "") and d.get("rec_level_meter") is True and d.get("rec_take_decodes") == "ok" and ((d.get("rec_play_note") or "") == "" or "blocked" in d.get("rec_play_note")) and "check-take.wav" in (d.get("rec_note") or "") and wav_ok and not d.get("rec_running_timed_out") and not d.get("rec_time_timed_out") and not d.get("rec_saved_timed_out"))),
   ("source: Add folder… in the Folder menu takes the folder the shell answers, makes it a source (kept), puts the view on it, and lists its recordings by reference", safe(lambda: d.get("addf_list") == ["@third/afar"] and d.get("addf_menu") == ["", "other", "third", "__add__"] and d.get("addf_kept") == ["", "other", "third"] and not d.get("addf_closed_timed_out"))),
   ("source: with two folders the dialog has a Folder menu of both base folders (the first chosen); choosing the other lists its recordings by reference, opening one loads its audio and its annotation from that folder, and the view goes back to the first folder's recording", safe(lambda: d.get("srcf_menu") == 2 and d.get("srcf_add_entry") is True and d.get("srcf_first_selected") == "" and d.get("srcf_list") == ["@other/elsewhere"] and d.get("srcf_opened") == "@other/elsewhere" and (d.get("srcf_intervals") or 0) > 0 and d.get("srcf_back") == d["first_rec"] and not d.get("srcf_open_timed_out") and not d.get("srcf_back_timed_out"))),
   ("the recordings are listed (and one in a folder that cannot be written to)", d.get("recordings") == ["tone", "zebra", "zz/ro/ro", "zzbare"]),

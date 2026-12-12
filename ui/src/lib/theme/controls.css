@@ -114,3 +114,20 @@
 	border: 0;
 	border-top: 1px solid var(--border);
 }
+
+/*
+ * Touch (a tablet): a finger needs more than a mouse (WCAG 2.5.8 asks 24 px at least; 44 px is what a finger takes without missing).
+ * Only where the pointer is coarse, so the desktop keeps its compact toolbar.
+ */
+@media (pointer: coarse) {
+	.xk-button,
+	.xk-menu-item,
+	dialog button,
+	dialog select,
+	dialog input:not([type='checkbox']):not([type='radio']) {
+		min-block-size: 44px;
+	}
+	.xk-button {
+		padding-inline: 0.9rem;
+	}
+}

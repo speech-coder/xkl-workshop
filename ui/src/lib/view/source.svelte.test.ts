@@ -4,6 +4,7 @@ import { flushSync } from 'svelte';
 
 const SET = { source: 'r.annot.json', variant: 'v', revision: 1, sample_rate: 16000, tiers: [], point_tiers: [] };
 const listed: string[] = [];
+let settingsAnswer: unknown = null;
 vi.mock('$lib/api/client', async (orig) => ({
 	...(await orig<typeof import('$lib/api/client')>()),
 	tiersFor: async () => ({ sets: [SET], skipped: [] }),
@@ -20,7 +21,7 @@ vi.mock('$lib/api/client', async (orig) => ({
 		can_add: true
 	}),
 	addSource: async (path: string) => ({ name: 'added', path }),
-	userSettings: async () => null,
+	userSettings: async () => settingsAnswer,
 	annotationSchemas: async () => ({ schemas: [], canCreate: true, problems: [] })
 }));
 
@@ -43,6 +44,7 @@ const settle = async () => {
 
 beforeEach(async () => {
 	listed.length = 0;
+	settingsAnswer = null;
 	vi.stubGlobal('fetch', () => new Promise(() => {}));
 	stop = $effect.root(() => {
 		app = new AppContext();
@@ -222,5 +224,19 @@ describe('a view and its source', () => {
 			await view.addFolderFromDialog();
 			expect(view.folderError).toBeNull();
 		});
+	});
+});
+
+describe('the longest take, from the settings', () => {
+	it('is 30 minutes until the file says otherwise, and follows it when it is read again', async () => {
+		expect(app.maxRecordMinutes).toBe(30);
+		settingsAnswer = { settings: { autosave: { enabled: false, seconds: 5 }, ui: { source: { max_record_minutes: 12 } } } };
+		app.loadSettings();
+		await settle();
+		expect(app.maxRecordMinutes).toBe(12);
+		settingsAnswer = { settings: { autosave: { enabled: false, seconds: 5 }, ui: { source: { max_record_minutes: 500 } } } };
+		app.loadSettings();
+		await settle();
+		expect(app.maxRecordMinutes).toBe(30);
 	});
 });

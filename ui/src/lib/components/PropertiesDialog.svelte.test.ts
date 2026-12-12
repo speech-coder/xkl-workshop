@@ -37,6 +37,15 @@ async function show(subject: Subject, over: Record<string, unknown> = {}) {
 }
 
 describe('PropertiesDialog', () => {
+	it('has a Play button for an interval, which plays the interval as p does, and none for a landmark', async () => {
+		const played: number[][] = [];
+		const { q } = await show(iv, { onPlay: (b: number, e: number) => played.push([b, e]) });
+		q<HTMLButtonElement>('button.play').click();
+		expect(played).toEqual([[1000, 2000]]);
+		document.body.innerHTML = '';
+		const pointDialog = await show(pt, { onPlay: () => played.push([]) });
+		expect(pointDialog.q('button.play')).toBeNull();
+	});
 	it('is titled by what it is for and where, and shows the label and the edges in milliseconds', async () => {
 		const { q } = await show(iv);
 		expect(q('h2').textContent).toBe('words');

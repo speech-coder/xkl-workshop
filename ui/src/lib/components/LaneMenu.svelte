@@ -89,7 +89,11 @@
 	button:hover:not(:disabled),
 	button:focus-visible {
 		background: var(--surface-hover);
-		outline: none;
+	}
+	/* the hover tint is too faint to be the focus indicator (WCAG 2.4.7, 1.4.11: 3:1) */
+	button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
 	}
 	button:disabled {
 		color: var(--faint);

@@ -135,9 +135,80 @@ const selfCheckScript = `
       res.addf_kept = (await (await fetch('/api/sources')).json()).sources.map(x => x.name);
       document.querySelector('dialog[open] button.cancel').click();
       await until('addf_closed', () => !document.querySelector('dialog[open]'), 5000);
+      const madeBlobs = []; const realCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { madeBlobs.push(b); return realCreate(b); };
+      try {
+        // Record… (design 20, S2): the real microphone through the worklet for a moment, Stop, Play, and Save As into the check's folder
+        document.querySelector('header .source-open').click();
+        await until('rec_dlg', () => document.querySelector('dialog[open] button.record-open'), 5000);
+        document.querySelector('dialog[open] button.record-open').click();
+        await until('rec_open', () => document.querySelector('dialog[open] input.name'), 5000);
+        const rb = (t) => Array.from(document.querySelectorAll('dialog[open] button')).find(b => b.textContent.trim() === t);
+        const rq = (c) => document.querySelector('dialog[open] ' + c);
+        res.rec_name0 = rq('input.name').value;
+        res.rec_idle = rb('Stop').disabled && rb('Play').disabled && rb('Save As…').disabled;
+        rb('Record').click();
+        await until('rec_running', () => /Hz/.test(rq('.rate')?.textContent || ''), 15000);
+        res.rec_rate_text = rq('.rate')?.textContent;
+        await until('rec_time', () => /^0:0[1-9]|^[1-9]/.test(rq('.clock')?.textContent || ''), 10000);
+        res.rec_level_meter = !!rq('.meter');
+        rb('Stop').click();
+        await until('rec_stopped', () => rb('Play') && !rb('Play').disabled, 5000);
+        res.rec_clock = rq('.clock')?.textContent;
+        rb('Play').click();
+        await new Promise(r => setTimeout(r, 400));
+        res.rec_playing = !rb('Stop').disabled;
+        res.rec_play_note = rq('.note')?.textContent || null;
+        rb('Stop').click();
+        await new Promise(r => setTimeout(r, 100));
+        const nm = rq('input.name'); nm.value = 'check-take'; nm.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 50));
+        rb('Save As…').click();
+        await until('rec_saved', () => /^Saved as/.test(rq('.note')?.textContent || ''), 10000);
+        res.rec_note = rq('.note')?.textContent;
+        // the take as the page made it for Play (an audio/wav blob): the media element takes it and plays it muted. Playing it aloud from a click
+        // made by a script is refused by the web view (NotAllowedError, as for any page), so what is checked is that it decodes
+        const takeBlob = madeBlobs.filter(b => b.type === 'audio/wav').pop();
+        res.rec_take_decodes = await new Promise((done) => {
+          if (!takeBlob) return done('no blob');
+          const a = document.createElement('audio'); a.muted = true; document.body.appendChild(a); a.src = realCreate(takeBlob);
+          a.onerror = () => done('error' + (a.error && a.error.code));
+          a.onloadedmetadata = () => done(a.duration > 0.5 ? 'ok' : 'short ' + a.duration);
+          a.play().catch(() => {}); setTimeout(() => done('timeout'), 4000);
+        });
+        rb('Close').click();
+        await until('rec_closed', () => !document.querySelector('dialog[open]'), 5000);
+      } finally { URL.createObjectURL = realCreate; }
     }
     // The recording is 4 s long; the page shows its default 1 s until the analysis has answered.
     await until('analysed', () => /\b4\.00 s/.test(document.querySelector('header .meta')?.textContent || ''));
+    // The microphone (design 20, Q5): what the page can reach in this window. This machine may have none (then getUserMedia says
+    // NotFoundError, which means the permission was not what stopped it: a refusal is NotAllowedError); one that has gets a stream.
+    res.mic_secure = window.isSecureContext === true;
+    res.mic_api = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    res.mic_recorder = typeof MediaRecorder === 'function';
+    res.mic_audio_context = typeof (window.AudioContext || window.webkitAudioContext) === 'function';
+    res.mic_worklet = typeof AudioWorkletNode === 'function';
+    // a system prompt nobody answers (macOS, Windows) must not hold the rest of the check: it is 'timeout', a failure of its own
+    let stream = null, late = false;
+    const ask = navigator.mediaDevices.getUserMedia({ audio: true });
+    // a request answered after the wait is over still gets a stream: it is stopped, and its refusal is not an error of the page
+    ask.then(st => { if (late) st.getTracks().forEach(t => t.stop()); }, () => {});
+    try {
+      stream = await Promise.race([ask, new Promise((_, no) => setTimeout(() => no({ name: 'timeout' }), 8000))]);
+      res.mic_result = 'stream'; res.mic_tracks = stream.getAudioTracks().length;
+    } catch (e) { late = true; res.mic_result = String(e && e.name || e); }
+    if (stream) {
+      // the capture path as the recorder would have it: the stream into a context. The two rates are reported as they are: the track's own
+      // (null where the engine does not say) and the context's, which is what the samples are at once they have been through it.
+      try {
+        res.mic_track_rate = stream.getAudioTracks()[0].getSettings().sampleRate ?? null;
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        ac.createMediaStreamSource(stream); res.mic_source = true; res.mic_context_rate = ac.sampleRate;
+        await ac.close();
+      } catch (e) { res.mic_context_error = String(e && e.name || e); }
+      stream.getTracks().forEach(t => t.stop());
+    }
     res.page_error = document.querySelector('p.error')?.textContent || null;
     res.meta = document.querySelector('header .meta')?.textContent.replace(/\s+/g, ' ').trim();
     // Fonts: what the page asked for, what actually loaded, and whether the IPA fallback works.

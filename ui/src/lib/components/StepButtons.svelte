@@ -68,14 +68,15 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 1.05rem;
-		height: 1.05rem;
+		/* 24 px: the least a target may be (WCAG 2.5.8); a finger gets more below */
+		width: 1.5rem;
+		height: 1.5rem;
 		padding: 0;
 		border: 1px solid var(--border);
 		border-radius: 3px;
 		background: var(--surface);
 		color: var(--muted);
-		font-size: 0.5rem;
+		font-size: 0.6rem;
 		line-height: 1;
 		cursor: pointer;
 	}
@@ -86,5 +87,11 @@
 	button:disabled {
 		opacity: 0.35;
 		cursor: default;
+	}
+	@media (pointer: coarse) {
+		button {
+			width: 2.5rem;
+			height: 2.5rem;
+		}
 	}
 </style>

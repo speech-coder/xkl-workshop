@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_RECORD_MINUTES, maxRecordMinutesFrom } from '../tiers/recording';
 import { HOVER_DEFAULTS, hoverFrom, type HoverSetting } from '../tiers/hoverplace';
 import { durationUnitFrom, type DurationUnit } from '../tiers/duration';
 import { BOUNDARY_LINES_DEFAULTS, boundaryLinesFrom, type BoundaryLinesSetting } from '../tiers/focuslines';
@@ -134,6 +135,9 @@ export class AppContext {
 	/** The tip over the signal and the shade of its span (design 19, §3.2). */
 	hover = $state<HoverSetting>(HOVER_DEFAULTS);
 
+	/** How long a take may be before it stops by itself, in minutes (design 20, §3.3a), from the settings file. */
+	maxRecordMinutes = $state(DEFAULT_MAX_RECORD_MINUTES);
+
 	/** The views, in the order they are shown. */
 	cards = $state<CardLike[]>([]);
 
@@ -176,6 +180,7 @@ export class AppContext {
 			this.f0Lane = f0LaneFrom(r.settings.ui?.annotation?.f0);
 			this.boundaryLines = boundaryLinesFrom(r.settings.ui?.annotation?.boundary_lines);
 			this.hover = hoverFrom(r.settings.ui?.annotation?.hover);
+			this.maxRecordMinutes = maxRecordMinutesFrom(r.settings.ui?.source);
 			this.durationUnit = durationUnitFrom(r.settings.ui?.annotation?.hover?.duration_unit);
 			// the first reading is what a new view starts with; later readings do not undo a choice
 			if (this.defaultTracks === null) this.defaultTracks = fromNames(r.settings.ui?.tracks);

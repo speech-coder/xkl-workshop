@@ -325,3 +325,26 @@ describe('Source, a folder that could not be added', () => {
 		expect(document.querySelector('dialog .add-error')).toBeNull();
 	});
 });
+
+describe('Source, recording', () => {
+	function withRecord(props: Record<string, unknown> = {}) {
+		mounted.push(mount(Source, { target: document.body, props: { items: ITEMS, selected: 'timit/sa1', ...props } }));
+		flushSync();
+		(document.querySelector('button.source-open') as HTMLButtonElement).click();
+		flushSync();
+		return Array.from(document.querySelectorAll('dialog button')).find((b) => b.textContent?.trim() === 'Record…') as HTMLButtonElement | undefined;
+	}
+	it('has no Record… where the page cannot record', () => {
+		expect(withRecord({ recordable: false })).toBeUndefined();
+	});
+	it('has Record… where it can, which leaves the list for the Record dialog', () => {
+		const rec = withRecord({ recordable: true, maxRecordMinutes: 7 });
+		expect(rec).toBeDefined();
+		expect(rec!.querySelector('svg.icon')).not.toBeNull();
+		rec!.click();
+		flushSync();
+		const dialogs = Array.from(document.querySelectorAll('dialog')).filter((d) => d.open || d.hasAttribute('open'));
+		expect(dialogs).toHaveLength(1);
+		expect(dialogs[0].querySelector('h2')!.textContent).toBe('Record');
+	});
+});

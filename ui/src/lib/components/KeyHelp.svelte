@@ -100,7 +100,7 @@
 	header p {
 		margin: 0.2rem 0 0;
 		font-size: 0.75rem;
-		color: var(--faint);
+		color: var(--subtle);
 	}
 	.groups {
 		display: grid;
@@ -147,6 +147,6 @@
 	}
 	footer {
 		font-size: 0.72rem;
-		color: var(--faint);
+		color: var(--subtle);
 	}
 </style>

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { saveFile } from './save';
+import { saveFile, SaveFailed } from './save';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 describe('saveFile', () => {
+	it('tells the shell which folder the dialog starts in', async () => {
+		let url = '';
+		await saveFile('a.wav', 'audio/wav', ['x'], { fetch: (async (u: string) => ((url = u), new Response(null, { status: 204 }))) as unknown as typeof fetch }, '/data/my corpus');
+		expect(url).toBe('/__shell/save?name=a.wav&dir=%2Fdata%2Fmy%20corpus');
+	});
 	it('offers it to the shell first, with the name and the type, and says where it was saved', async () => {
 		let seen: { url: string; type: string | null; body: unknown } | null = null;
 		const r = await saveFile('a.csv', 'text/csv;charset=utf-8', 'x', {
@@ -37,4 +42,38 @@ describe('saveFile', () => {
 			expect(await got!.blob.text()).toBe('hello');
 		});
 	}
+
+	it('takes the parts of a binary file (a take) and sends their bytes, with the type', async () => {
+		let sent: Blob | null = null;
+		const r = await saveFile('t.wav', 'audio/wav', [Uint8Array.of(82, 73), Int16Array.of(1, -2)], {
+			fetch: (async (_u: string, init: RequestInit) => {
+				sent = init.body as Blob;
+				return json({ saved: '/home/u/t.wav' });
+			}) as unknown as typeof fetch,
+			download: () => expect.unreachable('the shell took it')
+		});
+		expect(r).toEqual({ how: 'shell', path: '/home/u/t.wav' });
+		expect(sent!.type).toBe('audio/wav');
+		expect([...new Uint8Array(await sent!.arrayBuffer())]).toEqual([82, 73, 1, 0, 254, 255]);
+	});
+	it('downloads the parts as one file where there is no shell', async () => {
+		let got: { blob: Blob; name: string } | null = null;
+		await saveFile('t.wav', 'audio/wav', [Uint8Array.of(1, 2, 3)], {
+			fetch: (async () => new Response('x', { status: 404 })) as unknown as typeof fetch,
+			download: (blob, name) => (got = { blob, name })
+		});
+		expect(got!.name).toBe('t.wav');
+		expect(got!.blob.size).toBe(3);
+	});
+	it("reports the shell's own failure, and does not download instead", async () => {
+		const failing = (async () => new Response('the file could not be stored: no space left on device\n', { status: 500, headers: { 'X-XKL-Shell': '1' } })) as unknown as typeof fetch;
+		const p = saveFile('t.wav', 'audio/wav', [Uint8Array.of(1)], { fetch: failing, download: () => expect.unreachable('the shell failed, it did not say it was not there') });
+		await expect(p).rejects.toBeInstanceOf(SaveFailed);
+		await expect(p).rejects.toThrow('no space left on device');
+	});
+	it('still downloads when a server with no shell answers with an error of its own', async () => {
+		let got = false;
+		await saveFile('t.csv', 'text/csv', 'x', { fetch: (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch, download: () => (got = true) });
+		expect(got).toBe(true);
+	});
 });

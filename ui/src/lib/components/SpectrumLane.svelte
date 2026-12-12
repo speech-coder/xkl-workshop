@@ -287,7 +287,8 @@
 		{#if peaks.length}<span class="sub">{peaks.length} peaks · {peaksOn}</span>{/if}
 	</div>
 	<div class="track" bind:clientWidth={width}>
-		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
+		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
+		<canvas bind:this={canvas} role="img" aria-label="Spectrum at the cursor" style="width: 100%; height: {height}px"></canvas>
 		{#if note}<div class="placeholder">{note}</div>{/if}
 	</div>
 </div>
@@ -326,7 +327,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.name .sub {
-		color: var(--faint);
+		color: var(--subtle);
 		font-size: 0.66rem;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;

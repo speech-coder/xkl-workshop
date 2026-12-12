@@ -150,7 +150,8 @@
 		<span class="value">{spanMs} ms</span>
 	</div>
 	<div class="track" bind:clientWidth={width}>
-		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
+		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
+		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: 100%; height: {height}px"></canvas>
 		{#if !decoded}<div class="placeholder">Decoding…</div>{/if}
 	</div>
 </div>

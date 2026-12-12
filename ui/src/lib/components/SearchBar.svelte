@@ -192,7 +192,7 @@
 		gap: 0.4rem;
 	}
 	.hint {
-		color: var(--faint);
+		color: var(--subtle);
 	}
 	button:disabled,
 	.text:disabled {

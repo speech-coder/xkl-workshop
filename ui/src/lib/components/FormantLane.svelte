@@ -153,7 +153,7 @@
 		font-style: normal;
 		letter-spacing: 0;
 		text-transform: none;
-		color: var(--faint);
+		color: var(--subtle);
 	}
 	.track {
 		flex: 1;
@@ -193,7 +193,7 @@
 	}
 	.unit,
 	.amp {
-		color: var(--faint);
+		color: var(--subtle);
 		font-size: 0.72rem;
 	}
 	.cell.f0 {
@@ -210,7 +210,7 @@
 	}
 	.cell.f0.unvoiced .tag,
 	.cell.f0.unvoiced .freq {
-		color: var(--faint);
+		color: var(--subtle);
 	}
 	.freq.none {
 		font-weight: 400;
@@ -225,12 +225,12 @@
 		color: var(--accent-text);
 	}
 	.cell.empty {
-		color: var(--faint);
+		color: var(--subtle);
 		font-style: italic;
 	}
 	.caveat {
 		margin: 0.45rem 0 0;
-		color: var(--faint);
+		color: var(--subtle);
 		font-size: 0.7rem;
 		line-height: 1.4;
 	}

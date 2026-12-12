@@ -17,6 +17,7 @@
 		error = null,
 		onEdit = () => {},
 		onSubmit = (_: Values) => {},
+		onPlay = (_beginMs: number, _endMs: number) => {},
 		onClose = () => {}
 	}: {
 		open?: boolean;
@@ -27,6 +28,8 @@
 		error?: string | null;
 		onEdit?: () => void;
 		onSubmit?: (v: Values) => void;
+		/** Play the interval, as p does (in milliseconds). */
+		onPlay?: (beginMs: number, endMs: number) => void;
 		onClose?: () => void;
 	} = $props();
 
@@ -132,6 +135,10 @@
 			</p>
 		{/if}
 		<DialogActions>
+			{#if subject && subject.kind === 'interval' && subject.end !== null}
+				{@const s = subject}
+				<button type="button" class="play" onclick={() => onPlay((s.begin / s.sampleRate) * 1000, ((s.end ?? s.begin) / s.sampleRate) * 1000)}>▶ Play</button>
+			{/if}
 			<button type="button" class="cancel" onclick={onClose}>Cancel</button>
 			<button type="submit" class="primary ok" disabled={!!why}>OK</button>
 		</DialogActions>

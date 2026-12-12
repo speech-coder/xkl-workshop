@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -284,5 +285,31 @@ func TestTheHoverTipOverTheSignalIsOnAndCanBeTurnedOff(t *testing.T) {
 	s, err := Parse([]byte("ui:\n  annotation:\n    hover:\n      over_signal: false\n"), "c.yaml")
 	if err != nil || s.UI.Annotation.Hover.OverSignal || !s.UI.Annotation.Hover.ShadeSpan || s.UI.Annotation.Hover.DurationUnit != "auto" {
 		t.Fatalf("%+v %v", s.UI.Annotation.Hover, err)
+	}
+}
+
+func TestTheLongestRecordingDefaultsToThirtyMinutesAndBadValuesAreNamed(t *testing.T) {
+	if Defaults().UI.Source.MaxRecordMinutes != 30 {
+		t.Fatalf("default %d, want 30 (design 20, §3.3a)", Defaults().UI.Source.MaxRecordMinutes)
+	}
+	s, err := Parse([]byte("ui:\n  zoom: 1.2\n"), "c.yaml")
+	if err != nil || s.UI.Source.MaxRecordMinutes != 30 {
+		t.Errorf("a file that leaves it out has %d, %v", s.UI.Source.MaxRecordMinutes, err)
+	}
+	for _, ok := range []string{"1", "10", "60"} {
+		s, err := Parse([]byte("ui:\n  source:\n    max_record_minutes: "+ok+"\n"), "c.yaml")
+		if err != nil || strconv.Itoa(s.UI.Source.MaxRecordMinutes) != ok {
+			t.Errorf("%s: %+v %v", ok, s.UI.Source, err)
+		}
+	}
+	for _, bad := range []string{"0", "-5", "61", "soon"} {
+		s, err := Parse([]byte("ui:\n  source:\n    max_record_minutes: "+bad+"\n"), "c.yaml")
+		// a word is the YAML reader's own complaint (with the line); a number out of range is named
+		if err == nil || (bad != "soon" && !strings.Contains(err.Error(), "max_record_minutes")) {
+			t.Errorf("%s: %v", bad, err)
+		}
+		if !reflect.DeepEqual(s, Defaults()) {
+			t.Errorf("%s: the defaults come back with the error, got %+v", bad, s)
+		}
 	}
 }

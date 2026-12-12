@@ -270,7 +270,8 @@
 		</span>
 	</div>
 	<div class="track" data-timeline data-signal>
-		<canvas bind:this={canvas} style="width: 100%; height: {height}px"></canvas>
+		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
+		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: 100%; height: {height}px"></canvas>
 		{#if error}
 			<div class="placeholder">{error}</div>
 		{:else if !gram && pending}
@@ -314,7 +315,7 @@
 		white-space: nowrap;
 	}
 	.name .sub {
-		color: var(--faint);
+		color: var(--subtle);
 		font-size: 0.68rem;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;

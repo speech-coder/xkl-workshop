@@ -113,6 +113,14 @@ export class ViewController implements CardLike {
 		this.sourceName = name;
 		if (name !== '') void this.app.loadSource(name);
 	};
+	/** How long a take may be, in minutes (the settings file). */
+	get maxRecordMinutes() {
+		return this.app.maxRecordMinutes;
+	}
+	/** A take was saved by the shell: the folders are listed again, in case it is in one. */
+	recordingSaved = () => {
+		void this.app.refreshSources();
+	};
 	/** Why a folder could not be added, or null. */
 	folderError = $state<string | null>(null);
 	private addingFolder = false;
@@ -394,7 +402,7 @@ export class ViewController implements CardLike {
 			this.sayKey('Playing the region w\u2192e');
 			this.waveform?.playRegion(Math.min(this.selectionStart!, this.selectionEnd!), Math.max(this.selectionStart!, this.selectionEnd!));
 		} else {
-			this.error = 'Nothing to play. Select a label, or set a region with w and e.';
+			this.sayKey('Nothing to play. Select a label, or set a region with w and e.'); // a hint (polite), not a failure (an alert)
 		}
 	};
 
@@ -1864,6 +1872,11 @@ export class ViewController implements CardLike {
 		this.selectionEnd = end;
 		this.intervalEnd = a.kind === 'span' && end > begin ? { start: begin, end } : null;
 		this.seek(begin);
+	};
+
+	/** The system would not play (the lane says why, in words, and logs the cause): the page says it. */
+	playError = (message: string) => {
+		this.error = message;
 	};
 
 	/** Plays what the dialog shows. */

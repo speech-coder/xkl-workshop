@@ -3,6 +3,9 @@
 	import ModalDialog from './ModalDialog.svelte';
 	import DialogActions from './DialogActions.svelte';
 	import CompactText from './CompactText.svelte';
+	import RecordDialog from './RecordDialog.svelte';
+	import Icon from './Icon.svelte';
+	import { canRecord } from '../audio/recorder';
 	import { filterRecordings, MATCH_MODES, noMatchMessage, sourceLabel, type MatchMode, type SourceInfo } from '../tiers/source';
 
 	/**
@@ -22,6 +25,9 @@
 		onCancel = () => {},
 		error = null,
 		addError = null,
+		recordable = canRecord(),
+		maxRecordMinutes = 30,
+		onRecordSaved = (_path: string) => {},
 		onChoose = (_id: string) => {}
 	}: {
 		/** The recordings of the source, in the order to list them. */
@@ -41,10 +47,18 @@
 		error?: string | null;
 		/** Why a folder could not be added (Add folder…), or null. */
 		addError?: string | null;
+		/** The page can record from a microphone (design 20, §3.2): Record… is offered. */
+		recordable?: boolean;
+		/** How long a take may be, in minutes. */
+		maxRecordMinutes?: number;
+		/** A take was saved at this path (the desktop's Save As): the list may have a new recording. */
+		onRecordSaved?: (path: string) => void;
 		onChoose?: (id: string) => void;
 	} = $props();
 
 	let open = $state(false);
+	let recording = $state(false);
+	let recordFolder = $state('');
 	let pattern = $state('');
 	let mode = $state<MatchMode>('contains');
 	let field = $state<HTMLInputElement | null>(null);
@@ -84,6 +98,13 @@
 		// the recording that is open is not chosen again: that would ask about its edits for nothing
 		if (id !== selected) onChoose(id);
 		else onCancel();
+	}
+	// Record… leaves the list (it is not a choice of a recording) and opens the Record dialog; the folder looked in goes back
+	function startRecording() {
+		// the folder of the source shown NOW: leaving puts the view back in the folder of the recording that is open, and a take is saved where it was browsed
+		recordFolder = sources.find((s) => s.name === source)?.path ?? '';
+		leave();
+		recording = true;
 	}
 	function submit(event: Event) {
 		event.preventDefault();
@@ -145,11 +166,14 @@
 			</ul>
 		{/if}
 		<DialogActions>
+			{#if recordable}<button type="button" class="record-open" onclick={startRecording}><Icon name="mic" /> Record…</button>{/if}
 			<button type="button" class="cancel" onclick={leave}>Cancel</button>
 			<button type="submit" class="primary open" disabled={!canOpen} title={canOpen ? undefined : 'Choose a recording in the list.'}>Open</button>
 		</DialogActions>
 	</form>
 </ModalDialog>
+
+<RecordDialog open={recording} maxMinutes={maxRecordMinutes} folder={recordFolder} onClose={() => (recording = false)} onSaved={onRecordSaved} />
 
 <style>
 	.source {
@@ -193,6 +217,12 @@
 	.source-menu:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+	.record-open {
+		margin-right: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
 	}
 	.find {
 		display: flex;
