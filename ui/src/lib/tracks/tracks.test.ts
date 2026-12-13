@@ -60,6 +60,10 @@ describe('what the slice analysis is asked for', () => {
 		expect(needsSlice(new Set(['formants']))).toBe(true);
 		for (const t of TRACKS) if (t !== 'slice' && t !== 'formants') expect(needsSlice(new Set([t]))).toBe(false);
 		expect(needsSlice(waveformOnly())).toBe(false);
+		// a value pinned (design 21) is read from the slice, and the detail waveform draws it
+		expect(needsSlice(new Set(['detail']), true)).toBe(true);
+		expect(needsSlice(new Set(['detail']), false)).toBe(false);
+		expect(needsSlice(new Set(['spectrogram']), true)).toBe(false);
 	});
 });
 

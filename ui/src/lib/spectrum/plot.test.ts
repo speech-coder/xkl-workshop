@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { binHz, dbRange, dbTicks, dbToY, f0Marker, hzToX, hzTicks, peakMarker,
+import { pinIsAlt } from '../view/pins';
+import { binHz, dbRange, dbTicks, dbToY, f0Marker, hzToX, hzTicks, labelRows, maxLabelRows, peakMarker, pinMarks,
 	envelopeFlags,
 	envelopeMode,
 	type EnvelopeMode
@@ -197,5 +198,85 @@ describe('the envelope mode and its two switches', () => {
 		// case here would leave that mode unexercised above.
 		expect(new Set(MODES).size).toBe(4);
 		for (const mode of MODES) expect(typeof envelopeFlags(mode)).toBe('object');
+	});
+});
+
+describe('pinMarks: where the pinned values are drawn on the plot (design 21)', () => {
+	const area = { maxHz: 8000, plotW: 800, minDb: -10, maxDb: 60, plotH: 200, windowMs: 25.6 };
+	const f0 = { label: 'F0', freq_hz: 400, amp: null, hidden: false };
+	const f2 = { label: 'F2', freq_hz: 2000, amp: 40, hidden: true };
+	it('puts a pin at the same x as the arrow the plot draws for that peak', () => {
+		const [m] = pinMarks([f2], area);
+		expect(m.x).toBe(peakMarker(2000, 40, 8000, 800, -10, 60, 200).x);
+		expect(m.x).toBe(200);
+	});
+	it('gives a peak its y, and F0 none (it is a rate, with no level)', () => {
+		const [a, b] = pinMarks([f0, f2], area);
+		expect(a.y).toBeNull();
+		expect(b.y).toBe(peakMarker(2000, 40, 8000, 800, -10, 60, 200).y);
+	});
+	it('is a band as wide as the analysis resolves (1/window), and at least 3 px', () => {
+		const [m] = pinMarks([f2], area);
+		// 1000 / 25.6 = 39 Hz of 8000 across 800 px: 3.9 px
+		expect(m.right - m.left).toBeCloseTo(3.90625, 3);
+		expect(m.left + (m.right - m.left) / 2).toBeCloseTo(m.x, 6);
+		const [narrow] = pinMarks([f2], { ...area, windowMs: 200 });
+		expect(narrow.right - narrow.left).toBe(3);
+	});
+	it('keeps the band inside the plot at either edge', () => {
+		const [lo] = pinMarks([{ ...f0, freq_hz: 1 }], area);
+		expect(lo.left).toBe(0);
+		const [hi] = pinMarks([{ ...f2, freq_hz: 7999 }], area);
+		expect(hi.right).toBe(800);
+	});
+	it('leaves out a value beyond the axis, and says value and unit in the text', () => {
+		expect(pinMarks([{ ...f2, freq_hz: 9000 }], area)).toEqual([]);
+		expect(pinMarks([f0, f2], area).map((m) => m.text)).toEqual(['F0 400 Hz', 'F2 2000 Hz']);
+	});
+	it('agrees with the chips about the shade', () => {
+		for (const label of ['F0', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6']) expect(pinMarks([{ ...f2, label }], area)[0].alt, label).toBe(pinIsAlt(label));
+	});
+	it('carries the shade of the chip: F0 and the odd formants the pin colour, F2, F4 the other', () => {
+		const marks = pinMarks([f0, { ...f2, label: 'F1' }, f2, { ...f2, label: 'F4' }], area);
+		expect(marks.map((m) => m.alt)).toEqual([false, false, true, true]);
+	});
+});
+
+describe('labelRows: pinned labels that do not cover each other (design 21)', () => {
+	it('keeps labels that have room on the first row, at their own x', () => {
+		expect(labelRows([{ x: 100, w: 60 }, { x: 300, w: 60 }], 800)).toEqual([{ x: 100, row: 0 }, { x: 300, row: 0 }]);
+	});
+	it('puts a label that would cover the one before it on the next row', () => {
+		// F0 at 239 Hz and F1 at 713 Hz on a 650 px plot are 58 px apart, and a label is about 60 wide
+		expect(labelRows([{ x: 19, w: 60 }, { x: 58, w: 60 }], 650).map((r) => r.row)).toEqual([0, 1]);
+	});
+	it('stacks three that all overlap, and comes back to row 0 when there is room again', () => {
+		const rows = labelRows([{ x: 100, w: 60 }, { x: 110, w: 60 }, { x: 120, w: 60 }, { x: 400, w: 60 }], 800).map((r) => r.row);
+		expect(rows).toEqual([0, 1, 2, 0]);
+	});
+	it('clamps a label inside the plot before it decides, so two at the left edge are two rows', () => {
+		const r = labelRows([{ x: 2, w: 60 }, { x: 10, w: 60 }], 800);
+		expect(r.map((m) => m.x)).toEqual([30, 30]);
+		expect(r.map((m) => m.row)).toEqual([0, 1]);
+		expect(labelRows([{ x: 799, w: 60 }], 800)[0].x).toBe(770);
+	});
+	it('answers in the order it was given, whatever the x order', () => {
+		expect(labelRows([{ x: 400, w: 60 }, { x: 390, w: 60 }], 800).map((r) => r.row)).toEqual([1, 0]);
+	});
+	it('no two labels on one row ever overlap', () => {
+		const items = Array.from({ length: 7 }, (_, i) => ({ x: 20 + i * 17, w: 62 }));
+		const out = labelRows(items, 650);
+		for (let i = 0; i < items.length; i++)
+			for (let j = i + 1; j < items.length; j++)
+				if (out[i].row === out[j].row) expect(Math.abs(out[i].x - out[j].x), `${i},${j}`).toBeGreaterThanOrEqual((items[i].w + items[j].w) / 2);
+	});
+});
+
+describe('maxLabelRows: the labels never take more than two fifths of the plot', () => {
+	it('is the rows of 13 px that fit in 40% of the plot height, and at least one', () => {
+		expect(maxLabelRows(270)).toBe(8);
+		expect(maxLabelRows(100)).toBe(3);
+		expect(maxLabelRows(20)).toBe(1);
+		expect(maxLabelRows(0)).toBe(1);
 	});
 });

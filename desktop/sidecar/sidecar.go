@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -18,6 +17,7 @@ type Sidecar struct {
 	cmd  *exec.Cmd
 	done chan struct{}
 	out  *tail
+	os   osState // what this platform keeps to stop the whole tree (proc_unix.go, proc_windows.go)
 }
 
 // tail keeps the last bytes written to it and never blocks: the sidecar's output has to be read
@@ -46,20 +46,21 @@ func (s *Sidecar) Output() string {
 	return strings.TrimSpace(string(s.out.buf))
 }
 
-// launch runs the binary in its own process group, from its own folder (it reads
-// config/config.yaml relative to the working directory). It is tied to this process: if the
-// shell dies without stopping it (a crash, kill -9), the operating system ends it too, where
-// that can be arranged (see sidecar_linux.go).
+// launch runs the binary as the head of a process tree it can end as a whole (a process group
+// on Unix, a job object on Windows), from its own folder (it reads config/config.yaml relative
+// to the working directory). It is tied to this process: if the shell dies without stopping it
+// (a crash, kill -9), the operating system ends it too, where that can be arranged (Linux's
+// parent-death signal in start_linux.go, a job object on Windows; macOS has nothing yet).
 func launch(dir, bin string, args ...string) (*Sidecar, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so stopping it stops anything it started
+	cmd.SysProcAttr = procAttr()
 	out := &tail{}
 	cmd.Stdout, cmd.Stderr = out, out
-	if err := start(cmd); err != nil {
+	s := &Sidecar{cmd: cmd, done: make(chan struct{}), out: out}
+	if err := s.start(); err != nil {
 		return nil, err
 	}
-	s := &Sidecar{cmd: cmd, done: make(chan struct{}), out: out}
 	go func() { _ = cmd.Wait(); close(s.done) }()
 	return s, nil
 }
@@ -87,6 +88,7 @@ func startIn(ctx context.Context, dir, bin, healthURL string, args ...string) (*
 	for time.Now().Before(deadline) {
 		select {
 		case <-s.done:
+			s.release() // on Windows this ends whatever it had started
 			if o := s.Output(); o != "" {
 				return nil, fmt.Errorf("%w; it said: %s", errExitedWhileStarting, o)
 			}
@@ -122,18 +124,18 @@ func healthy(ctx context.Context, url string) bool {
 	return res.StatusCode == 200
 }
 
-// Stop asks the whole group to end, and kills it if it does not within 5 s. It reports
-// whether the process is gone.
+// Stop asks the whole tree to end, and kills it if it does not within 5 s. It reports whether
+// the process is gone.
 func (s *Sidecar) Stop() bool {
-	pgid := -s.cmd.Process.Pid
-	_ = syscall.Kill(pgid, syscall.SIGTERM)
+	s.terminate()
 	select {
 	case <-s.done:
 	case <-time.After(5 * time.Second):
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
+		s.kill()
 		<-s.done
 	}
-	return syscall.Kill(s.cmd.Process.Pid, 0) != nil
+	s.release()
+	return !s.running()
 }
 
 func Exists(p string) bool { _, err := os.Stat(p); return err == nil }

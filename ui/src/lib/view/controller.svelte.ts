@@ -1,3 +1,5 @@
+import { SvelteSet } from 'svelte/reactivity';
+import { pinsOf } from './pins';
 import { untrack } from 'svelte';
 import { intervalAt, landmarkAt, type TipItem } from '$lib/tiers/pointertip';
 import { NEAR_PX } from '$lib/tiers/focuslines';
@@ -3123,7 +3125,7 @@ export class ViewController implements CardLike {
 		this.cursorSample = sample;
 		if (!this.selected) return;
 		// No track reads the slice: nothing is asked for (and a track shown later asks, see below).
-		if (!needsSlice(this.shown)) return;
+		if (!needsSlice(this.shown, this.pinned.size > 0)) return;
 
 		// The window must lie entirely inside the signal. Within half a window
 		// of either end there is simply no spectrum - the Motif xkl declined
@@ -3463,6 +3465,19 @@ export class ViewController implements CardLike {
 	decodeError = $state<string | null>(null);
 
 	slice = $state<Awaited<ReturnType<typeof spectralSlice>> | null>(null);
+
+	/**
+	 * The labels pinned in the f0 / formants lane (design 21): `F0`, `F1`…. A pin is a label and follows the cursor, so a move
+	 * clears nothing; `pins` is what is drawn, the pinned labels that have a peak in the frame now. In memory, per view.
+	 */
+	pinned = new SvelteSet<string>();
+	pins = $derived(pinsOf(this.pinned, this.slice));
+	togglePin = (label: string) => {
+		if (!this.pinned.delete(label)) this.pinned.add(label);
+	};
+	clearPins = () => {
+		this.pinned.clear();
+	};
 
 	/**
 	 * The raw DFT, fetched alongside the envelope so the two can be drawn
@@ -4521,7 +4536,7 @@ export class ViewController implements CardLike {
 		// Hiding the last track that reads the slice drops what was asked for and was not yet answered, and what had been
 		// answered, which would be stale when it is shown again; showing one asks for the instant the cursor is on.
 		$effect(() => {
-			const need = needsSlice(this.shown);
+			const need = needsSlice(this.shown, this.pinned.size > 0);
 			untrack(() => {
 				if (need) {
 					if (this.cursorSample !== null) this.seek(this.cursorSample);

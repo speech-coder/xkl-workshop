@@ -1,3 +1,4 @@
+import { pinIsAlt } from '../view/pins';
 /**
  * Spectrum plot geometry: frequency across, dB up.
  *
@@ -153,4 +154,74 @@ export function envelopeMode(smoothed: boolean, lpc: boolean): EnvelopeMode {
 	if (smoothed) return 'smoothed';
 	if (lpc) return 'lpc';
 	return 'none';
+}
+
+/** What the plot draws for one pinned value (design 21). All in the plot's own pixels, from its left edge. */
+export interface PinMark {
+	label: string;
+	/** "F2 1969 Hz": the label and the value. */
+	text: string;
+	x: number;
+	/** The band: as wide as the analysis resolves, at least 3 px, kept inside the plot. */
+	left: number;
+	right: number;
+	/** The peak's y, for the arrow; null for F0, which is a rate and has no level. */
+	y: number | null;
+	hidden: boolean;
+	/** The second shade (every other pin). */
+	alt: boolean;
+}
+
+/**
+ * Where the pinned values go on the plot. The band is as wide as the analysis can tell frequencies apart, 1 / the window (a 25.6 ms window
+ * resolves about 39 Hz), and not less than 3 px, so that a pin on a wide plot is a line and not a hair. The x is the arrow's own
+ * (`peakMarker`), so a pin and the arrow it emphasises cannot disagree. A value beyond the axis is left out.
+ */
+export function pinMarks(
+	pins: { label: string; freq_hz: number; amp: number | null; hidden: boolean }[],
+	a: { maxHz: number; plotW: number; minDb: number; maxDb: number; plotH: number; windowMs: number }
+): PinMark[] {
+	const out: PinMark[] = [];
+	for (const p of pins) {
+		const hz = Math.abs(p.freq_hz);
+		if (!(hz > 0) || hz > a.maxHz) continue;
+		const x = hzToX(hz, a.maxHz, a.plotW);
+		const w = Math.max(3, a.windowMs > 0 ? hzToX(1000 / a.windowMs, a.maxHz, a.plotW) : 3);
+		const left = Math.max(0, x - w / 2);
+		const right = Math.min(a.plotW, x + w / 2);
+		out.push({
+			label: p.label,
+			text: `${p.label} ${hz} Hz`,
+			x,
+			left,
+			right,
+			y: p.amp === null ? null : peakMarker(hz, p.amp, a.maxHz, a.plotW, a.minDb, a.maxDb, a.plotH).y,
+			hidden: p.hidden,
+			alt: pinIsAlt(p.label)
+		});
+	}
+	return out;
+}
+
+/**
+ * Rows for labels that sit at an x and must not cover each other: each is clamped inside the plot (its centre between half its width and
+ * the plot's width less that), then put on the first row where it clears the last label there by 2 px. Answers in the order given.
+ */
+export function labelRows(items: { x: number; w: number }[], plotW: number): { x: number; row: number }[] {
+	const GAP = 2;
+	const out = items.map((it) => ({ x: Math.min(Math.max(it.x, it.w / 2), Math.max(it.w / 2, plotW - it.w / 2)), row: 0 }));
+	const lastRight: number[] = []; // the right edge of the last label placed on each row
+	for (const i of Array.from(items.keys()).sort((a, b) => out[a].x - out[b].x)) {
+		const left = out[i].x - items[i].w / 2;
+		let row = 0;
+		while (row < lastRight.length && lastRight[row] + GAP > left) row++;
+		out[i].row = row;
+		lastRight[row] = out[i].x + items[i].w / 2;
+	}
+	return out;
+}
+
+/** How many rows of labels (13 px each) the plot may give up: two fifths of its height, so that pins close together cannot hide the curves. The lines stay; a label beyond is not drawn. */
+export function maxLabelRows(plotH: number): number {
+	return Math.max(1, Math.floor((plotH * 0.4) / 13));
 }

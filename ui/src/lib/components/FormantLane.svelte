@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pinIsAlt } from '../view/pins';
 	/**
 	 * The f0 / formant readout for the instant under the cursor.
 	 *
@@ -33,7 +34,11 @@
 		representation = null,
 		maxFormants = 0,
 		gutter = '7rem',
-		note = null
+		note = null,
+		pinned = new Set<string>(),
+		atMs = null,
+		onPin = () => {},
+		onClear = () => {}
 	}: {
 		/** null means there is no analysis at this instant - distinct from 0,
 		 *  which is a reading (unvoiced). */
@@ -49,6 +54,12 @@
 		gutter?: string;
 		/** Why there is nothing to show, when that is an ordinary fact. */
 		note?: string | null;
+		/** The labels pinned (`F0`, `F1`…): design 21. A pin is a label, and follows the cursor. */
+		pinned?: ReadonlySet<string>;
+		/** The instant of the slice, for what a chip says when hovered. */
+		atMs?: number | null;
+		onPin?: (label: string) => void;
+		onClear?: () => void;
 	} = $props();
 
 	// f0 = 0 is a real reading — unvoiced, or detection declined to guess —
@@ -58,6 +69,17 @@
 	let voiced = $derived((f0Hz ?? 0) > 0);
 	let shown = $derived(maxFormants > 0 ? peaks.slice(0, maxFormants) : peaks);
 	let extra = $derived(maxFormants > 0 ? Math.max(0, peaks.length - maxFormants) : 0);
+
+	// What a chip says as its name and on hover: value, unit, level and the instant. The time is the one thing the chip does not show.
+	const at = $derived(atMs === null ? '' : `, at ${atMs.toFixed(1)} ms`);
+	const f0Name = $derived(voiced ? `F0 ${f0Hz} Hz${at}` : `F0 ${analysed ? 'unvoiced' : 'has no analysis'}${at}`);
+	const peakName = (i: number) => `F${i + 1} ${peaks[i].freq_hz} Hz, ${peaks[i].amp} dB${peaks[i].hidden ? ', inferred' : ''}${at}`;
+	// A pinned label with no chip in this frame (a fifth peak that is not there) is still a pin, and is shown so that it can be unpinned.
+	let absent = $derived(
+		[...pinned]
+			.filter((l) => l !== 'F0' && !shown.some((_, i) => `F${i + 1}` === l))
+			.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+	);
 </script>
 
 <div class="formants" data-track="formants">
@@ -68,7 +90,8 @@
 
 	<div class="track">
 		<div class="row">
-			<div class="cell f0" class:unvoiced={!voiced}>
+			<button type="button" class="cell f0" class:unvoiced={!voiced} class:pinned={pinned.has('F0')} class:absent={pinned.has('F0') && !voiced} aria-pressed={pinned.has('F0')} aria-label={f0Name} title={f0Name} onclick={() => onPin('F0')}>
+				<span class="dot" aria-hidden="true"></span>
 				<span class="tag">F0</span>
 				{#if !analysed}
 					<span class="freq none">—</span>
@@ -77,19 +100,28 @@
 				{:else}
 					<span class="freq none">unvoiced</span>
 				{/if}
-			</div>
+			</button>
 
 			{#each shown as peak, i (i)}
-				<div class="cell" class:inferred={peak.hidden}>
+				<button type="button" class="cell" class:inferred={peak.hidden} class:pinned={pinned.has(`F${i + 1}`)} class:alt={pinIsAlt(`F${i + 1}`)} aria-pressed={pinned.has(`F${i + 1}`)} aria-label={peakName(i)} title={peakName(i)} onclick={() => onPin(`F${i + 1}`)}>
+					<span class="dot" aria-hidden="true"></span>
 					<span class="tag">F{i + 1}</span>
 					<span class="freq">{peak.freq_hz}</span><span class="unit">Hz</span>
 					<span class="amp">{peak.amp} dB</span>
-					{#if peak.hidden}<span class="star" title="inferred from the derivative, not a located peak">*</span>{/if}
-				</div>
+					{#if peak.hidden}<span class="star">*</span>{/if}
+				</button>
 			{:else}
 				<div class="cell empty">
 					{analysed ? 'no peaks in this frame' : (note ?? 'no analysis at this instant')}
 				</div>
+			{/each}
+
+			{#each absent as label (label)}
+				<button type="button" class="cell pinned absent" aria-pressed="true" aria-label="{label} is not in this frame" title="{label} is not in this frame" onclick={() => onPin(label)}>
+					<span class="dot" aria-hidden="true"></span>
+					<span class="tag">{label}</span>
+					<span class="freq none">not in this frame</span>
+				</button>
 			{/each}
 
 			{#if rmsDb !== null}
@@ -97,6 +129,9 @@
 					<span class="tag">RMS</span>
 					<span class="freq">{rmsDb}</span><span class="unit">dB</span>
 				</div>
+			{/if}
+			{#if pinned.size > 0}
+				<button type="button" class="clear" onclick={onClear}>Clear pins</button>
 			{/if}
 		</div>
 
@@ -196,21 +231,77 @@
 		color: var(--subtle);
 		font-size: 0.72rem;
 	}
-	.cell.f0 {
-		border-color: var(--accent);
-		background: var(--accent-soft);
+	/* A chip is a button (design 21): the one that pins it. The F0 chip used to wear the accent, which now reads as pinned. */
+	button.cell {
+		font: inherit;
+		font-size: 0.8rem;
+		color: inherit;
+		cursor: pointer;
 	}
-	.cell.f0 .tag,
-	.cell.f0 .freq {
-		color: var(--accent-text);
+	button.cell:not(.pinned):hover {
+		border-color: var(--muted);
 	}
-	.cell.f0.unvoiced {
-		border-color: var(--border);
-		background: var(--surface-sunken);
+	button.cell:focus-visible,
+	.clear:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
 	}
-	.cell.f0.unvoiced .tag,
+	/* The pin: a dot that fills, and the pin colour on the border and the label, so colour is not the only sign. */
+	.dot {
+		align-self: center;
+		flex: none;
+		inline-size: 0.45rem;
+		block-size: 0.45rem;
+		border-radius: 50%;
+		border: 1px solid var(--subtle);
+	}
+	.cell.pinned {
+		border-color: var(--pin);
+	}
+	.cell.pinned .dot {
+		background: var(--pin);
+		border-color: var(--pin);
+	}
+	.cell.pinned .tag {
+		color: var(--pin);
+	}
+	.cell.pinned.alt {
+		border-color: var(--pin-alt);
+	}
+	.cell.pinned.alt .dot {
+		background: var(--pin-alt);
+		border-color: var(--pin-alt);
+	}
+	.cell.pinned.alt .tag {
+		color: var(--pin-alt);
+	}
 	.cell.f0.unvoiced .freq {
 		color: var(--subtle);
+	}
+	.cell.absent {
+		border-style: dashed;
+		opacity: 0.75;
+	}
+	.clear {
+		align-self: center;
+		margin-inline-start: auto;
+		padding: 0.2rem 0.5rem;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		font-size: 0.72rem;
+		cursor: pointer;
+	}
+	.clear:hover {
+		border-color: var(--muted);
+	}
+	@media (pointer: coarse) {
+		button.cell,
+		.clear {
+			min-block-size: 44px;
+		}
 	}
 	.freq.none {
 		font-weight: 400;

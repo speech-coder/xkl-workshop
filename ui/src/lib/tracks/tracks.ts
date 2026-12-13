@@ -63,10 +63,11 @@ export const presetOf = (shown: Shown): string | null =>
 
 /**
  * Whether the spectral slice at the cursor is analysed: for the slice itself and for the formants read from it. The
- * detail waveform and the waveform draw the analysis window from a constant and need no analysis. Hiding all of
- * them stops the requests, and showing one asks at once.
+ * detail waveform and the waveform draw the analysis window from a constant and need no analysis, except that a value
+ * pinned in the formant lane (design 21) is drawn on the detail waveform too, and is read from the slice: `pinned` says
+ * there is one. Hiding all of them stops the requests, and showing one asks at once.
  */
-export const needsSlice = (shown: Shown): boolean => shown.has('slice') || shown.has('formants');
+export const needsSlice = (shown: Shown, pinned = false): boolean => shown.has('slice') || shown.has('formants') || (pinned && shown.has('detail'));
 
 /** The two columns of the page: the right one is the frequency tracks, and it is not there when none is shown. */
 export const hasFrequencyColumn = (shown: Shown): boolean => TRACKS.some((t) => TRACK_INFO[t].column === 'frequency' && shown.has(t));

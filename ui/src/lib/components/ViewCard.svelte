@@ -597,6 +597,10 @@
 							representation={view.slice?._manifest.representation ?? null}
 							note={view.sliceNote}
 							gutter="{view.GUTTER_PX}px"
+							pinned={view.pinned}
+							atMs={view.slice && view.cursorSample !== null ? sampleToMs(view.timeline, view.cursorSample) : null}
+							onPin={view.togglePin}
+							onClear={view.clearPins}
 						/>
 					{/if}
 
@@ -622,6 +626,7 @@
 							peaksOn={view.lpcSlice ? 'lpc' : view.smoothedSlice ? 'smoothed' : 'none'}
 							peaks={view.mode === 'none' ? [] : (view.slice?.peaks ?? [])}
 							f0Hz={view.slice?.f0_hz ?? 0}
+							pins={view.mode === 'none' ? view.pins.filter((p) => p.label === 'F0') : view.pins}
 							sampleRate={view.timeline.sampleRate}
 							windowMs={view.SLICE_WINDOW_MS}
 							gutter="{view.GUTTER_PX}px"
@@ -637,6 +642,7 @@
 							totalSamples={view.timeline.totalSamples}
 							cursorSample={view.cursorSample}
 							windowSamples={Math.round((view.SLICE_WINDOW_MS * view.timeline.sampleRate) / 1000)}
+							pins={view.pins}
 							gutter="{view.GUTTER_PX}px"
 							themeKey={view.drawKey}
 						/>

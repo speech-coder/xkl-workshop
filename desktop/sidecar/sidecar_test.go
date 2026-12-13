@@ -1,7 +1,7 @@
 //go:build linux
 
-// These tests rely on /proc, pgrep and the Linux parent-death signal; the other platforms'
-// behaviour is not implemented yet (see ../README.md), so there is nothing here for them to run.
+// These tests rely on /proc, pgrep and the Linux parent-death signal; Windows has its own in
+// sidecar_windows_test.go, and macOS has no tie to the shell to test (see ../README.md).
 
 package sidecar
 

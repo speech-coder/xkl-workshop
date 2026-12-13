@@ -9,8 +9,12 @@
 		f0Marker,
 		hzToX,
 		hzTicks,
-		peakMarker
+		labelRows,
+		maxLabelRows,
+		peakMarker,
+		pinMarks
 	} from '../spectrum/plot';
+	import type { Pin } from '../view/pins';
 
 	/**
 	 * The spectrum at the cursor: frequency across, dB up.
@@ -47,6 +51,7 @@
 		peaksOn = 'smoothed',
 		peaks = [],
 		f0Hz = 0,
+		pins = [],
 		sampleRate,
 		windowMs = 25.6,
 		height = 300,
@@ -82,6 +87,8 @@
 		/** 0 means unvoiced, which is a reading rather than a gap - see
 		 *  f0Marker. Nothing is drawn for it. */
 		f0Hz?: number;
+		/** The values pinned in the f0 / formants lane that are in this frame (design 21): drawn over the plot, in the pin colours. */
+		pins?: Pin[];
 		sampleRate: number;
 		windowMs?: number;
 		height?: number;
@@ -239,10 +246,67 @@
 				g.fill();
 			}
 		}
+
+		// --- pins (design 21) -------------------------------------------------
+		// Over everything: a faint band at the frequency, a line down its middle, and the label with the value. A pinned peak's arrow is
+		// drawn again heavier, in the pin colour. The band's width is what the analysis can tell apart (spectrum/plot.ts, pinMarks).
+		// In three passes (bands and lines, arrows, labels) so that no pin's band is painted over another's label.
+		g.save();
+		const marks = pinMarks(pins, { maxHz, plotW, minDb, maxDb, plotH, windowMs });
+		const colourOf = (m: { alt: boolean }) => read(m.alt ? '--pin-alt' : '--pin');
+		for (const m of marks) {
+			g.fillStyle = colourOf(m);
+			g.globalAlpha = 0.16;
+			g.fillRect(PAD_L + m.left, PAD_T, m.right - m.left, plotH);
+			g.globalAlpha = 1;
+			g.strokeStyle = colourOf(m);
+			g.lineWidth = 1;
+			if (m.hidden) g.setLineDash([2, 2]);
+			g.beginPath();
+			g.moveTo(Math.round(PAD_L + m.x) + 0.5, PAD_T);
+			g.lineTo(Math.round(PAD_L + m.x) + 0.5, PAD_T + plotH);
+			g.stroke();
+			g.setLineDash([]);
+		}
+		for (const m of marks) {
+			if (m.y === null) continue;
+			const x = PAD_L + m.x;
+			const y = PAD_T + m.y;
+			g.strokeStyle = colourOf(m);
+			g.fillStyle = colourOf(m);
+			g.lineWidth = 2.2;
+			g.beginPath();
+			g.moveTo(x, Math.max(PAD_T, y - 26));
+			g.lineTo(x, y - 6);
+			g.stroke();
+			g.beginPath();
+			g.moveTo(x - 4.5, y - 11);
+			g.lineTo(x + 4.5, y - 11);
+			g.lineTo(x, y - 2);
+			g.closePath();
+			g.fill();
+		}
+		// the labels are laid out together, on rows, so that F0 and F1 (about 60 px apart) do not cover each other; rows beyond what the
+		// plot can spare are not drawn (the line and the chip still name the pin)
+		g.font = canvasFont(style, '10px', 'ui');
+		const place = labelRows(marks.map((m) => ({ x: m.x, w: g.measureText(m.text).width + 6 })), plotW);
+		g.textAlign = 'center';
+		g.textBaseline = 'top';
+		for (const [k, m] of marks.entries()) {
+			if (place[k].row >= maxLabelRows(plotH)) continue;
+			const w = g.measureText(m.text).width + 6;
+			const lx = PAD_L + place[k].x;
+			const top = PAD_T + place[k].row * 13;
+			g.fillStyle = read('--surface');
+			g.fillRect(lx - w / 2, top, w, 13);
+			g.fillStyle = colourOf(m);
+			g.fillText(m.text, lx, top + 1.5);
+		}
+		g.restore();
 	}
 
 	$effect(() => {
-		void [dft, smoothed, lpc, peaksOn, peaks, f0Hz, sampleRate, themeKey, width, height];
+		void [dft, smoothed, lpc, peaksOn, peaks, f0Hz, pins, windowMs, sampleRate, themeKey, width, height];
 		draw();
 	});
 </script>

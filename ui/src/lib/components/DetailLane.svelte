@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { canvasFont } from '../theme/fonts';
+	import type { Pin } from '../view/pins';
+	import { periodMarks, plotLabel } from '../waveform/periods';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import type { DecodedAudio } from '../waveform/decode';
 	import {
@@ -38,7 +40,8 @@
 		height = 150,
 		gutter = '7rem',
 		name = 'detail',
-		themeKey = ''
+		themeKey = '',
+		pins = []
 	}: {
 		decoded?: DecodedAudio | null;
 		sampleRate: number;
@@ -52,6 +55,8 @@
 		gutter?: string;
 		name?: string;
 		themeKey?: string;
+		/** The values pinned in the f0 / formants lane that are in this frame (design 21): a line at each period from the cursor. */
+		pins?: Pin[];
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -66,6 +71,9 @@
 		viewStartSample: (cursorSample ?? 0) - (spanMs * sampleRate) / 2000,
 		samplesPerPixel: Math.max(1e-6, (spanMs * sampleRate) / 1000 / Math.max(1, width))
 	});
+
+	// The pinned values' lines, derived so that the canvas's accessible name can say what the tags on it say.
+	let marks = $derived(periodMarks(pins, { view, cursorSample, width }));
 
 	function draw() {
 		const el = canvas;
@@ -127,19 +135,56 @@
 			g.stroke();
 		}
 
+		// The pinned values (design 21): a faint line at every period from the cursor, with a short solid tick at the top and the bottom,
+		// so the signal underneath stays visible. Where the lines would be too close they are not drawn, and the tag says so.
+		for (const m of marks) {
+			g.strokeStyle = read(m.alt ? '--pin-alt' : '--pin');
+			g.lineWidth = 1;
+			for (const x of m.xs) {
+				// an inferred peak's hairline is dashed, as on the spectrum; the ticks are solid
+				if (m.hidden) g.setLineDash([2, 2]);
+				const px = Math.round(x) + 0.5;
+				g.globalAlpha = 0.3;
+				g.beginPath();
+				g.moveTo(px, 0);
+				g.lineTo(px, height);
+				g.stroke();
+				g.setLineDash([]);
+				g.globalAlpha = 0.95;
+				g.beginPath();
+				g.moveTo(px, 0);
+				g.lineTo(px, 8);
+				g.moveTo(px, height - 8);
+				g.lineTo(px, height);
+				g.stroke();
+			}
+			g.globalAlpha = 1;
+		}
+		g.font = canvasFont(style, '10px', 'ui');
+		g.textAlign = 'left';
+		g.textBaseline = 'top';
+		for (const [k, m] of marks.entries()) {
+			if (2 + (k + 1) * 13 > height) break; // a panel too short for them draws what fits, and not off the canvas
+			const w = g.measureText(m.text).width + 6;
+			g.fillStyle = read('--surface');
+			g.fillRect(2, 2 + k * 13, w, 13);
+			g.fillStyle = read(m.alt ? '--pin-alt' : '--pin');
+			g.fillText(m.text, 5, 3.5 + k * 13);
+		}
+
 		if (cursorSample !== null) {
-			const x = sampleToX(view, cursorSample);
+			const cursorX = sampleToX(view, cursorSample);
 			g.strokeStyle = read('--wave-cursor');
 			g.lineWidth = 1;
 			g.beginPath();
-			g.moveTo(Math.round(x) + 0.5, 0);
-			g.lineTo(Math.round(x) + 0.5, height);
+			g.moveTo(Math.round(cursorX) + 0.5, 0);
+			g.lineTo(Math.round(cursorX) + 0.5, height);
 			g.stroke();
 		}
 	}
 
 	$effect(() => {
-		void [decoded, cursorSample, windowSamples, spanMs, themeKey, width, height, sampleRate];
+		void [decoded, cursorSample, windowSamples, spanMs, themeKey, width, height, sampleRate, marks];
 		draw();
 	});
 </script>
@@ -151,7 +196,7 @@
 	</div>
 	<div class="track" bind:clientWidth={width}>
 		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
-		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: 100%; height: {height}px"></canvas>
+		<canvas bind:this={canvas} role="img" aria-label={plotLabel(name, marks)} style="width: 100%; height: {height}px"></canvas>
 		{#if !decoded}<div class="placeholder">Decoding…</div>{/if}
 	</div>
 </div>

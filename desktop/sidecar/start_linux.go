@@ -1,7 +1,6 @@
 package sidecar
 
 import (
-	"os/exec"
 	"runtime"
 	"syscall"
 )
@@ -14,7 +13,8 @@ import (
 // is done on a goroutine that locks its OS thread and, once the child exists, never returns,
 // which keeps that thread, and so the signal's trigger, for as long as the process lives. If
 // the start fails there is no child and the thread is released.
-func start(cmd *exec.Cmd) error {
+func (s *Sidecar) start() error {
+	cmd := s.cmd
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGTERM
 	res := make(chan error, 1)
 	go func() {

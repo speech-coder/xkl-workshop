@@ -51,3 +51,23 @@ describe('text contrast of the quiet colours', () => {
 		}
 	}
 });
+
+describe('the pin colours (design 21)', () => {
+	for (const [name, selector] of Object.entries(PALETTES)) {
+		it(`--pin and --pin-alt are at least 4.5:1 on the surface and the page in ${name}, and differ from each other and from the cursor, edit and lane colours`, () => {
+			const body = block(selector);
+			const pin = token(body, '--pin');
+			const alt = token(body, '--pin-alt');
+			expect(pin, '--pin is a hex colour').toBeDefined();
+			expect(alt, '--pin-alt is a hex colour').toBeDefined();
+			expect(alt).not.toBe(pin);
+			for (const c of [pin!, alt!]) for (const ground of ['--surface', '--bg']) expect(ratio(c, token(body, ground)!), `${c} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+			// the edit and lane colours as this palette has them (a palette that does not set one inherits the light value)
+			for (const other of ['--edited', '--lane-focus']) {
+				const o = token(body, other) ?? token(block(PALETTES.light), other);
+				expect(o, `${other} is defined`).toBeDefined();
+				for (const c of [pin!, alt!]) expect(c.toLowerCase(), other).not.toBe(o!.toLowerCase());
+			}
+		});
+	}
+});
