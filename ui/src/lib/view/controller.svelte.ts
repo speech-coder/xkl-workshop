@@ -1,8 +1,11 @@
+import { sayWithHint } from '../audio/hint';
+import { mayBeTheSoundServer } from '../audio/playerror';
 import { SvelteSet } from 'svelte/reactivity';
 import { pinsOf } from './pins';
 import { untrack } from 'svelte';
 import { intervalAt, landmarkAt, type TipItem } from '$lib/tiers/pointertip';
 import { NEAR_PX } from '$lib/tiers/focuslines';
+import { amplitudeText, energyText, f0Text, gramText, signalTrackFrom, type GramCells, type SignalTrack } from '$lib/trace/readout';
 import type { AppContext, CardLike } from './app.svelte';
 import type WaveformLane from '$lib/components/WaveformLane.svelte';
 import type { Boundary } from '$lib/components/TierLane.svelte';
@@ -412,12 +415,15 @@ export class ViewController implements CardLike {
 	 * Edit mode, for what needs it. A right click on a label says what is wanted, so it is entered if it is not on, unless the annotation
 	 * cannot be edited (then the reason is said).
 	 */
-	openForEditing = (): boolean => {
+	openForEditing = (lane?: number): boolean => {
 		if (this.editMode) return true;
 		if (this.setReadOnly) {
 			this.saveNote = { text: `Cannot edit: ${this.setReadOnly}.`, failed: false };
 			return false;
 		}
+		// the lane of the item opened is chosen in View first, as a click on it would (W139), so Edit records it as the lane looked at
+		// and leaving Edit comes back to it (Copilot's review of #201)
+		if (lane !== undefined) this.chooseViewLane(lane);
 		this.setEditMode(true);
 		return this.editMode;
 	};
@@ -425,7 +431,7 @@ export class ViewController implements CardLike {
 	/** Enter or F2 on a focused label: it is the selection and is edited, unless a run is selected (the editor is for one label). */
 	editLabelByKey = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
 		if (this.refuseRun('change its label')) return;
-		this.activeTier = tier.name;
+		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
 		this.requestEdit(tier.item, iv.id);
@@ -433,8 +439,8 @@ export class ViewController implements CardLike {
 
 	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2 and the toolbar's Label. */
 	labelIntervalByMouse = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
-		if (this.saving || !this.openForEditing()) return;
-		this.activeTier = tier.name;
+		if (this.saving || !this.openForEditing(tier.item)) return;
+		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
 		this.selectedPoint = null;
@@ -454,8 +460,8 @@ export class ViewController implements CardLike {
 
 	/** A right click on a landmark: its label in the popup, the cursor where it was. */
 	labelLandmarkByMouse = (tier: (ViewController['pointTiers'])[number], sample: number) => {
-		if (this.saving || !this.openForEditing()) return;
-		this.activeTier = tier.name;
+		if (this.saving || !this.openForEditing(tier.item)) return;
+		this.lookAt(tier.name, tier.item);
 		this.selectLandmark(tier, sample);
 		this.intervalEnd = null;
 		this.requestEditLandmark();
@@ -527,7 +533,8 @@ export class ViewController implements CardLike {
 		if (on) this.lookedBeforeEdit = looked;
 		this.editMode = on;
 		// out of Edit the edited lane stays the chosen one, unless the reader was looking at none when they went in
-		if (!on) this.setViewLane(this.lookedBeforeEdit === null ? null : looked);
+		// through chooseViewLane, so the step keys and the selection follow the lane restored (W139): one lane in View
+		if (!on) this.chooseViewLane(this.lookedBeforeEdit === null ? null : looked);
 		this.setTool(resetTool('leaveEdit'));
 		this.editingId = null;
 		this.editingPoint = false;
@@ -548,7 +555,8 @@ export class ViewController implements CardLike {
 
 	/**
 	 * The lane chosen to look at (design 19, §1). In Edit mode it IS the lane being edited; in View mode it is a state of its own,
-	 * independent of the lane label stepping goes along. null is no lane: the default look, with no boundary lines.
+	 * and, while a lane is chosen, also the lane the step keys go along (W139, `chooseViewLane`, `setActiveTier`). null is no
+	 * lane: the default look, with no boundary lines.
 	 */
 	viewLane = $state<{ source: string; item: number } | null>(null);
 	/** What was chosen when Edit was entered, so that coming out of it does not choose a lane the reader never looked at. */
@@ -565,10 +573,68 @@ export class ViewController implements CardLike {
 		return this.labelTiers.some((t) => t.item === v.item) || this.pointTiers.some((t) => t.item === v.item) ? v.item : null;
 	});
 
+	/** The number of the lane with this name, interval or landmark lane; null for none. */
+	private laneItemOf = (name: string): number | null =>
+		this.labelTiers.find((t) => t.name === name)?.item ?? this.pointTiers.find((t) => t.name === name)?.item ?? null;
+
+	/**
+	 * The reader chooses a lane in View (W139): by its name, an item in it, `y`/`Y` or the Lines menu; null is none. One lane is
+	 * then the lane in every sense: its band and boundary lines are drawn over the signal, the step keys go along it, and a
+	 * selection in another lane is let go (its end line with it), so nothing of a lane not chosen stays on screen. The cursor
+	 * stays where it is: it is the instant the slice and the formants are read at.
+	 */
+	chooseViewLane = (item: number | null) => {
+		if (this.editMode) return;
+		this.setViewLane(item);
+		if (item !== null) {
+			const name = this.labelTiers.find((t) => t.item === item)?.name ?? this.pointTiers.find((t) => t.item === item)?.name;
+			if (name) this.activeTier = name;
+		}
+		// what is in the lane chosen stays; what is in another goes: a selected interval with its end line and run, a landmark. An end
+		// line with no selected interval is no lane's (a region dragged over the signal) and stays with its region.
+		if (this.selectedRef && !(item !== null && this.selectedRef.item === item)) {
+			this.clearRun();
+			this.selectedRef = null;
+			this.intervalEnd = null;
+		}
+		if (this.selectedPoint && this.selectedPoint.item !== item) {
+			this.selectedPoint = null;
+			this.editingPoint = false;
+		}
+	};
+
+	/**
+	 * The lane the step keys go along. In View with a lane chosen it is the chosen lane, so the two never differ (W139): going
+	 * to a lane (a step, a match, a click) moves the choice there. With none chosen it chooses nothing: "none" stays until the
+	 * reader chooses. In Edit the lane being edited is chosen by the reader alone, as before.
+	 */
+	setActiveTier = (name: string | null, item?: number) => {
+		this.activeTier = name;
+		if (this.editMode || name === null || this.chosenLane === null) return;
+		// a step key along the lane the keys go along never moves the choice: that is the chosen lane, or, for a chosen lane with no
+		// name, the lane the keys fall back to; and a name alone could be the chosen lane's namesake
+		if (item === undefined && name === this.steppingTier) return;
+		// by its number where the caller knows it: an interval lane and a landmark lane may share a name
+		const lane = item ?? this.laneItemOf(name);
+		if (lane !== null && lane !== this.chosenLane) this.chooseViewLane(lane);
+	};
+
+	/**
+	 * Going to an item of a lane, as a click on it would (a match of Find, a disagreement, a label opened, an item made): in View the
+	 * lane is chosen, so a selection is never left in a lane that is not chosen (W139); in Edit only the step keys follow.
+	 */
+	private lookAt = (name: string, item: number) => {
+		if (this.editMode) this.setActiveTier(name, item);
+		else this.chooseViewLane(item);
+	};
+
+	/** The lanes that can be chosen, in the order they are drawn (`y` goes along the same), for the Lines menu (W139). */
+	viewLanes = $derived.by(() => [...this.labelTiers, ...this.pointTiers].map((t) => ({ item: t.item, name: t.name })));
+
 	/** A click on a lane's name in View mode: choose it, or, if it is the chosen one, none. */
 	toggleViewLane = (item: number) => {
 		if (this.editMode) return;
-		this.setViewLane(this.chosenLane === item ? null : item);
+		this.chooseViewLane(this.chosenLane === item ? null : item);
 	};
 
 	/** The `y` key: the next lane, in the order they are drawn, and the first again after the last (`Y` is for none). In Edit it is the lane being edited, and there is always one. */
@@ -578,7 +644,7 @@ export class ViewController implements CardLike {
 		const at = this.chosenLane === null ? -1 : items.indexOf(this.chosenLane);
 		const next = items[(at + 1) % items.length];
 		if (this.editMode) this.chooseEditLane(next);
-		else this.setViewLane(next);
+		else this.chooseViewLane(next);
 	};
 
 	/** The `Y` key: no lane. Not in Edit, where an edit needs a lane. */
@@ -587,7 +653,7 @@ export class ViewController implements CardLike {
 			this.saveNote = { text: 'Pick a lane to edit, or switch to View.', failed: false };
 			return;
 		}
-		this.setViewLane(null);
+		this.chooseViewLane(null);
 	};
 
 	/**
@@ -596,7 +662,7 @@ export class ViewController implements CardLike {
 	 * from the timeline as it is now (`signalSample`), not when the pointer last moved: a zoom or a pan under a still pointer
 	 * puts another time under it. Mouse and pen only: a finger has no hover.
 	 */
-	signalPointer = $state<{ x: number; clientX: number; clientY: number } | null>(null);
+	signalPointer = $state<{ x: number; clientX: number; clientY: number; track?: SignalTrack | null; y?: number; height?: number } | null>(null);
 	/** The same, as the one number the tip depends on, so that moving the pointer a pixel inside one sample does not redo the lookup. */
 	private signalX = $derived(this.signalPointer?.x ?? null);
 	signalSample = $derived(this.signalX === null ? null : xToSample(this.timeline, this.signalX));
@@ -613,8 +679,45 @@ export class ViewController implements CardLike {
 			if (this.signalPointer) this.signalPointer = null;
 			return;
 		}
-		this.signalPointer = { x, clientX: event.clientX, clientY: event.clientY };
+		const kind = signalTrackFrom(track.getAttribute('data-signal'));
+		this.signalPointer = { x, clientX: event.clientX, clientY: event.clientY, track: kind, y: event.clientY - rect.top, height: rect.height };
 	};
+
+	/**
+	 * The spectrogram the lane drew last, with the recording it is of (SpectrogramLane reports it, W137): the tip reads the
+	 * cell under the pointer from it. A reply for another recording is never read.
+	 */
+	gram = $state.raw<{ item: string; cells: GramCells } | null>(null);
+	onGram = (item: string | null, cells: GramCells | null) => {
+		this.gram = item !== null && cells ? { item, cells } : null;
+	};
+
+	/**
+	 * What the track under the pointer has at its time (trace/readout.ts, W137): F0 or energy over their lanes, the frequency
+	 * and level over the spectrogram, the amplitude over the waveform; null off the data or away from the signal.
+	 */
+	signalReading = $derived.by((): string | null => {
+		const p = this.signalPointer;
+		const sample = this.signalSample;
+		if (!p || sample === null) return null;
+		switch (p.track) {
+			case 'f0':
+				return f0Text(this.f0Layer, sample);
+			case 'energy':
+				return energyText(this.energyLayer, sample);
+			case 'spectrogram': {
+				const g = this.gram;
+				// the cell by the pointer's exact place, not the rounded sample: zoomed in, a rounded sample can be in the next cell
+				// while the pointer is still inside this one (the time shown stays the rounded sample)
+				const exact = this.timeline.viewStartSample + p.x * this.timeline.samplesPerPixel;
+				return g && g.item === this.selected ? gramText(g.cells, exact, p.y ?? -1, p.height ?? 0) : null;
+			}
+			case 'waveform':
+				return amplitudeText(this.decoded?.samples ?? null, this.timeline, p.x);
+			default:
+				return null;
+		}
+	});
 
 	onSignalLeave = () => {
 		this.signalPointer = null;
@@ -809,7 +912,9 @@ export class ViewController implements CardLike {
 		this.selectedPoint = p ? { item: tier.item, index: p.index } : null;
 		this.selectedRef = null;
 		this.editingPoint = false;
+		// in View the lane clicked in is the lane looked at, as in Edit it is the lane edited: its band shows over the signal (W138)
 		if (this.editMode) this.chooseEditLane(tier.item);
+		else this.chooseViewLane(tier.item);
 	};
 
 	/** Landmark `at` (its place in the lane) of a tier, where it is, what it says and how far it may go. */
@@ -1876,9 +1981,13 @@ export class ViewController implements CardLike {
 		this.seek(begin);
 	};
 
-	/** The system would not play (the lane says why, in words, and logs the cause): the page says it. */
+	/**
+	 * The system would not play (the lane says why, in words, and logs the cause): the page says it, with the shell's hint about the
+	 * cause when it has one (WSLg's sound server, lib/audio/hint.ts).
+	 */
 	playError = (message: string) => {
-		this.error = message;
+		if (!mayBeTheSoundServer(message)) this.error = message; // the autoplay rule, a missing decoder, a recording that did not load
+		else void sayWithHint(message, (t) => (this.error = t), () => this.error);
 	};
 
 	/** Plays what the dialog shows. */
@@ -1938,7 +2047,7 @@ export class ViewController implements CardLike {
 				if (!plan.ok) return void (this.annotateError = plan.problem);
 				this.edits = plan.edits;
 				const piece = liveIntervals(plan.edits, set.source, file).find((x) => x.index === plan.ref.index);
-				this.activeTier = lane.name;
+				this.lookAt(lane.name, lane.item);
 				this.selectedPoint = null;
 				this.editingPoint = false;
 				this.selectedRef = { item: lane.item, id: `${set.source}:${lane.item}:${plan.ref.index}` };
@@ -1953,7 +2062,7 @@ export class ViewController implements CardLike {
 				const plan = planLandmark(this.edits, set.source, lane.item, begin / rate, r.label, this.timeline.totalSamples / rate);
 				if (!plan.ok) return void (this.annotateError = plan.problem);
 				this.edits = plan.edits;
-				this.activeTier = lane.name;
+				this.lookAt(lane.name, lane.item);
 				this.selectedRef = null;
 				this.intervalEnd = null;
 				this.selectedPoint = { item: lane.item, index: plan.ref.index };
@@ -2113,7 +2222,7 @@ export class ViewController implements CardLike {
 
 	/** Select a match as a click on it would, and show it: the cursor goes to its start, so the slice is read there. */
 	goToMatch = (m: Match) => {
-		this.activeTier = m.lane;
+		this.lookAt(m.lane, m.item);
 		if (m.kind === 'interval' && m.end !== null) {
 			this.intervalEnd = { start: m.start, end: m.end };
 			this.selectedRef = { item: m.item, id: m.id };
@@ -2303,7 +2412,7 @@ export class ViewController implements CardLike {
 		this.edits = cut.edits;
 		const piece = liveIntervals(cut.edits, set.source, file).find((x) => x.index === cut.ref.index);
 		const id = `${set.source}:${file.item}:${cut.ref.index}`;
-		this.activeTier = lane.name;
+		this.lookAt(lane.name, lane.item);
 		this.selectedPoint = null;
 		this.editingPoint = false;
 		this.selectedRef = { item: file.item, id };
@@ -2337,7 +2446,7 @@ export class ViewController implements CardLike {
 		this.edits = cut.edits;
 		const id = `${set.source}:${file.item}:${cut.ref.index}`;
 		const piece = liveIntervals(cut.edits, set.source, file).find((x) => x.index === cut.ref.index);
-		this.activeTier = lane.name;
+		this.lookAt(lane.name, lane.item);
 		this.selectedPoint = null;
 		this.editingPoint = false;
 		this.selectedRef = { item: file.item, id };
@@ -2882,7 +2991,7 @@ export class ViewController implements CardLike {
 		this.edits = done.edits;
 		this.justAdded = null;
 		const iv = liveIntervals(done.edits, set.source, file).find((x) => x.index === index);
-		this.activeTier = lane.name;
+		this.lookAt(lane.name, lane.item);
 		this.selectedPoint = null;
 		this.editingPoint = false;
 		this.selectedRef = { item: lane.item, id: here.id };
@@ -3040,7 +3149,8 @@ export class ViewController implements CardLike {
 		const tier = this.labelTiers.find((t) => t.name === d.parent);
 		const iv = tier ? [...tier.intervals, ...tier.empties].find((x) => x.startBound === d.bound) : undefined;
 		this.nestingAt = issueKey(d);
-		this.activeTier = d.parent;
+		if (tier) this.lookAt(tier.name, tier.item);
+		else this.setActiveTier(d.parent);
 		this.selectedPoint = null;
 		this.editingPoint = false;
 		if (tier && iv) {
@@ -3083,9 +3193,9 @@ export class ViewController implements CardLike {
 		this.goToMatch(r.match);
 	};
 
-	stepTier = (name: string | null, direction: number) => {
+	stepTier = (name: string | null, direction: number, item?: number) => {
 		if (!name) return;
-		this.activeTier = name;
+		this.setActiveTier(name, item);
 		const target = stepStops(this.tierStopsByName[name] ?? [], this.cursorSample ?? -1, direction);
 		if (target !== null) this.seek(target);
 	};
@@ -3708,7 +3818,7 @@ export class ViewController implements CardLike {
 			this.selectLabel(tier, iv);
 			return;
 		}
-		this.activeTier = tier.name;
+		this.lookAt(tier.name, tier.item);
 		this.selectedPoint = null;
 		this.takeRunTo(tier.item, iv.id);
 		this.seek(iv.start_sample);
@@ -3737,7 +3847,7 @@ export class ViewController implements CardLike {
 		const next = all[i + dir];
 		if (i < 0) return false;
 		if (!next) return true; // at the end of the lane: nothing more, and the key is still ours
-		this.activeTier = tier.name;
+		this.lookAt(tier.name, tier.item);
 		this.selectedPoint = null;
 		this.takeRunTo(a.item, next.id);
 		this.seek(next.start_sample);
@@ -3755,12 +3865,14 @@ export class ViewController implements CardLike {
 	/** What a click on a label does (the lane's onSelect): this one is the selection, and a run is given up. */
 	selectLabel = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
 		this.clearRun();
-		this.activeTier = tier.name;
+		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
 		this.selectedPoint = null;
 		this.editingPoint = false;
+		// in View the lane clicked in is the lane looked at, as in Edit it is the lane edited: its band shows over the signal (W138)
 		if (this.editMode) this.chooseEditLane(tier.item);
+		else this.chooseViewLane(tier.item);
 		this.seek(iv.start_sample);
 	};
 
@@ -4136,13 +4248,23 @@ export class ViewController implements CardLike {
 		return out;
 	});
 
-	/** Falls back to the first tier, so the keys work before anything is picked. */
-	steppingTier = $derived(
-		(this.activeTier ? resolveTierName(Object.keys(this.tierStopsByName), this.activeTier) : null) ??
+	/**
+	 * Falls back to the first tier, so the keys work before anything is picked. In View with a lane chosen it IS the chosen lane
+	 * (W139), derived rather than kept in step, so nothing (a switch of annotation, a step in another set) can set them apart.
+	 */
+	steppingTier = $derived.by((): string | null => {
+		if (!this.editMode && this.chosenLane !== null) {
+			// a lane with no name (some TextGrids have them) cannot be stepped by name: the keys fall back as they always did
+			const chosen = this.viewLanes.find((l) => l.item === this.chosenLane)?.name;
+			if (chosen) return chosen;
+		}
+		return (
+			(this.activeTier ? resolveTierName(Object.keys(this.tierStopsByName), this.activeTier) : null) ??
 			this.labelTiers[0]?.name ??
 			this.pointTiers[0]?.name ??
 			null
-	);
+		);
+	});
 
 	/**
 	 * What the ACTIVE tier says about the instant under the cursor.

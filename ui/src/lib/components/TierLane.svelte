@@ -735,7 +735,7 @@
 				role="tooltip"
 				style="left: {placed?.left ?? 0}px; top: {placed?.top ?? 0}px; max-width: {hover.track.right - hover.track.left}px; visibility: {placed ? 'visible' : 'hidden'}"
 			>
-				<span class="hover-text">{hover.text}</span>{#if hoverDuration}&nbsp;<span class="hover-duration">{hoverDuration}</span>{/if}
+				<span class="hover-text">{hover.text}</span>{#if hoverDuration},&nbsp;<span class="hover-duration">length: {hoverDuration}</span>{/if}
 			</div>
 		{/if}
 		{#if cursorX !== null}

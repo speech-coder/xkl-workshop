@@ -10,6 +10,10 @@ no packaging, signing, keychain or cloud sign-in.
 desktop/build.sh                        # SPA into desktop/web, then the binary (no cgo, no GTK headers)
 desktop/xkl-workshop-desktop            # data in $XDG_DATA_HOME/mxklab (corpus/, objects/, catalog.db); see W53
 desktop/xkl-workshop-desktop -data D -ui ../ui/build     # another folder; the SPA from a folder, not the embedded copy
+desktop/xkl-workshop-desktop --version  # one line: product, version, system (a release is stamped with -ldflags "-X main.version=TAG")
+desktop/xkl-workshop-desktop -check-headless   # no window: starts xkl-ws, checks one analysis of a tone it makes, exits 0 if all is well
+# Windows, built with -ldflags "-H windowsgui": no console of its own. Started from a terminal it prints there; started from the
+# Start menu it writes mxklab.log in the data folder (kept to two runs, mxklab.log.1 the earlier). See W136.
 desktop/check.sh                        # the real SPA in the real window, checked (below)
 ```
 
@@ -33,7 +37,7 @@ took it from 1280x860 to the whole 1920x1200 screen, `_NET_WM_STATE_FULLSCREEN` 
 F11 key press** (WSLg does not deliver synthetic X key events to the window, so none could be sent here).
 
 - `main.go` is the shell. `ui.go` serves the built SPA (a file as itself, any other path as `index.html`).
-  `sidecar/` starts and stops `xkl-ws` (from `$WS_DIR`, default `~/xkl-ws`, if built) and ends it with the shell,
+  `sidecar/` starts and stops `xkl-ws` (found by `sidecar.Find`: `$WS_DIR` if set, else `xkl-ws/` beside the executable, inside a macOS bundle `Contents/Resources/xkl-ws/`, else the checkout at `~/xkl-ws/build/`) and ends it with the shell,
   even on `kill -9` (Linux). `spike/` is the earlier experiment (below); `-tags desktop` leaves the cloud
   identity out; `-tags purego` is Wails' library-loading Linux backend. A window needs a display (WSLg works).
 - **Audio.** WebKitGTK will not play `<audio>` from the shell's own scheme (below), so the SPA fetches the bytes

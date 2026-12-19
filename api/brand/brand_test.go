@@ -29,7 +29,10 @@ func TestDataDirFollowsEachSystemsConvention(t *testing.T) {
 		{"linux, XDG unset", "linux", "", "/h", "/h/.config", "/h/.local/share/mxklab"},
 		{"macOS", "darwin", "", "/Users/u", "/Users/u/Library/Application Support", "/Users/u/Library/Application Support/mxklab"},
 		{"windows", "windows", "", `C:\Users\u`, `C:\Users\u\AppData\Roaming`, filepath.Join(`C:\Users\u\AppData\Roaming`, "mxklab")},
-		{"no config dir known", "darwin", "", "", "", "mxklab"},
+		{"no config dir known", "darwin", "", "", "", ""},
+		// No home folder (a launcher or service without HOME): not a path relative to wherever it started.
+		{"linux, no XDG and no home", "linux", "", "", "/c", "/c/mxklab"},
+		{"linux, no XDG, no home, no config dir", "linux", "", "", "", ""},
 	}
 	for _, c := range cases {
 		if got := DataDir(c.goos, c.xdg, c.home, c.ucd); got != c.want {

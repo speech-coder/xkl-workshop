@@ -633,3 +633,50 @@ describe('arrow keys in the Checks panel', () => {
 		expect(v.q('[role=dialog]')).not.toBeNull();
 	});
 });
+
+describe('the Lines menu: the lane looked at, in View (W139)', () => {
+	const lanes = [
+		{ item: 1, name: 'word' },
+		{ item: 2, name: 'phone' }
+	];
+	const menu = () => document.querySelector<HTMLSelectElement>('select[data-lines]');
+
+	it('lists none and every lane in the order given, and shows the lane chosen', () => {
+		show({ editMode: false, lanes, chosenLane: 2 });
+		expect([...menu()!.options].map((o) => o.textContent)).toEqual(['none', 'word', 'phone']);
+		expect(menu()!.value).toBe('2');
+		document.body.innerHTML = '';
+		show({ editMode: false, lanes, chosenLane: null });
+		expect(menu()!.value).toBe('');
+	});
+
+	it('names a lane with no name by its number', () => {
+		show({ editMode: false, lanes: [{ item: 4, name: '' }], chosenLane: null });
+		expect(menu()!.options[1].textContent).toBe('lane 4 (no name)');
+	});
+
+	it('chooses a lane, or none', () => {
+		const picked: (number | null)[] = [];
+		show({ editMode: false, lanes, chosenLane: null, onChooseLane: (i: number | null) => picked.push(i) });
+		const m = menu()!;
+		m.value = '1';
+		m.dispatchEvent(new Event('change', { bubbles: true }));
+		m.value = '';
+		m.dispatchEvent(new Event('change', { bubbles: true }));
+		expect(picked).toEqual([1, null]);
+	});
+
+	it('is not there in Edit (the lane being edited is the lane), nor with no lanes', () => {
+		show({ editMode: true, lanes, chosenLane: 1 });
+		expect(menu()).toBeNull();
+		document.body.innerHTML = '';
+		show({ editMode: false, lanes: [], chosenLane: null });
+		expect(menu()).toBeNull();
+	});
+
+	it('is outside the live status region and the roving toolbar', () => {
+		show({ editMode: false, lanes, chosenLane: null });
+		expect(menu()!.closest('[role="status"]')).toBeNull();
+		expect(menu()!.closest('[role="toolbar"]')).toBeNull();
+	});
+});

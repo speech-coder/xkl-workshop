@@ -75,11 +75,12 @@ Not built or done in CI:
     cross-compiles (no cgo) once the sidecar is fixed.
 - **The sidecar is looked up at `$HOME/xkl-ws/build/xkl-ws`** (or `WS_DIR`). A release needs it next to the
   executable, and Windows has no `HOME`.
-- **No `--version` flag** exists, so the draft's smoke test cannot run.
+- **No `--version` flag** existed, so the draft's smoke test could not run (done, W135).
 - **Orphaned sidecar:** on a hard kill, macOS and Windows leave xkl-ws running (Linux has `Pdeathsig`). Acceptable
   for an alpha; Windows wants a job object.
 - **Windows GUI builds have no terminal**, so `/__shell/log` (warnings and errors to the console) has nowhere to
-  go. Build with `-ldflags "-H windowsgui"` and decide where the log goes (a file in the data folder).
+  go. Build with `-ldflags "-H windowsgui"`. Done (W136): the shell joins the terminal that started it, and otherwise
+  writes `mxklab.log` in the data folder.
 
 ## 3. xkl-ws: build it once, in its own repository
 

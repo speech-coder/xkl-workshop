@@ -3,10 +3,12 @@
 	import { formatDuration, type DurationUnit } from '../tiers/duration';
 	import { emptyName } from '../tiers/empty';
 	import type { TipItem } from '../tiers/pointertip';
+	import { msText, timeText } from '../trace/readout';
 
 	/**
-	 * What the chosen lane has under the pointer, shown over the signal tracks (design 19, §3.2): a small tip near the
-	 * pointer with the label and the length (a landmark: its time), and the item's span shaded over the tracks. Placed inside
+	 * What is under the pointer over the signal tracks (design 19, §3.2; W137): a small tip near the pointer with the time
+	 * and what the track has there (F0, energy, the spectrogram's frequency and level), and, when a lane is chosen, its
+	 * item's label and length (a landmark: its time) above them, with the item's span shaded over the tracks. Placed inside
 	 * the signal stack, which is positioned, so the shade is a layer of its own: moving the pointer redraws neither the
 	 * waveform nor the spectrogram.
 	 *
@@ -14,6 +16,8 @@
 	 */
 	let {
 		item,
+		sample = null,
+		reading = null,
 		pointer,
 		timeline,
 		width,
@@ -23,6 +27,10 @@
 		shade = true
 	}: {
 		item: TipItem | null;
+		/** The time under the pointer, in samples; null shows no time. */
+		sample?: number | null;
+		/** What the track under the pointer has at that time ("F0: 120 Hz"); null for nothing. */
+		reading?: string | null;
 		/** Where the pointer is in the window. */
 		pointer: { clientX: number; clientY: number } | null;
 		timeline: TimelineState;
@@ -38,13 +46,19 @@
 	let text = $derived.by(() => {
 		if (!item) return null;
 		if (item.kind === 'landmark') {
-			return { label: item.label, extra: `${(item.sample / timeline.sampleRate).toFixed(3)} s` };
+			return { label: item.label, extra: `at: ${msText(item.sample, timeline.sampleRate)}` };
 		}
+		const length = formatDuration(item.end - item.start, timeline.sampleRate, durationUnit);
 		return {
 			label: item.empty !== undefined ? emptyName(item.empty) : item.label,
-			extra: formatDuration(item.end - item.start, timeline.sampleRate, durationUnit)
+			extra: length ? `length: ${length}` : ''
 		};
 	});
+
+	// the time, then what the track has there: "time: 866 ms · F0: 120 Hz"
+	let readout = $derived(
+		[sample === null ? '' : timeText(sample, timeline.sampleRate), reading ?? ''].filter((x) => x).join(' · ')
+	);
 
 	// the span, cut to the lane's track
 	let span = $derived.by(() => {
@@ -57,7 +71,10 @@
 	let box = $state<HTMLDivElement | null>(null);
 	let size = $state({ width: 0, height: 0 });
 	$effect(() => {
-		if (box && text) size = { width: box.offsetWidth, height: box.offsetHeight };
+		// both read before the test: a readout that grows under an unchanged item must measure again
+		const t = text;
+		const r = readout;
+		if (box && (t || r)) size = { width: box.offsetWidth, height: box.offsetHeight };
 	});
 
 	// near the pointer, under and to its right; turned to the other side of it at the window's edge
@@ -77,9 +94,10 @@
 		<div class="shade" style="left: {span.left}px; width: {span.width}px"></div>
 	</div>
 {/if}
-{#if tip && text && pointer}
+{#if tip && (text || readout) && pointer}
 	<div bind:this={box} class="tip" data-signal-tip role="tooltip" style="left: {place.left}px; top: {place.top}px">
-		<span class="tip-text">{text.label}</span>{#if text.extra}&nbsp;<span class="tip-extra">{text.extra}</span>{/if}
+		{#if text}<div class="tip-line" data-tip-item><span class="tip-text">{text.label}</span>{#if text.extra},&nbsp;<span class="tip-extra">{text.extra}</span>{/if}</div>{/if}
+		{#if readout}<div class="tip-line tip-readout" data-tip-readout>{readout}</div>{/if}
 	</div>
 {/if}
 
@@ -116,6 +134,16 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.tip-line {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.tip-readout {
+		opacity: 0.75;
+		font-size: 0.8em;
+		font-family: var(--font-ui);
+		font-variant-numeric: tabular-nums;
 	}
 	.tip-extra {
 		margin-left: 0.1em;

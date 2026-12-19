@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { canvasFont } from '../theme/fonts';
 	import { sampleToX, type TimelineState } from '../timeline/timeline';
 	import { spectrogram, type GramResult } from '../api/client';
@@ -38,7 +39,8 @@
 		shiftDb = 0,
 		levels = 0,
 		gamma = 1,
-		windowMs = DEFAULT_WINDOW_MS
+		windowMs = DEFAULT_WINDOW_MS,
+		onGram = null
 	}: {
 		item: string | null;
 		timeline: TimelineState;
@@ -63,9 +65,14 @@
 		/** 6.4 ms is wideband and shows glottal pulses; 25.6 ms is narrowband
 		 *  and shows harmonics. Two pictures, not a better and a worse. */
 		windowMs?: number;
+		/** Each reply as it is drawn, with the recording it is of: the tip over the signal reads the cell under the pointer (W137).
+		 *  null when there is nothing to read: a failed request, or the lane gone. */
+		onGram?: ((item: string | null, gram: GramResult | null) => void) | null;
 	} = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
+	// a hidden lane leaves nothing behind for the tip to read
+	onDestroy(() => onGram?.(null, null));
 	let gram = $state<GramResult | null>(null);
 	let error = $state<string | null>(null);
 	let pending = $state(false);
@@ -113,6 +120,7 @@
 			spectrogram(id, (from / rate) * 1000, (to / rate) * 1000, p, ac.signal)
 				.then((got) => {
 					gram = got;
+					onGram?.(id, got);
 					served = key;
 					error = null;
 					// Reset when the ANALYSIS changes, not when the view does:
@@ -129,7 +137,12 @@
 					}
 				})
 				.catch((e) => {
-					if (!ac.signal.aborted) error = String(e);
+					if (!ac.signal.aborted) {
+						error = String(e);
+						// nothing to read, and the view drawn before is to be asked for again: coming back to it must publish its cells
+						served = '';
+						onGram?.(null, null);
+					}
 				})
 				.finally(() => {
 					if (!ac.signal.aborted) pending = false;
@@ -269,7 +282,7 @@
 			{levels ? `${levels} levels` : 'smooth'}{gamma !== 1 ? ` · γ ${gamma}` : ''}
 		</span>
 	</div>
-	<div class="track" data-timeline data-signal>
+	<div class="track" data-timeline data-signal="spectrogram">
 		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
 		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: 100%; height: {height}px"></canvas>
 		{#if error}

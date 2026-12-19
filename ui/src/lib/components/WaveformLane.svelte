@@ -4,8 +4,8 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { createBlobSource, needsBlobSource } from '../audio/source';
 	import { sampleToX, spanToWidth, type TimelineState } from '../timeline/timeline';
-	import { describePlayError, playFailed } from '../audio/playerror';
-	import { missingDevice, watchStall } from '../audio/devices';
+	import { describeLoadError, playFailed } from '../audio/playerror';
+	import { watchStall } from '../audio/devices';
 	import type { DecodedAudio } from '../waveform/decode';
 	import {
 		amplitudeTicks,
@@ -308,34 +308,73 @@
 			},
 			(e) => {
 				report('error', 'Play: the sound could not be played', e);
-				onPlayError(describePlayError(e));
+				onPlayError(describeLoadError(e));
 			}
 		);
 	}
 
 	/** play(), and what the system says when it refuses is told (an interrupted play is not a failure). */
+	// No warning from the list of output devices (W141): WebKitGTK lists none even while it plays, and WKWebView none at all. A sound that
+	// does not come out is told by what it does: refused, failing, or not moving (watchStall).
 	let stopWatching: (() => void) | null = null;
-	let outputChecked = false;
+	// After a play that stalled or failed, the next one rebuilds the element's playback (W142). The web view keeps its pipeline, and with it
+	// its connection to the sound server: under WSLg, once that server was restarted (desktop/wslg-audio-reset.sh) the old connection
+	// went nowhere, and every later play played a scrap of what was buffered, or nothing, until the app was restarted.
+	let rebuild = false;
+	function failed(message: string) {
+		rebuild = true;
+		onPlayError(message);
+	}
+	/**
+	 * A new pipeline for the same source, at the same time: the source let go and loaded again. The time is set at once (the spec keeps it
+	 * as where to start) and again when the metadata is there, for a web view that drops a seek made before it; a newer play cancels that.
+	 */
+	let seekAgain: (() => void) | null = null;
+	function rebuilt(a: HTMLAudioElement) {
+		const src = a.getAttribute('src');
+		const at = a.currentTime;
+		a.pause();
+		a.removeAttribute('src');
+		a.load();
+		if (src !== null) a.setAttribute('src', src);
+		a.load();
+		a.currentTime = at;
+		const again = () => {
+			seekAgain = null;
+			if (Math.abs(a.currentTime - at) > 0.001) a.currentTime = at;
+		};
+		a.addEventListener('loadedmetadata', again, { once: true });
+		seekAgain = () => a.removeEventListener('loadedmetadata', again);
+	}
 	function start(a: HTMLAudioElement) {
 		stopWatching?.();
 		stopWatching = null;
-		if (!outputChecked) {
-			// said once per page: an output device the system does not list (the sound may still come out of one it does not say)
-			outputChecked = true;
-			void missingDevice('audiooutput').then((w) => w && onPlayError(w));
+		if (rebuild) {
+			rebuild = false;
+			rebuilt(a);
 		}
 		a.play()?.then(
-			() => (stopWatching = watchStall(a, onPlayError)),
+			() => (stopWatching = watchStall(a, failed)),
 			(e) => {
-				if (e?.name !== 'AbortError') onPlayError(playFailed('Play', e));
+				if (e?.name !== 'AbortError') failed(playFailed('Play', e));
 			}
 		);
 	}
+	/** Every play but the one just rebuilt starts where it was told: a rebuild's late seek must not move it. */
+	function cancelSeekAgain() {
+		seekAgain?.();
+		seekAgain = null;
+	}
 	export function playPause() {
-		withSource((a) => (a.paused ? start(a) : a.pause()));
+		withSource((a) => {
+			cancelSeekAgain();
+			if (a.paused) start(a);
+			else a.pause();
+		});
 	}
 	export function playAll() {
 		withSource((a) => {
+			cancelSeekAgain();
 			stopAt = null;
 			a.currentTime = 0;
 			start(a);
@@ -343,6 +382,7 @@
 	}
 	export function playRegion(startSample: number, endSample: number) {
 		withSource((a) => {
+			cancelSeekAgain();
 			stopAt = endSample / timeline.sampleRate;
 			a.currentTime = startSample / timeline.sampleRate;
 			start(a);
@@ -350,13 +390,14 @@
 	}
 	export function stop() {
 		if (!audio) return;
+		cancelSeekAgain();
 		stopAt = null;
 		audio.pause();
 		audio.currentTime = 0;
 	}
 
 	function onElementError() {
-		if (audio?.error) onPlayError(playFailed('Audio element', audio.error));
+		if (audio?.error) failed(playFailed('Audio element', audio.error));
 	}
 	function onTimeUpdate() {
 		if (stopAt !== null && audio && audio.currentTime >= stopAt) {
@@ -378,7 +419,7 @@
 	<div
 		class="track"
 		data-timeline
-		data-signal
+		data-signal="waveform"
 		bind:clientWidth={trackWidth}
 		onpointerdown={(e) => onPress?.(e, e.currentTarget)}
 		onpointermove={(e) => onDrag?.(e, e.currentTarget)}

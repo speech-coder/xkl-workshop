@@ -108,7 +108,7 @@ describe('in the desktop shell (a custom scheme)', () => {
 		expect(plays).toEqual([]);
 		expect(err).toHaveBeenCalled();
 		expect(said).toHaveLength(1);
-		expect(said[0]).toMatch(/could not be played/);
+		expect(said[0]).toMatch(/recording could not be loaded for playing/); // not the sound: no hint about the sound server (W140)
 	});
 });
 
@@ -138,7 +138,7 @@ describe('when the system will not play', () => {
 		expect(said).toHaveLength(1);
 		expect(said[0]).toContain('bad source');
 	});
-	it('warns when it plays but the sound does not move, and when the system lists no output', async () => {
+	it('warns when it plays but the sound does not move, and not because the system lists no output (W141: WebKitGTK never does)', async () => {
 		vi.spyOn(console, 'warn').mockImplementation(() => {});
 		vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [{ kind: 'audioinput' }] } });
 		const said: string[] = [];
@@ -152,7 +152,93 @@ describe('when the system will not play', () => {
 		} finally {
 			vi.useRealTimers();
 		}
-		expect(said.some((m) => /No audio output was found/.test(m))).toBe(true);
+		expect(said.some((m) => /No audio output was found/.test(m))).toBe(false);
 		expect(said.some((m) => /did not start/.test(m))).toBe(true);
+	});
+});
+
+describe('after a play that stalled or failed, the next one rebuilds the playback (W142)', () => {
+	function stalled(protocol: 'http:' | 'wails:' = 'http:') {
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const loads: (string | null)[] = [];
+		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+			loads.push(this.getAttribute('src'));
+			this.currentTime = 0; // as a real element does when it loads
+		});
+		const said: string[] = [];
+		const made = lane(protocol, '/api/audio/a.wav', (m) => said.push(m));
+		return { ...made, loads, said };
+	}
+	async function stallOnce(c: { playAll(): void }, el: HTMLAudioElement) {
+		Object.defineProperty(el, 'readyState', { value: 4, configurable: true });
+		Object.defineProperty(el, 'paused', { value: false, configurable: true }); // the mocked play() does not start it
+		vi.useFakeTimers();
+		try {
+			c.playAll();
+			await vi.advanceTimersByTimeAsync(2000);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
+	it('lets the source go and loads it again, keeping where it was to play from', async () => {
+		const { c, el, loads, said } = stalled();
+		await stallOnce(c, el);
+		expect(said.some((m) => /did not start/.test(m))).toBe(true);
+		expect(loads).toEqual([]);
+		c.playRegion(8000, 12000); // 0.5 s to 0.75 s
+		expect(loads).toEqual([null, '/api/audio/a.wav']); // let go, then the same source again
+		expect(el.getAttribute('src')).toBe('/api/audio/a.wav');
+		expect(el.currentTime).toBeCloseTo(0.5);
+		expect(plays.at(-1)).toBe('/api/audio/a.wav');
+	});
+	it('sets the time again when the metadata comes, for a web view that dropped the seek made before it', async () => {
+		const { c, el } = stalled();
+		await stallOnce(c, el);
+		c.playRegion(8000, 12000);
+		el.currentTime = 0; // dropped
+		el.dispatchEvent(new Event('loadedmetadata'));
+		expect(el.currentTime).toBeCloseTo(0.5);
+	});
+	it('does not move a newer play with that late seek', async () => {
+		const { c, el } = stalled();
+		await stallOnce(c, el);
+		c.playRegion(8000, 12000);
+		c.playAll(); // from 0, before the metadata came
+		el.dispatchEvent(new Event('loadedmetadata'));
+		expect(el.currentTime).toBe(0);
+	});
+	it('does it once: the play after a good one is left alone', async () => {
+		const { c, el, loads } = stalled();
+		await stallOnce(c, el);
+		c.playAll();
+		c.playAll();
+		expect(loads).toHaveLength(2);
+	});
+	it('does it after the element itself failed', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { c, el, loads } = stalled();
+		Object.defineProperty(el, 'error', { value: { code: 2, message: 'network' }, configurable: true });
+		el.dispatchEvent(new Event('error'));
+		c.playAll();
+		expect(loads).toEqual([null, '/api/audio/a.wav']);
+	});
+	it('does it with the blob source of the desktop shell, keeping that blob', async () => {
+		const { c, el, loads } = stalled('wails:');
+		c.playAll();
+		await settle();
+		const blob = el.getAttribute('src');
+		expect(blob).toMatch(/^blob:/);
+		await stallOnce(c, el);
+		c.playAll();
+		await settle();
+		expect(loads).toEqual([null, blob]);
+		expect(el.getAttribute('src')).toBe(blob);
+	});
+	it('does nothing when every play went well', () => {
+		const { c, loads } = stalled();
+		c.playAll();
+		c.playRegion(0, 8000);
+		expect(loads).toEqual([]);
 	});
 });

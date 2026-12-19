@@ -32,6 +32,40 @@ installed already, and these three were not. On other distributions the packages
 **To check:** `gst-inspect-1.0 fakevideosink` should describe the element, not say "No such element".
 (`gst-inspect-1.0` is in `gstreamer1.0-tools`.)
 
+## No sound under WSL, or the window stops answering until you switch away and back
+
+**Seen** (WSL 3.0.5, WSLg 1.0.79, 2026-12-20): Play works a few times, then makes no sound. The page says "The sound
+did not start" or "The sound could not be played", followed by a sentence about WSLg. At
+times the whole window stops answering after Play; switching to another Windows application and back brings it back, and
+every click made meanwhile happens at once. The terminal shows, at the moment of Play:
+
+```
+[ALSOFT] (EE) Failed to connect PipeWire event context (errno: 112)
+```
+
+**Cause:** not the app ([microsoft/wslg#1546](https://github.com/microsoft/wslg/issues/1546)). WSLg sends Linux sound to Windows through its Remote Desktop client, and when that client stops
+reading, WSLg's own PulseAudio blocks writing to it and hangs. Every Linux app is then silent. GStreamer falls back to
+OpenAL, which is where the `ALSOFT` line comes from. It sometimes recovers on its own.
+
+**Fix:** press **Reset sound** in the red message. It is there only under WSLg, and runs the script below from inside the app:
+it restarts the server only if it is stuck, and says what it did (usually within 15 s, at most a few minutes). Then press Play again: the app
+rebuilds its playback after a failure, so it needs no restart. If it fails again soon after, the server has hung again; press
+Reset sound again.
+
+Or from a WSL terminal, in the xkl-workshop folder:
+
+```sh
+desktop/wslg-audio-reset.sh           # restarts it only if it is stuck; --force restarts it anyway
+```
+
+It needs nothing else closed. Without the script, from Windows PowerShell: `wsl --system -e pidof pulseaudio`, then
+`wsl --system -u root -e kill -9 <that number>` (a plain `kill` is ignored while it is stuck). `wsl --shutdown` also
+works, but closes every WSL application.
+
+**To check:** `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('/mnt/wslg/PulseServer')"`
+fails with "Resource temporarily unavailable" while it is stuck (it may also connect and then never answer; the script
+checks both).
+
 ## What to look at first for any problem
 
 - **Run it from a terminal.** WebKit and GStreamer say what is missing there, not in the window.

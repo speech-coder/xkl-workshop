@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RecordDialog from './RecordDialog.svelte';
+import { forgetAudioHint } from '../audio/hint';
 import type { Recorder } from '../audio/recorder';
 import type { SaveResult } from '../export/save';
 
@@ -37,8 +38,10 @@ function setup(opts: { maxMinutes?: number; rate?: number; fail?: unknown; save?
 	const played: Blob[] = [];
 	let playEnd: (error?: string) => void = () => {};
 	let playTime: (t: number) => void = () => {};
-	const play = vi.fn((blob: Blob, onEnd: (error?: string) => void, onTime?: (t: number) => void) => {
+	let playWarn: (message: string) => void = () => {};
+	const play = vi.fn((blob: Blob, onEnd: (error?: string) => void, onTime?: (t: number) => void, onWarn?: (message: string) => void) => {
 		playEnd = onEnd;
+		playWarn = onWarn ?? (() => {});
 		playTime = onTime ?? (() => {});
 		played.push(blob);
 		return () => void log.push('play-stopped');
@@ -70,7 +73,7 @@ function setup(opts: { maxMinutes?: number; rate?: number; fail?: unknown; save?
 		name().dispatchEvent(new Event('input', { bubbles: true }));
 		flushSync();
 	};
-	return { playTime: (t: number) => (playTime(t), flushSync()), start, save, saved, play, played, playEnd: (e?: string) => (playEnd(e), flushSync()), log, closed, savedTo, q, btn, name, typeName, feed: (c: Float32Array) => (feed(c), flushSync()) };
+	return { playWarn: (m: string) => (playWarn(m), flushSync()), playTime: (t: number) => (playTime(t), flushSync()), start, save, saved, play, played, playEnd: (e?: string) => (playEnd(e), flushSync()), log, closed, savedTo, q, btn, name, typeName, feed: (c: Float32Array) => (feed(c), flushSync()) };
 }
 
 describe('RecordDialog', () => {
@@ -352,9 +355,130 @@ describe('RecordDialog', () => {
 		d.btn('Play').click();
 		flushSync();
 		d.playEnd('error 4');
-		expect(d.q('[role=alert]').textContent).toBe("The take could not be played: error 4. Check the system's audio output and sound server.");
+		expect(d.q('[role=alert]').textContent).toBe('The take could not be played (error 4).');
 		expect(logged).toHaveBeenCalled();
 		expect(d.btn('Play').disabled).toBe(false);
+	});
+	it('under WSLg, offers Reset sound with the hint, and says what came of it (W143)', async () => {
+		forgetAudioHint();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const HINT = "Under WSL, WSLg's sound server may have hung: Reset sound restarts it if so.";
+		const answers: Record<string, () => Response> = {
+			'/__shell/audio-hint': () => new Response(HINT, { status: 200, headers: { 'Content-Type': 'text/plain' } }),
+			'/__shell/audio-reset': () => new Response('A new PulseAudio (pid 9) is running and answers. Press Play again in the app.', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+		};
+		const fetch = vi.fn(async (url: string) => answers[url]());
+		vi.stubGlobal('fetch', fetch);
+		try {
+			const d = setup();
+			d.btn('Record').click();
+			await settle();
+			d.feed(new Float32Array(100).fill(0.5));
+			d.btn('Stop').click();
+			await settle();
+			d.btn('Play').click();
+			flushSync();
+			d.playEnd('error 4');
+			await settle();
+			expect(d.q('[role=alert]').textContent).toContain(`The take could not be played (error 4). ${HINT}`);
+			d.btn('Reset sound').click();
+			await settle();
+			expect(fetch).toHaveBeenCalledWith('/__shell/audio-reset', { method: 'POST' });
+			expect(document.querySelector('dialog [role=alert]')).toBeNull();
+			expect(d.q('[role=status]').textContent?.trim()).toBe('A new PulseAudio (pid 9) is running and answers. Press Play again in the app.');
+		} finally {
+			vi.unstubAllGlobals();
+			forgetAudioHint();
+		}
+	});
+	it('leaves a message that came while the reset ran (review finding)', async () => {
+		forgetAudioHint();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		let answerReset!: (r: Response) => void;
+		const fetch = vi.fn(async (url: string) =>
+			url === '/__shell/audio-hint'
+				? new Response('Reset sound restarts it if so.', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+				: url === '/__shell/audio-reset'
+					? new Promise<Response>((r) => (answerReset = r))
+					: new Response(null, { status: 204 }) // the page's log
+		);
+		vi.stubGlobal('fetch', fetch);
+		try {
+			const d = setup();
+			d.btn('Record').click();
+			await settle();
+			d.feed(new Float32Array(100).fill(0.5));
+			d.btn('Stop').click();
+			await settle();
+			d.btn('Play').click();
+			flushSync();
+			d.playEnd('error 4');
+			await settle();
+			d.btn('Reset sound').click();
+			await settle();
+			d.btn('Play').click(); // the person plays again meanwhile, and it fails another way
+			flushSync();
+			d.playEnd('NotAllowedError');
+			await settle();
+			answerReset(new Response('A new PulseAudio (pid 9) is running and answers.', { status: 200, headers: { 'Content-Type': 'text/plain' } }));
+			await new Promise((r) => setTimeout(r, 20)); // the answer's body is read on a later turn
+			await settle();
+			expect(d.q('[role=alert]').textContent?.trim()).toBe('Playing was blocked by the system. Click Play again.');
+		} finally {
+			vi.unstubAllGlobals();
+			forgetAudioHint();
+		}
+	});
+	it('after a stall, a good reset lets the take go, so that Play can be pressed again (Copilot on #203)', async () => {
+		forgetAudioHint();
+		const answers: Record<string, () => Response> = {
+			'/__shell/audio-hint': () => new Response('Reset sound restarts it if so.', { status: 200, headers: { 'Content-Type': 'text/plain' } }),
+			'/__shell/audio-reset': () => new Response('A new PulseAudio (pid 9) is running and answers.', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+		};
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => (answers[url] ?? (() => new Response(null, { status: 204 })))()));
+		try {
+			const d = setup();
+			d.btn('Record').click();
+			await settle();
+			d.feed(new Float32Array(100).fill(0.5));
+			d.btn('Stop').click();
+			await settle();
+			d.btn('Play').click();
+			flushSync();
+			d.playWarn('The sound did not start: the audio output is not taking it.');
+			await settle();
+			expect(d.btn('Play').disabled).toBe(true); // the stalled take is still under way
+			d.btn('Reset sound').click();
+			await settle();
+			expect(d.q('[role=status]').textContent?.trim()).toBe('A new PulseAudio (pid 9) is running and answers.');
+			expect(d.log).toContain('play-stopped');
+			expect(d.btn('Play').disabled).toBe(false);
+		} finally {
+			vi.unstubAllGlobals();
+			forgetAudioHint();
+		}
+	});
+	it('offers no Reset sound where the shell gives no hint', async () => {
+		forgetAudioHint();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+		try {
+			const d = setup();
+			d.btn('Record').click();
+			await settle();
+			d.feed(new Float32Array(100).fill(0.5));
+			d.btn('Stop').click();
+			await settle();
+			d.btn('Play').click();
+			flushSync();
+			d.playEnd('error 4');
+			await settle();
+			expect(d.q('[role=alert]').textContent?.trim()).toBe('The take could not be played (error 4).');
+			expect(d.btn('Reset sound')).toBeUndefined();
+		} finally {
+			vi.unstubAllGlobals();
+			forgetAudioHint();
+		}
 	});
 	it('is quiet when the take played to its end', async () => {
 		const d = setup();

@@ -103,8 +103,9 @@ type Annotation struct {
 // written in it: "auto" (milliseconds, then seconds from 1000 ms), "ms" or "s".
 type Hover struct {
 	DurationUnit string `yaml:"duration_unit" json:"duration_unit"`
-	// OverSignal shows the item of the chosen lane under the pointer in a tip while the pointer is over a signal track (the
-	// waveform, spectrogram, F0 or energy); ShadeSpan shades its span over them.
+	// OverSignal shows a tip while the pointer is over a signal track (the waveform, spectrogram, F0 or energy): the time,
+	// what the track has there, and the item of the chosen lane under the pointer (W137); ShadeSpan shades that item's span
+	// over them.
 	OverSignal bool `yaml:"over_signal" json:"over_signal"`
 	ShadeSpan  bool `yaml:"shade_span" json:"shade_span"`
 }

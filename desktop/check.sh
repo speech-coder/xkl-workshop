@@ -19,6 +19,10 @@ trap '[[ -n ${decoy:-} ]] && kill "$decoy" 2>/dev/null; chmod -R u+w "${tmp:-/no
 [[ ${NO_UI_BUILD:-} == 1 ]] || (cd ../ui && bun run build >/dev/null 2>&1) || { echo "the SPA did not build" >&2; exit 1; }
 tmp=$(mktemp -d)
 go build -tags desktop,purego -o "$tmp/shell" . || exit 1
+# Run first, so that a window run that leaves no report still has these said. The shell with no window (headless.go, version.go): the check a packaged build gets in CI, and --version
+HEADLESS_OUT=$(timeout 120 "$tmp/shell" -check-headless 2>&1); HEADLESS_RC=$?
+VERSION_OUT=$("$tmp/shell" --version 2>&1); VERSION_RC=$?
+export HEADLESS_OUT HEADLESS_RC VERSION_OUT VERSION_RC
 mkdir -p "$tmp/data/corpus" "$tmp/saved"
 python3 -I - "$tmp/data/corpus/tone.wav" <<'E2'
 import sys, wave, struct, math
@@ -59,7 +63,7 @@ mkdir -p "$tmp/data/corpus/zz/ro"; cp "$tmp/data/corpus/tone.wav" "$tmp/data/cor
 # the editor the schema file is opened in: it returns at once, and three seconds later changes the file as a person's editor would
 printf '#!/bin/sh\necho "$1" >> "%s/editor.log"\n( sleep 3; sed -i "s/^revision: .*/revision: 3/" "$1"; echo "# a person added this in an editor" >> "$1" ) >/dev/null 2>&1 &\n' "$tmp" > "$tmp/fake-editor"; chmod +x "$tmp/fake-editor"
 XKL_CHECK_SAVE_DIR="$tmp/saved" XKL_CHECK_FOLDER="$tmp/third" MXKLAB_EDITOR="$tmp/fake-editor" XDG_CONFIG_HOME="$tmp/config" timeout 330 "$tmp/shell" -data "$tmp/data" -ui ../ui/build -check "$tmp/report.json" >"$tmp/log" 2>&1
-[[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; exit 1; }
+[[ -s $tmp/report.json ]] || { echo "no report; the shell said:"; grep -v "libEGL\|MESA" "$tmp/log" | tail -8; echo "(the no-window check, run first, exited $HEADLESS_RC:)"; echo "$HEADLESS_OUT" | tail -8; exit 1; }
 # Was the other service on 3000 left alone, still there? ("external": it was not ours to watch.)
 if [[ -z $decoy ]]; then DECOY=external; elif kill -0 "$decoy" 2>/dev/null; then DECOY=alive; else DECOY=dead; fi
 export DECOY
@@ -182,6 +186,10 @@ def hover_whole(text, label):
     return bool(text) and bool(label) and re.fullmatch(re.escape(label) + r"\u00a0\d+(?:\.\d+)? (?:ms|s)", text) is not None
 
 checks = [
+  ("no window: -check-headless starts xkl-ws, reaches it through the orchestrator and finds the pitch of a tone it made, exiting 0",
+   os.environ.get("HEADLESS_RC") == "0" and "headless self-check passed" in os.environ.get("HEADLESS_OUT", "") and "FAIL" not in os.environ.get("HEADLESS_OUT", "")),
+  ("--version prints one line with the product, a version and the system, and exits 0",
+   os.environ.get("VERSION_RC") == "0" and len(os.environ.get("VERSION_OUT", "").splitlines()) == 1 and os.environ.get("VERSION_OUT", "").startswith("mxklab ")),
   ("served from the shell's own scheme, not http",   d.get("protocol") == "wails:"),
   ("no login card (the desktop has no sign-in)",     d.get("login_card_shown") is False),
   ("no sign-out button",                             d.get("sign_out_shown") is False),

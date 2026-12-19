@@ -45,6 +45,8 @@
 	import PrintLegend from './PrintLegend.svelte';
 	import { sampleToMs, sampleToSeconds } from '../timeline/timeline';
 	import { audioUrl } from '../api/client';
+	import SoundReset from './SoundReset.svelte';
+	import { carriesAudioHint } from '../audio/hint';
 
 	/**
 	 * One recording's view, as it is today and as it will be several times (design 15, WR2): the header with the recording, the lanes and
@@ -183,7 +185,18 @@
 		{/if}
 	</header>
 
-	{#if view.error}<p class="error" role="alert">{view.error}</p>{/if}
+	{#if view.error}<p class="error" role="alert">
+			{view.error}{#if carriesAudioHint(view.error)}{@const shown = view.error}<SoundReset
+					onReset={(text, ok) => {
+						// A good reset is news, not an error: it goes where the keys' messages go; a failed one takes the red message's place.
+						// Only the message it was pressed on is replaced: one that came meanwhile (a failed save) stays, and the answer passes.
+						if (ok || view.error !== shown) {
+							if (view.error === shown) view.error = null;
+							view.sayKey(text);
+						} else view.error = text;
+					}}
+				/>{/if}
+		</p>{/if}
 	{#if view.missing}<p class="hint problem" role="note">The recording {view.missing} is not in the folder any more. Choose another from the list; this view keeps its place until you do.</p>{/if}
 	{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
 
@@ -271,6 +284,7 @@
 							themeKey={view.drawKey}
 							rangeDb={view.gramRangeDb}
 							windowMs={view.gramWindowMs}
+							onGram={view.onGram}
 						/>
 					{/if}
 
@@ -322,6 +336,8 @@
 					/>
 					<SignalTip
 						item={view.shown.has('annotations') && !inactive ? view.tipItem : null}
+						sample={inactive ? null : view.signalSample}
+						reading={inactive ? null : view.signalReading}
 						pointer={view.signalPointer}
 						timeline={view.timeline}
 						width={view.laneWidth}
@@ -376,6 +392,9 @@
 							onNesting={() => (view.nestingOpen ? view.closeNesting() : view.openNesting())}
 							onSave={() => void view.saveEdits()}
 							onGoTo={(i) => view.goToOutside(view.outside[i])}
+							lanes={view.shown.has('annotations') ? view.viewLanes : []}
+							chosenLane={view.chosenLane}
+							onChooseLane={view.chooseViewLane}
 						/>
 						{/if}
 					{/snippet}
@@ -433,7 +452,7 @@
 									active={view.steppingTier === tier.name}
 									canStepBack={view.canStep(tier.name, -1)}
 									canStepForward={view.canStep(tier.name, 1)}
-									onStep={(d) => view.stepTier(tier.name, d)}
+									onStep={(d) => view.stepTier(tier.name, d, tier.item)}
 									onMenu={view.editMode ? (x, y) => view.openLaneMenu(tier.name, x, y) : null}
 									onContext={(iv) => view.labelIntervalByMouse(tier, iv)}
 									onInsertAt={view.insertClicks && view.editLane === tier.item ? view.insertAtClick : null}
@@ -488,10 +507,10 @@
 									active={view.steppingTier === tier.name}
 									canStepBack={view.canStep(tier.name, -1)}
 									canStepForward={view.canStep(tier.name, 1)}
-									onStep={(d) => view.stepTier(tier.name, d)}
+									onStep={(d) => view.stepTier(tier.name, d, tier.item)}
 									onContext={(sample) => view.labelLandmarkByMouse(tier, sample)}
 									onSelect={(sample) => {
-										view.activeTier = tier.name;
+										view.setActiveTier(tier.name, tier.item);
 										view.selectLandmark(tier, sample);
 										view.seek(sample);
 										// the Delete tool: a click on a landmark of the lane being edited asks (a no-op in any other tool)

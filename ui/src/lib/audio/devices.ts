@@ -5,11 +5,11 @@
  */
 import { report } from '../log';
 
-export const STALL_MESSAGE = 'The sound did not start. The audio output may be unavailable or stalled: check the system’s sound settings and the sound server.';
+export const STALL_MESSAGE = 'The sound did not start: the audio output is not taking it.';
 
+// Microphones only. Output devices are not a finding (W141): WebKitGTK lists none even while it plays, WKWebView none at all.
 const NONE = {
-	audioinput: 'No microphone was found. Connect one, or choose it in the system settings.',
-	audiooutput: 'No audio output was found. Connect speakers or headphones, or choose them in the system settings.'
+	audioinput: 'No microphone was found. Connect one, or choose it in the system settings.'
 } as const;
 
 /** The warning for a missing device of this kind, or null when there is one or the web view does not tell. */

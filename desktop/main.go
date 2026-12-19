@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -41,8 +42,13 @@ import (
 var web embed.FS
 
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err) // after run's deferred cleanup has run: nothing is left behind
+	err := run()
+	if err != nil {
+		log.Print(err) // after run's deferred cleanup has run: nothing is left behind
+	}
+	closeLogFile() // after the last line is written, so that a failure to start is in the file too
+	if err != nil {
+		os.Exit(1)
 	}
 }
 
@@ -52,7 +58,36 @@ func run() error {
 	size := flag.String("size", "auto", "window size: auto (most of the screen it opens on), or WIDTHxHEIGHT such as 1600x1000")
 	zoomFlag := flag.String("zoom", "auto", "page zoom: auto (from the screen: x2 on a 3840x2400 panel that does not scale), or a factor such as 1.5")
 	check := flag.String("check", "", "run the self-check inside the window, write its report here, and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	headless := flag.Bool("check-headless", false, "start xkl-ws and the orchestrator with no window, check one analysis on a recording of its own in a temporary folder, and exit (0 if all is well)")
+	hasOutput := attachConsole() // before anything can print, --help and flag errors included: a windowed Windows build started from a terminal prints there
+	log.SetOutput(os.Stderr)     // the logger kept the handle os.Stderr had before it was rebound
 	flag.Parse()
+	if *showVersion { // before anything is started or created
+		fmt.Println(versionLine())
+		return nil
+	}
+	if *headless {
+		tmp, err := os.MkdirTemp("", "mxklab-check-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		if err := os.MkdirAll(filepath.Join(tmp, "corpus"), 0o700); err != nil {
+			return err
+		}
+		if err := writeToneWAV(filepath.Join(tmp, "corpus", headlessFile), 16000, 1.0, headlessF0); err != nil {
+			return err
+		}
+		*data = tmp // never the person's own corpus
+	}
+	if !hasOutput { // started from the Start menu: no terminal, so what would be printed goes to a file
+		startLogFile(*data)
+	}
+	if err := requireData(*data); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	wantW, wantH, err := parseSize(*size)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -99,12 +134,10 @@ func run() error {
 	// xkl-ws, the DSP service, as a sidecar of this process (W2, W51): started here, stopped
 	// with the window, and ended by the operating system if this process is killed (Linux).
 	var side *sidecar.Sidecar
-	wsDir := os.Getenv("WS_DIR")
-	if wsDir == "" {
-		wsDir = filepath.Join(os.Getenv("HOME"), "xkl-ws")
-	}
+	home, _ := os.UserHomeDir() // "" when unknown (no HOME); Find then does not guess a relative place
+	wsDir, bin, tried, found := sidecar.Find(runtime.GOOS, os.Getenv("WS_DIR"), executablePath(), home)
 	var sidePort int
-	if bin := filepath.Join(wsDir, "build", "xkl-ws"); sidecar.Exists(bin) {
+	if found {
 		var err error
 		// On a free loopback port of our own choosing, so another service holding 3000 (or any
 		// fixed port) cannot collide with it or be mistaken for it: the sidecar runs from a
@@ -114,8 +147,10 @@ func run() error {
 		}
 		cfg.Services = []config.Service{{Name: "xkl-ws", BaseURL: fmt.Sprintf("http://127.0.0.1:%d", sidePort), Health: "/health"}}
 		cfg.CapabilitiesRefresh = 2 * time.Second
+	} else if *headless { // a check of a package that has no xkl-ws is a failed check
+		return fmt.Errorf("xkl-ws was not found (looked at %s)", strings.Join(tried, ", "))
 	} else {
-		log.Printf("xkl-ws is not built at %s: the app opens, but analysis is unavailable", bin)
+		log.Printf("xkl-ws was not found (looked at %s): the app opens, but analysis is unavailable", strings.Join(tried, ", "))
 	}
 	if side != nil {
 		defer side.Stop() // from here every way out of run ends the sidecar
@@ -131,6 +166,14 @@ func run() error {
 		return err
 	}
 	defer orch.Close()
+
+	if *headless { // no window: ask the orchestrator in this process, then end (the deferred clean-up stops the sidecar)
+		if !headlessCheck(orch.Handler, os.Stdout, 30*time.Second) {
+			return errors.New("the headless self-check failed")
+		}
+		fmt.Println("headless self-check passed")
+		return nil
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", orch.Handler)
@@ -182,6 +225,10 @@ func run() error {
 	})
 	// The page reports a warning or an error here (the audio devices, say), and it is written to the terminal: the window has no console.
 	mux.Handle("POST /__shell/log", logHandler(os.Stderr))
+	// What the page adds when a sound will not play, for a cause only the shell can see (WSLg's sound server, audiohint.go).
+	hint := audioHint()
+	mux.Handle("GET /__shell/audio-hint", audioHintHandler(hint))
+	mux.Handle("POST /__shell/audio-reset", audioResetHandler(hint != "", resetTimeout, runResetScript, logger.Warn)) // the hint is there only under WSLg
 	// The person chooses a folder for a source in the system's folder dialog; a check answers with XKL_CHECK_FOLDER instead.
 	mux.Handle("POST /__shell/folder", folderHandler(func() (string, error) {
 		if *check != "" {
@@ -318,7 +365,32 @@ func sizeWindow(win *application.WebviewWindow, wantW, wantH int, wantZoom float
 // defaultData is where this user's files go (api/brand.DataDir).
 func defaultData() string {
 	cfgDir, _ := os.UserConfigDir()
-	return brand.DataDir(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), os.Getenv("HOME"), cfgDir)
+	home, _ := os.UserHomeDir()
+	return brand.DataDir(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), home, cfgDir)
+}
+
+// requireData refuses an empty data folder, which is what defaultData gives when the system names no
+// per-user place (no HOME, XDG_DATA_HOME or XDG_CONFIG_HOME): the files would go under whatever
+// folder the program was started in.
+func requireData(dir string) error {
+	if dir == "" {
+		return errors.New("no folder for your files: the system names no per-user folder (HOME is not set); " +
+			"choose one with -data /path/to/folder")
+	}
+	return nil
+}
+
+// executablePath is where this program's file is, with symbolic links followed (so a release
+// folder reached through a link is still found beside it); "" if the system will not say.
+func executablePath() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }
 
 // keyBindings are the keys the window owns, as opposed to the page's (ui/src/lib/timeline/keys.ts).

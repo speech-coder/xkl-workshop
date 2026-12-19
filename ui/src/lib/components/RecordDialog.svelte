@@ -7,9 +7,11 @@
 	import { micErrorMessage, startRecorder, type Recorder } from '../audio/recorder';
 	import { playBlob } from '../audio/playblob';
 	import { missingDevice } from '../audio/devices';
+	import { carriesAudioHint, sayWithHint } from '../audio/hint';
 	import { saveFile, type SaveResult } from '../export/save';
 	import { checkRecordingName, recordingName, wavFileName } from '../tiers/recording';
 	import { formatClock, Take } from '../tiers/take';
+	import SoundReset from './SoundReset.svelte';
 
 	/**
 	 * Record (design 20, §3.2, §3.3): a take from the microphone with Record, Stop and Play, a clock, a level meter and the rate the samples are
@@ -196,8 +198,13 @@
 			stopPlaying = null;
 			if (error) report('error', 'Play: the take could not be played', error);
 			if (error === 'NotAllowedError') note = { kind: 'alert', text: 'Playing was blocked by the system. Click Play again.' };
-			else if (error) note = { kind: 'alert', text: `The take could not be played: ${error}. Check the system's audio output and sound server.` };
-		}, (t) => (playedAt = t), (w) => (note = { kind: 'alert', text: w }));
+			else if (error === 'NotSupportedError') note = { kind: 'alert', text: 'The take could not be played: the system cannot play this audio.' };
+			else if (error) alertWithHint(`The take could not be played (${error}).`);
+		}, (t) => (playedAt = t), alertWithHint);
+	}
+	/** An audio failure, with the shell's hint about its cause when it has one (WSLg's sound server, lib/audio/hint.ts). */
+	function alertWithHint(text: string) {
+		void sayWithHint(text, (t) => (note = { kind: 'alert', text: t }), () => note?.text);
 	}
 
 	async function saveAs() {
@@ -260,7 +267,17 @@
 			<span style:width="{Math.round(level * 100)}%"></span>
 		</div>
 		<p class="rate">{rate ? `${rate} Hz, mono, 16 bit` : ' '}</p>
-		{#if note}<p class="note" class:problem={note.kind === 'alert'} role={note.kind === 'alert' ? 'alert' : 'status'}>{note.text}</p>{/if}
+		{#if note}<p class="note" class:problem={note.kind === 'alert'} role={note.kind === 'alert' ? 'alert' : 'status'}>
+				{note.text}{#if note.kind === 'alert' && carriesAudioHint(note.text)}{@const shown = note.text}<SoundReset
+						onReset={(text, ok) => {
+							// only over the message it was pressed on: one that came meanwhile is not the reset's to replace
+							if (note?.text !== shown) return;
+							// A take that stalled is still "playing" (a stall is a warning, not an end): let it go, so that Play can be pressed again.
+							if (ok && playing) stopPlayback();
+							note = { kind: ok ? 'status' : 'alert', text };
+						}}
+					/>{/if}
+			</p>{/if}
 		<DialogActions>
 			<button type="button" class="cancel" onclick={() => void close()}>Close</button>
 			<button type="button" class="primary" disabled={!hasTake || !!problem || saving} onclick={() => void saveAs()}>Save As…</button>

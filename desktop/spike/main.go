@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -132,11 +133,9 @@ func run() error {
 	// xkl-ws, if it is built where the other tools expect it: started here, registered with
 	// the orchestrator as dev.sh does, and stopped when the window closes.
 	var side *sidecar.Sidecar
-	wsDir := os.Getenv("WS_DIR")
-	if wsDir == "" {
-		wsDir = filepath.Join(os.Getenv("HOME"), "xkl-ws")
-	}
-	if bin := filepath.Join(wsDir, "build", "xkl-ws"); sidecar.Exists(bin) {
+	home, _ := os.UserHomeDir()
+	exe, _ := os.Executable()
+	if wsDir, bin, _, found := sidecar.Find(runtime.GOOS, os.Getenv("WS_DIR"), exe, home); found {
 		side, err = sidecar.Start(ctx, wsDir, bin, "http://127.0.0.1:3000/health")
 		if err != nil {
 			return err

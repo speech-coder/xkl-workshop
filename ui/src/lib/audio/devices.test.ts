@@ -15,16 +15,12 @@ describe('missingDevice', () => {
 		expect(await missingDevice('audioinput', devices(['audiooutput']))).toBe('No microphone was found. Connect one, or choose it in the system settings.');
 		expect(warn).toHaveBeenCalled();
 	});
-	it('says so when the system lists no speakers', async () => {
-		vi.spyOn(console, 'warn').mockImplementation(() => {});
-		expect(await missingDevice('audiooutput', devices(['audioinput']))).toBe('No audio output was found. Connect speakers or headphones, or choose them in the system settings.');
-	});
 	it('says nothing when there is one', async () => {
 		expect(await missingDevice('audioinput', devices(['audioinput']))).toBeNull();
 	});
 	it('says nothing when the web view does not list devices of that kind at all (not knowing is not a warning)', async () => {
-		expect(await missingDevice('audiooutput', undefined)).toBeNull();
-		expect(await missingDevice('audiooutput', { enumerateDevices: async () => Promise.reject(new Error('x')) } as unknown as MediaDevices)).toBeNull();
+		expect(await missingDevice('audioinput', undefined)).toBeNull();
+		expect(await missingDevice('audioinput', { enumerateDevices: async () => Promise.reject(new Error('x')) } as unknown as MediaDevices)).toBeNull();
 	});
 });
 

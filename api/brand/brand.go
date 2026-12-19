@@ -17,8 +17,11 @@ const AppName = "mxklab"
 // DataDir is where the user's own files go (corpus, objects, catalog): the folder under
 // the platform's per-user data location.
 //
-//	linux    $XDG_DATA_HOME/mxklab, else ~/.local/share/mxklab
+//	linux    $XDG_DATA_HOME/mxklab, else ~/.local/share/mxklab (with no home folder either: as below)
 //	other    <user config dir>/mxklab   (macOS: ~/Library/Application Support, Windows: %AppData%)
+//
+// It is "" when no per-user place is known (no home folder and no user config dir): a path
+// relative to wherever the program was started would put the files somewhere different each time.
 //
 // The arguments are what the caller found in the environment, so the rule can be tested
 // for every system from one.
@@ -27,10 +30,12 @@ func DataDir(goos, xdgDataHome, home, userConfigDir string) string {
 		if xdgDataHome != "" {
 			return filepath.Join(xdgDataHome, AppName)
 		}
-		return filepath.Join(home, ".local", "share", AppName)
+		if home != "" { // with none, ".local/share/..." would be relative to wherever the app started
+			return filepath.Join(home, ".local", "share", AppName)
+		}
 	}
 	if userConfigDir == "" {
-		userConfigDir = "."
+		return "" // no per-user place is known: the caller says so rather than use a relative path
 	}
 	return filepath.Join(userConfigDir, AppName)
 }

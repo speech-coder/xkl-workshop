@@ -535,4 +535,9 @@ describe('the signal lanes are marked for the Insert tool', () => {
 		for (const f of ['WaveformLane.svelte', 'SpectrogramLane.svelte', 'TraceLane.svelte']) expect(read(f), f).toMatch(/data-signal/);
 		for (const f of ['TimeLane.svelte', 'TierLane.svelte', 'PointLane.svelte']) expect(read(f), f).not.toMatch(/data-signal/);
 	});
+	it('each names its track, which the tip over the signal reads to know what to say (W137)', () => {
+		expect(read('WaveformLane.svelte')).toMatch(/data-signal="waveform"/);
+		expect(read('SpectrogramLane.svelte')).toMatch(/data-signal="spectrogram"/);
+		expect(read('TraceLane.svelte')).toMatch(/data-signal=\{name\}/);
+	});
 });

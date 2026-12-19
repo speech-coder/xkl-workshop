@@ -52,7 +52,10 @@
 		onFind = () => {},
 		onNesting = () => {},
 		onSave = () => {},
-		onGoTo = (_: number) => {}
+		onGoTo = (_: number) => {},
+		lanes = [],
+		chosenLane = null,
+		onChooseLane = () => {}
 	}: {
 		editMode: boolean;
 		/** Why this annotation cannot be edited, or '' when it can. */
@@ -103,6 +106,12 @@
 		onSave?: () => void;
 		/** Choose the n-th of `outside`: the page goes to it. */
 		onGoTo?: (index: number) => void;
+		/** The lanes that can be chosen to look at, in the order they are drawn (W139); none shows no Lines menu. */
+		lanes?: { item: number; name: string }[];
+		/** The lane chosen in View; null is none. */
+		chosenLane?: number | null;
+		/** The Lines menu: a lane, or null for none. */
+		onChooseLane?: (item: number | null) => void;
 	} = $props();
 
 	const K = TOOL_KEYS;
@@ -416,6 +425,24 @@
 	</div>
 
 	<div class="strip">
+		{#if !editMode && lanes.length > 0}
+			<label class="lines" title="The lane whose span and boundary lines are drawn over the signal, and that the step keys go along (y: the next lane, Y: none)">
+				Lines
+				<select
+					data-lines
+					value={chosenLane === null ? '' : String(chosenLane)}
+					onchange={(e) => {
+						const v = e.currentTarget.value;
+						onChooseLane(v === '' ? null : Number(v));
+					}}
+				>
+					<option value="">none</option>
+					{#each lanes as lane (lane.item)}
+						<option value={String(lane.item)}>{lane.name || `lane ${lane.item} (no name)`}</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
 		<div class="status" role="status" class:failed>
 			{#if editMode && laneName}
 				<span class="lane"><Icon name="pencil" size="0.9em" /> Lane <strong>{laneName}</strong>{#if palette}&nbsp;·&nbsp;<span class="toolchip" data-tool-chip={activeTool}>{TOOL_NAMES[activeTool]}</span>{/if}{#if runSize > 1}&nbsp;·&nbsp;<span class="toolchip" data-run-chip title="{runSize} labels selected. Ctrl+J merges, Ctrl+←/→ nudges 1 ms (Shift: 10 ms), p plays, Escape clears">{runSize} labels</span>{/if}</span>
@@ -611,6 +638,16 @@
 		gap: 0.5rem 1rem;
 		flex-wrap: wrap;
 		padding: 0 0.2rem;
+	}
+	.lines {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		color: var(--muted);
+	}
+	.lines select {
+		font: inherit;
+		max-inline-size: 14rem;
 	}
 	.status {
 		display: flex;

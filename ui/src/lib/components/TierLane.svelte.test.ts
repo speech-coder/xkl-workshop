@@ -132,22 +132,22 @@ describe('TierLane hover label', () => {
 	it('says how long the interval is, beside its label (design 19, §3.1)', () => {
 		const [a, b] = lane(zoomed, ivs);
 		enter(a);
-		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('63 ms');
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('length: 63 ms');
 		leave(a);
 		enter(b);
-		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('63 ms');
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('length: 63 ms');
 	});
 
-	it('has a space between the label and the length, so the text reads whole', () => {
+	it('reads "label, length: …" whole, with the comma and a space between them (W137)', () => {
 		const [a] = lane(zoomed, ivs);
 		enter(a);
-		expect(tip()!.textContent).toBe('dark\u00a063 ms');
+		expect(tip()!.textContent).toBe('dark,\u00a0length: 63 ms');
 	});
 
 	it('writes the length in the unit it is told to', () => {
 		const [a] = lane(zoomed, ivs, { durationUnit: 's' });
 		enter(a);
-		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('0.06 s');
+		expect(tip()!.querySelector('.hover-duration')!.textContent).toBe('length: 0.06 s');
 	});
 
 	it('shows the whole label in a layer of its own when the pointer is over an interval', () => {

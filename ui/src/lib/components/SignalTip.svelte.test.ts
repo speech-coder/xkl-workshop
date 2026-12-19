@@ -17,24 +17,44 @@ const show = (props: Record<string, unknown>) => {
 	flushSync();
 };
 
+const itemLine = () => document.querySelector('[data-tip-item]')?.textContent ?? null;
+const readoutLine = () => document.querySelector('[data-tip-readout]')?.textContent ?? null;
+
 describe('the tip over the signal', () => {
 	it('says the label and the length, and shades the span at the x the timeline gives', () => {
 		show({});
-		expect(document.querySelector('[data-signal-tip]')!.textContent).toBe('dark 100 ms');
+		expect(itemLine()).toBe('dark,\u00a0length: 100 ms');
 		const shade = document.querySelector<HTMLElement>('.shade')!;
 		expect(shade.style.left).toBe('160px');
 		expect(shade.style.width).toBe('160px');
 	});
-	it('says a landmark\'s time', () => {
+	it('says a landmark\'s time, in milliseconds', () => {
 		show({ item: { kind: 'landmark', sample: 8000, label: 'p' } });
-		expect(document.querySelector('[data-signal-tip]')!.textContent).toBe('p 0.500 s');
+		expect(itemLine()).toBe('p,\u00a0at: 500 ms');
 		expect(document.querySelector('.shade')).toBeNull();
 	});
-	it('is nothing with no item or no pointer', () => {
+	it('says the time under the pointer and the track\'s reading on a line below the item (W137)', () => {
+		show({ sample: 13856, reading: 'F0: 120 Hz' });
+		expect(itemLine()).toBe('dark,\u00a0length: 100 ms');
+		expect(readoutLine()).toBe('time: 866 ms · F0: 120 Hz');
+	});
+	it('shows the time with no item: the tip no longer needs a chosen lane (W137)', () => {
+		show({ item: null, sample: 8000 });
+		expect(itemLine()).toBeNull();
+		expect(readoutLine()).toBe('time: 500 ms');
+		document.body.innerHTML = '';
+		show({ item: null, sample: null, reading: 'energy: -29 dB' });
+		expect(readoutLine()).toBe('energy: -29 dB');
+	});
+	it('is not shown with the time when the tip is turned off', () => {
+		show({ item: null, sample: 8000, tip: false });
+		expect(document.querySelector('[data-signal-tip]')).toBeNull();
+	});
+	it('is nothing with no item and no time, or no pointer', () => {
 		show({ item: null });
 		expect(document.querySelector('[data-signal-tip]')).toBeNull();
 		document.body.innerHTML = '';
-		show({ pointer: null });
+		show({ pointer: null, sample: 8000, reading: 'F0: 120 Hz' });
 		expect(document.querySelector('[data-signal-tip]')).toBeNull();
 	});
 	it('can have the tip or the shade turned off, each alone', () => {
@@ -48,6 +68,6 @@ describe('the tip over the signal', () => {
 	});
 	it('writes the length in the unit it is told to', () => {
 		show({ durationUnit: 's' });
-		expect(document.querySelector('[data-signal-tip]')!.textContent).toBe('dark 0.10 s');
+		expect(itemLine()).toBe('dark,\u00a0length: 0.10 s');
 	});
 });

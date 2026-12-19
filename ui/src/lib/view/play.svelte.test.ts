@@ -21,6 +21,8 @@ vi.mock('$lib/api/client', async (orig) => ({
 
 import { AppContext } from './app.svelte';
 import { ViewController } from './controller.svelte';
+import { forgetAudioHint } from '$lib/audio/hint';
+import { BLOCKED_MESSAGE, UNSUPPORTED_MESSAGE, describeLoadError, describePlayError } from '$lib/audio/playerror';
 
 let stop: () => void;
 let view: ViewController;
@@ -210,5 +212,55 @@ describe('p says what it plays, and w again sets the region again', () => {
 		key('w');
 		view.playSelected();
 		expect(played).toHaveBeenLastCalledWith(3 * RATE, 4 * RATE);
+	});
+});
+
+describe('a sound that will not play (W140)', () => {
+	const HINT = 'Under WSL this is usually WSLg’s sound server: run desktop/wslg-audio-reset.sh.';
+	const shellSays = (status: number, body = '') =>
+		vi.stubGlobal('fetch', async (url: string) =>
+			url === '/__shell/audio-hint' ? new Response(status === 204 ? null : body, { status, headers: status === 204 ? {} : { 'Content-Type': 'text/plain; charset=utf-8' } }) : new Promise(() => {})
+		);
+	beforeEach(() => forgetAudioHint());
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+
+	it('is said with the shell’s hint after it, when the shell has one', async () => {
+		shellSays(200, HINT);
+		view.playError('No audio output was found.');
+		expect(view.error).toBe('No audio output was found.');
+		await settle();
+		expect(view.error).toBe(`No audio output was found. ${HINT}`);
+	});
+	it('is said alone when the shell has nothing to add, or there is no shell', async () => {
+		shellSays(204);
+		view.playError('The sound did not start.');
+		await settle();
+		expect(view.error).toBe('The sound did not start.');
+		forgetAudioHint();
+		shellSays(404, 'not found');
+		view.playError('The sound could not be played.');
+		await settle();
+		expect(view.error).toBe('The sound could not be played.');
+	});
+	it('gets no hint when the sound server cannot be the cause: a missing decoder, a recording that did not load', async () => {
+		shellSays(200, HINT);
+		for (const m of [UNSUPPORTED_MESSAGE, describeLoadError(new TypeError('Failed to fetch'))]) {
+			view.playError(m);
+			await settle();
+			expect(view.error).toBe(m);
+		}
+	});
+	it('gets the hint for a play that failed or stalled for a cause the system named', async () => {
+		shellSays(200, HINT);
+		const m = describePlayError({ name: 'AbortError', message: 'pipeline error' });
+		view.playError(m);
+		await settle();
+		expect(view.error).toBe(`${m} ${HINT}`);
+	});
+	it('gets no hint when it was the autoplay rule: pressing again is the cure, not the sound server', async () => {
+		shellSays(200, HINT);
+		view.playError(BLOCKED_MESSAGE);
+		await settle();
+		expect(view.error).toBe(BLOCKED_MESSAGE);
 	});
 });

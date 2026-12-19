@@ -210,7 +210,7 @@
 		</div>
 		<div class="range" title="the range the y axis spans">{axisLabel ?? '—'}</div>
 	</div>
-	<div class="track" data-timeline data-signal>
+	<div class="track" data-timeline data-signal={name}>
 		<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (ARIA in HTML allows role=img on a canvas that only draws) -->
 		<canvas bind:this={canvas} role="img" aria-label="{name} plot" style="width: {width}px; height: {height}px"></canvas>
 		{#if note}<div class="placeholder">{note}</div>{/if}
