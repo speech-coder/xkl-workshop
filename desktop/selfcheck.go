@@ -22,7 +22,7 @@ const selfCheckScript = `
   const until = async (name, fn, ms = 20000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch {} await new Promise(r => setTimeout(r, 100)); }
-    res[name + '_timed_out'] = true; return null;
+    res[name + '_timed_out'] = true; res[name + '_seen'] = JSON.stringify({ dialogs: Array.from(document.querySelectorAll('dialog[open] h2')).map(h => h.textContent), popup: !!document.querySelector('.label-popup'), focus: document.activeElement && (document.activeElement.tagName + '.' + document.activeElement.className), search: !!document.querySelector('[role=search]') }); return null;
   };
   // The recording of a card is chosen in the Source dialog (design 20): these read it and choose another the way the old list did
   const recOf = (c) => { const b = (c || document).querySelector('header .source-open'); return b && /^Recording /.test(b.getAttribute('aria-label') || '') ? b.querySelector('[data-full]').getAttribute('data-full') : ''; };
@@ -473,6 +473,15 @@ const selfCheckScript = `
     }
     // Hovering a label shows it whole in a layer of its own, in the theme turned over; leaving removes it.
     const colour = (name) => { const e = document.createElement('span'); document.body.appendChild(e); e.style.color = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); const c = getComputedStyle(e).color; e.remove(); return c; };
+    // Only a label its box cuts gets one (W145): this one fits, and hovering it shows nothing; squeezed to 6 px it is cut, and shows.
+    res.hover_fits_pre = lab.scrollWidth <= lab.clientWidth + 1; // the precondition: this label fits its box at the check's zoom
+    lab.dispatchEvent(new MouseEvent('mouseenter'));
+    await new Promise(r => setTimeout(r, 400));
+    res.hover_fits_none = !document.querySelector('.hover-label');
+    lab.dispatchEvent(new MouseEvent('mouseleave'));
+    const labWidth = lab.style.width; // only the width is touched, and only it is put back
+    lab.style.width = '6px';
+    await new Promise(r => setTimeout(r, 100));
     lab.dispatchEvent(new MouseEvent('mouseenter'));
     await new Promise(r => setTimeout(r, 400));
     const tipEl = document.querySelector('.hover-label');
@@ -490,6 +499,7 @@ const selfCheckScript = `
       res.hover_visible = tcs.visibility === 'visible';
     }
     lab.dispatchEvent(new MouseEvent('mouseleave'));
+    lab.style.width = labWidth;
     await new Promise(r => setTimeout(r, 300));
     res.hover_gone = !document.querySelector('.hover-label');
     // Selecting a label draws the END of its interval as a thin line in every lane on the time axis, and
@@ -1944,7 +1954,14 @@ const selfCheckScript = `
         const cur = ln.querySelector('.cursor');
         const cr = cur ? cur.getBoundingClientRect() : { left: -1, width: 0 }, cxc = cr.left + cr.width / 2;
         const ar = d ? d.querySelector('.arrow').getBoundingClientRect() : null;
-        res.cut_popup = !!d && /New boundary in ipa/.test(d.getAttribute('aria-label')) && /Label/.test(d.textContent) && !ln.querySelector('input.label-field') && document.activeElement === d.querySelector('input');
+        res.cut_popup = !!d && /New boundary in ipa/.test(d.getAttribute('aria-label')) && !ln.querySelector('input.label-field') && document.activeElement === field();
+        // both sides of the boundary (design 22): the cut interval's label on the left card, the new one on the right, side by side
+        // with the boundary's time between them, the focus on the right (the left side is named already), and all of it in the window
+        const lc = d && d.querySelector('.left-card'), rc = d && d.querySelector('.right-card');
+        const lcr = lc ? lc.getBoundingClientRect() : null, rcr = rc ? rc.getBoundingClientRect() : null;
+        res.cut_two_cards = !!lc && !!rc && !d.querySelector('button.more') && (d.querySelector('input.left-field') || {}).value === first.textContent.trim() && field().value === '' && rc.contains(field())
+          && rc.classList.contains('focus') && !lc.classList.contains('focus') && /^\d+ ms$/.test(((d.querySelector('.spine .time') || {}).textContent || '').trim())
+          && lcr.right <= rcr.left && Math.abs(lcr.top - rcr.top) < 1 && lcr.width > 100 && rcr.width > 100 && pr.left >= 0 && pr.right <= innerWidth;
         res.cut_popup_clear = !!pr && (pr.bottom <= lr.top + 0.5 || pr.top >= lr.bottom - 0.5) && lr.height > 0 && lr.top >= 0 && lr.bottom <= innerHeight;
         res.cut_popup_on_cursor = !!pr && cxc >= pr.left && cxc <= pr.right && Math.abs(ar.left + ar.width / 2 - cxc) <= 3;
         const hot = ln.querySelector('.hot-mark');
@@ -1992,6 +2009,123 @@ const selfCheckScript = `
       const src2 = Object.keys(now).find(k => filesBefore[k] && now[k][0] === filesBefore[k][0] + 1 && now[k][1] === filesBefore[k][1]);
       const iv = src2 ? served.sets.find(x => x.source === src2).tiers.find(t => t.name === 'ipa').intervals : [];
       res.cut_saved = !!src2 && iv.some(x => x.text === 'zz') && iv.every((x, i) => i === 0 || x.t0_s === iv[i - 1].t1_s);
+      // both sides named in the popup (design 22): the left card renames the interval that was cut, the right names the new one; Enter
+      // keeps both as one step with the cut, and one Undo takes all of it back
+      {
+        const named = () => Array.from(lane('ipa').querySelectorAll('button.interval:not(.empty)'));
+        const host = named()[named().length - 1];
+        const was = host.textContent.trim();
+        host.click(); await sleep(300);
+        key('f'); key('f'); key('f'); await sleep(300);
+        const n0 = boxes(); // the lane draws the intervals in view, and the click may have scrolled it
+        key('Insert'); await until('two_field', () => !!field(), 3000);
+        const lf = q('[role=dialog] input.left-field');
+        res.two_left_was = !!lf && lf.value === was;
+        // Play across plays both sides through Web Audio (W147): it shows Stop while it plays, and Play again when the sound has ended by
+        // itself (the context's time ran), with nothing said against the sound
+        // Web Audio starts only after a real gesture in WebKit (W147), and these clicks are not one: first, whether this window lets a
+        // context run without one (a context of its own, closed again)
+        let waRuns = false;
+        try {
+          const c = new (window.AudioContext || window.webkitAudioContext)();
+          res.two_wa_resume = await Promise.race([c.resume().then(() => 'resolved', (e) => 'rejected ' + e), new Promise(r => setTimeout(() => r('timeout'), 3000))]);
+          waRuns = res.two_wa_resume === 'resolved' && c.state === 'running';
+          c.close();
+        } catch (e) { res.two_wa_resume = String(e); }
+        // Play across: where the window lets Web Audio run, it shows Stop while it plays and Play again when the sound ended by itself,
+        // with nothing said against it; where it does not, the play ends by itself too, saying the system did not let it play (never a
+        // Stop that stays). Either way the keyboard stays in the field.
+        {
+          const across = q('[role=dialog] button.play-across');
+          const pressed = () => !!across && across.getAttribute('aria-pressed') === 'true';
+          const said = () => q('[role=dialog] .sound');
+          if (across) across.click();
+          if (waRuns) await until('two_play_on', pressed, 2000);
+          const wasOn = pressed();
+          await until('two_play_off', () => !pressed() && (waRuns || !!said()), 8000);
+          const text = said() ? said().textContent.trim() : '';
+          res.two_play = (waRuns ? wasOn && !text : /^The sound did not start: the system did not let it play\. Press Play again\./.test(text)) && !pressed() && document.activeElement === field();
+          if (text) res.two_play_said = text;
+        }
+        if (lf) { lf.value = 'yy'; lf.dispatchEvent(new Event('input', { bubbles: true })); }
+        // the boundary moves from the popup (design 22 step 3): › and Alt+. 1 ms later each, Shift+‹ 10 ms earlier; the popup is the same
+        // one throughout (it is not made again as the boundary moves), with what was typed in it, and the keyboard in the left field
+        {
+          // the spine shows whole ms, and a millisecond is a whole number of samples only at some rates: within a millisecond
+          const at = () => parseFloat(((q('[role=dialog] .spine .time') || {}).textContent) || 'NaN');
+          const t0 = at();
+          if (lf) lf.focus();
+          const later = q('[role=dialog] .nudge button.later');
+          const earlier = q('[role=dialog] .nudge button.earlier');
+          if (later) later.click();
+          await sleep(150);
+          if (lf) lf.dispatchEvent(new KeyboardEvent('keydown', { key: '.', code: 'Period', altKey: true, bubbles: true, cancelable: true }));
+          await sleep(150);
+          const t2 = at();
+          if (earlier) earlier.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+          await sleep(150);
+          const t3 = at();
+          const same = q('[role=dialog] input.left-field') === lf;
+          res.two_moved = !!later && !!earlier && Math.abs(t2 - t0 - 2) <= 1 && Math.abs(t3 - t0 + 8) <= 1 && t2 > t0 && t3 < t0 && same && !!lf && lf.value === 'yy' && document.activeElement === lf;
+          if (!res.two_moved) res.two_moved_dbg = JSON.stringify({ t0, t2, t3, same, v: lf && lf.value, focus: document.activeElement && document.activeElement.className });
+        }
+        await typeEnter('ww');
+        const texts = () => named().map(b => b.textContent.trim());
+        const count = (t) => texts().filter(x => x === t).length;
+        const k0 = count(was) + 1; // the label may be on other intervals too: the cut one was one of them (named() was read before the cut)
+        res.two_named = !field() && count('yy') === 1 && count('ww') === 1 && boxes() === n0 + 1;
+        key('z', { ctrlKey: true }); await sleep(300);
+        res.two_one_undo = unsaved() === 0 && boxes() === n0 && count('yy') === 0 && count('ww') === 0 && count(was) === k0;
+      }
+      // a boundary that was there (W150, design 22 Q1): in Select a double click on its handle opens both sides in the two-card popup, not
+      // Properties; › moves it and Escape puts it back; a label typed and Enter is one step, which one Undo takes back. In View a right click
+      // at the edge of a label opens the same two cards to play only, and View stays View.
+      {
+        const ipa = () => lane('ipa');
+        const dlg = () => q('[role=dialog].label-popup');
+        const handles = () => Array.from(ipa().querySelectorAll('.boundary[role=slider]'));
+        const h = handles().find(x => parseFloat(x.style.left) > 20 && parseFloat(x.style.left) < ipa().querySelector('.track').clientWidth - 20);
+        const u0 = unsaved();
+        const at0 = h ? h.getAttribute('aria-valuenow') : null;
+        if (h) h.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+        await until('pair_open', () => !!dlg(), 3000);
+        const d = dlg();
+        const lf = d && d.querySelector('input.left-field');
+        const rf = d && d.querySelector('input.right-field');
+        res.pair_edit = !!d && !!lf && !!rf && /^Boundary in ipa/.test(d.getAttribute('aria-label') || '') && !q('dialog[open]') && !d.querySelector('button.more');
+        const later = d && d.querySelector('.nudge button.later');
+        if (later) { later.click(); await sleep(200); }
+        const hNow = () => handles().find(x => x.getAttribute('aria-valuenow') !== at0 && Math.abs(Number(x.getAttribute('aria-valuenow')) - Number(at0)) <= 2);
+        const moved = !!hNow();
+        if (lf) { lf.focus(); lf.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }
+        await sleep(300);
+        res.pair_escape = moved && !dlg() && unsaved() === u0 && !hNow();
+        if (!res.pair_escape) res.pair_dbg = JSON.stringify({ moved, open: !!dlg(), u: unsaved(), u0, at0 });
+        // again, and this time a label kept
+        const h2 = handles().find(x => x.getAttribute('aria-valuenow') === at0);
+        if (h2) h2.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        await until('pair_open2', () => !!dlg(), 3000);
+        const rf2 = dlg() && dlg().querySelector('input.right-field');
+        if (rf2) { rf2.value = 'qq'; rf2.dispatchEvent(new Event('input', { bubbles: true })); rf2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }
+        await sleep(300);
+        const named = () => Array.from(ipa().querySelectorAll('button.interval')).filter(b => b.textContent.trim() === 'qq').length;
+        const kept = !dlg() && named() === 1 && unsaved() === u0 + 1;
+        key('z', { ctrlKey: true }); await sleep(300);
+        res.pair_kept = kept && named() === 0 && unsaved() === u0;
+        // View: the same two cards, only to play
+        if (isEditing() && unsaved() === 0) { toggleMode(); await sleep(500); }
+        const box = Array.from(ipa().querySelectorAll('button.interval:not(.clipped)')).find(b => parseFloat(b.style.left) > 20 && parseFloat(b.style.width) > 30);
+        if (box) { const r = box.getBoundingClientRect(); box.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 1, clientY: r.top + 5 })); }
+        await until('pair_view', () => !!dlg(), 3000);
+        const v = dlg();
+        res.pair_view = !isEditing() && !!v && !v.querySelector('input') && !!v.querySelector('.left-text') && !!v.querySelector('.right-text') && !!v.querySelector('button.play-across') && !!v.querySelector('button.close') && !v.querySelector('.nudge');
+        if (!res.pair_view) res.pair_view_dbg = JSON.stringify({ editing: isEditing(), box: !!box, open: !!v, u: unsaved() });
+        const close = v && v.querySelector('button.close');
+        if (close) { close.click(); await sleep(300); }
+        res.pair_view_closed = !dlg() && !isEditing() && unsaved() === 0;
+        if (!isEditing()) { toggleMode(); await sleep(500); }
+        if (q('.tier[data-tier=ipa]') && !lane('ipa').classList.contains('editing')) { const c = lane('ipa').querySelector('button.tier-name.choose'); if (c) { c.click(); await sleep(300); } }
+      }
       // leave a landmark selected, in its lane, as the next check expects
       key('f', { ctrlKey: true });
       await until('cut_bar', () => !!q('[role=search]'), 3000);

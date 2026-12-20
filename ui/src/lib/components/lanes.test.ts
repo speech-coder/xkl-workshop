@@ -434,7 +434,7 @@ describe('the annotation levels are all drawn', () => {
 	});
 
 	it('a double-click on a label, a boundary or a landmark does what a right click does', () => {
-		expect(read('TierLane.svelte')).toContain('ondblclick={() => !onInsertAt && !onDeleteClick && onContext?.(iv)}');
+		expect(read('TierLane.svelte')).toContain('ondblclick={(e) => !onInsertAt && !onDeleteClick && openAt(e, iv, box.clippedLeft)}');
 		expect(route).toContain('onBoundaryOpen={(bd) => openBoundary(tier, bd.sample)}');
 		expect(route).toContain('(sample) => labelLandmarkByMouse(tier, sample)');
 		expect(read('PointLane.svelte')).toContain('ondblclick={onDoubleClick}');

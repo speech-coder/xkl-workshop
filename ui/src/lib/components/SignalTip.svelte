@@ -122,7 +122,10 @@
 		position: fixed;
 		z-index: 1000;
 		box-sizing: border-box;
-		max-width: min(30rem, 100vw);
+		/* its own width up to the cap, wherever it stands: measured to be placed (left of the pointer near the window's right edge), it
+		   must not be squeezed by that edge first */
+		width: max-content;
+		max-width: min(18rem, 100vw);
 		padding: 0.15rem 0.6rem;
 		border-radius: 5px;
 		background: var(--hover-bg);
@@ -131,13 +134,11 @@
 		font-size: 0.95rem;
 		line-height: 1.3;
 		pointer-events: none;
-		white-space: nowrap;
 		overflow: hidden;
-		text-overflow: ellipsis;
 	}
+	/* Each line wraps (W145): narrow beats long, and nothing is cut, the length at the end of a long label least of all. */
 	.tip-line {
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 	.tip-readout {
 		opacity: 0.75;

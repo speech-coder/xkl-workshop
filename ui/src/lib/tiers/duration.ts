@@ -20,3 +20,14 @@ export function formatDuration(samples: number, sampleRate: number, unit: Durati
 export function durationUnitFrom(unit: string | undefined): DurationUnit {
 	return unit === 'ms' || unit === 's' ? unit : 'auto';
 }
+
+/**
+ * Where an interval runs, as a card of the boundary popup writes it (design 22): "312–2252 ms · 1.94 s". The ends are whole
+ * milliseconds, and the length is written as the hover label writes it (formatDuration), from the samples.
+ */
+export function spanText(from: number, to: number, sampleRate: number, unit: DurationUnit = 'auto'): string {
+	if (!(sampleRate > 0)) return '';
+	const ms = (s: number) => Math.round((s * 1000) / sampleRate);
+	const length = formatDuration(to - from, sampleRate, unit);
+	return `${ms(from)}–${ms(to)} ms${length ? ` · ${length}` : ''}`;
+}

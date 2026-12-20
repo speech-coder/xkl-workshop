@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { sampleToX, spanToWidth, xToSample, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
 	import { visibleBox } from '../tiers/visible';
@@ -139,7 +139,8 @@
 		/** The Delete tool is on in this lane: a click on an interval asks to delete it (after selecting it), and a double-click does nothing more. */
 		onDeleteClick?: ((interval: Interval) => void) | null;
 		/** A double click or a right click on a boundary: the page opens the interval it starts, in Properties. */
-		onBoundaryOpen?: ((boundary: { sample: number }) => void) | null;
+		/** A double or right click on a boundary; true when it was taken (false: there is none there, and the label is opened instead). */
+		onBoundaryOpen?: ((boundary: { sample: number }) => boolean | void) | null;
 		/** The labels of a run (design 18, T5): marked as selected, with the one that is the selection. */
 		runIds?: string[] | null;
 		/** The Select tool is on in this lane: a drag across it takes the labels it crosses, from one sample to the other. */
@@ -199,6 +200,8 @@
 
 	// The label under the pointer, shown whole in a layer of its own: a label wider than its interval is
 	// cut to the interval's box, and this is where the rest can be read. Not on a click: on hover and focus.
+	// Only for a label that is cut (W145): one that can be read in its box needs nothing more, and a layer over the lane would hide
+	// the cursor and the place being edited.
 	type Box = { left: number; top: number; right: number; bottom: number };
 	let hover = $state<{ id: string; text: string; anchor: Box; track: Box } | null>(null);
 	// Read from the interval as it is NOW, by its id: a boundary moved or undone under a still pointer changes the length.
@@ -208,9 +211,24 @@
 		return iv ? formatDuration(iv.end_sample - iv.start_sample, timeline.sampleRate, durationUnit) : '';
 	});
 	let tip = $state<HTMLDivElement | null>(null);
+	// Two or three lines rather than one long one (W145): a long label wraps at about forty characters.
+	const HOVER_WIDTH = '18rem';
+	/**
+	 * Whether the interval's label cannot all be read in the lane (W145): wider than its box, which clips it, or running past the
+	 * lane's right edge, which clips an interval that goes on beyond it. Measured, not reckoned from the text; a part of a pixel of
+	 * rounding is not a cut.
+	 */
+	function labelCut(button: HTMLElement): boolean {
+		if (button.scrollWidth > button.clientWidth + 1) return true;
+		const text = button.firstElementChild?.getBoundingClientRect();
+		const track = button.closest('.track')?.getBoundingClientRect();
+		return !!text && !!track && text.right > track.right + 1;
+	}
 	let placed = $state<Placement | null>(null);
 
-	function showLabel(iv: Interval, button: HTMLElement) {
+	// True when the label is shown (false when it fits, and nothing is).
+	function showLabel(iv: Interval, button: HTMLElement): boolean {
+		if (!labelCut(button)) return false;
 		const b = button.getBoundingClientRect();
 		const lane = button.closest('.track')?.getBoundingClientRect() ?? b;
 		// the part of the interval that is in the lane: one wider than the lane is cut to it
@@ -220,6 +238,7 @@
 			anchor: { left: Math.max(b.left, lane.left), right: Math.min(b.right, lane.right), top: b.top, bottom: b.bottom },
 			track: { left: lane.left, right: lane.right, top: lane.top, bottom: lane.bottom }
 		};
+		return true;
 	}
 
 	// The label belongs to the pointer and to keyboard focus separately: it stays while either is on
@@ -227,11 +246,23 @@
 	let pointerOn: { iv: Interval; el: HTMLElement } | null = null;
 	let focusOn: { iv: Interval; el: HTMLElement } | null = null;
 
+	// The pointer's interval first; if its label is not cut, the focused one's (W145: one that fits must not hide one that is cut).
+	// Each is read as it is now, by its id: a label renamed under a still pointer is measured again. Untracked, wherever it is
+	// called from: it writes `hover`, and an effect that called it would otherwise depend on what it writes, and loop (a Copilot review finding, W145).
 	function refreshLabel() {
-		const t = pointerOn ?? focusOn;
-		if (t) showLabel(t.iv, t.el);
-		else hover = null;
+		untrack(() => {
+			hover = null;
+			for (const t of [pointerOn, focusOn]) {
+				const iv = t && intervals.find((x) => x.id === t.iv.id);
+				if (t && iv && t.el.isConnected && showLabel(iv, t.el)) return;
+			}
+		});
 	}
+	// A label renamed, an interval moved or cut: what is under the pointer or the focus may now fit, or now be cut.
+	$effect(() => {
+		void intervals;
+		refreshLabel();
+	});
 
 	function pointerEnter(iv: Interval, el: HTMLElement) {
 		pointerOn = { iv, el };
@@ -560,6 +591,24 @@
 			cursorSample < iv.end_sample
 		);
 	}
+
+	// How near an edge of a label's box a double or right click must be to be on the boundary there (W150): a lane that is not being
+	// edited has no handles, so the edge of the box is all there is to aim at; a handle, where there is one, takes the click first.
+	const EDGE_PX = 4;
+
+	/**
+	 * A double or right click on a label: on the boundary at either edge of its box when it is that near, else on the label. A box too
+	 * narrow to have a middle is the label's, wherever it is clicked: zoom in to open its boundaries.
+	 */
+	function openAt(e: MouseEvent, iv: Interval, clippedLeft: boolean) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const fromLeft = e.clientX - r.left;
+		const fromRight = r.right - e.clientX;
+		// inside the box only: an event with no place (a synthetic one, at 0) is on the label
+		const edge = fromLeft >= 0 && fromRight >= 0 && Math.min(fromLeft, fromRight) <= EDGE_PX && r.width > 3 * EDGE_PX ? (fromLeft <= fromRight ? (clippedLeft ? null : iv.start_sample) : iv.end_sample) : null;
+		if (edge !== null && onBoundaryOpen?.({ sample: edge }) === true) return;
+		onContext?.(iv);
+	}
 </script>
 
 <svelte:window onscrollcapture={onAnyScroll} onresize={onAnyScroll} />
@@ -641,11 +690,11 @@
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
 					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : selectClick(e, iv))}
-					ondblclick={() => !onInsertAt && !onDeleteClick && onContext?.(iv)}
+					ondblclick={(e) => !onInsertAt && !onDeleteClick && openAt(e, iv, box.clippedLeft)}
 					oncontextmenu={(e) => {
-						if (!onContext) return;
+						if (!onContext && !onBoundaryOpen) return;
 						e.preventDefault();
-						onContext(iv);
+						openAt(e, iv, box.clippedLeft);
 					}}
 					onmouseenter={(e) => pointerEnter(iv, e.currentTarget)}
 					onmouseleave={pointerLeave}
@@ -733,7 +782,7 @@
 				bind:this={tip}
 				class="hover-label"
 				role="tooltip"
-				style="left: {placed?.left ?? 0}px; top: {placed?.top ?? 0}px; max-width: {hover.track.right - hover.track.left}px; visibility: {placed ? 'visible' : 'hidden'}"
+				style="left: {placed?.left ?? 0}px; top: {placed?.top ?? 0}px; max-width: min({HOVER_WIDTH}, {hover.track.right - hover.track.left}px); visibility: {placed ? 'visible' : 'hidden'}"
 			>
 				<span class="hover-text">{hover.text}</span>{#if hoverDuration},&nbsp;<span class="hover-duration">length: {hoverDuration}</span>{/if}
 			</div>
@@ -916,6 +965,8 @@
 		position: fixed;
 		z-index: 1000;
 		box-sizing: border-box;
+		/* its own width up to the cap, wherever it stands: measured to be placed, it must not be squeezed by the window's edge first */
+		width: max-content;
 		max-width: min(36rem, 100vw);
 		padding: 0.15rem 0.6rem;
 		border-radius: 5px;

@@ -87,6 +87,8 @@ reasoning is recorded.
 ## Commands
 
 ```sh
+bash test.sh                 # quick checks, 1 to 2 min: ui tests, lint, types; api and desktop Go tests and checks
+bash test.sh full            # quick, then the real window (desktop/check.sh, about 5 min)
 ./build.sh                # all three; ws | api | ui to pick
 ./build.sh ws --test      # build one and run its own test gate
 ./dev.sh                  # start all three, logs in logs/
@@ -99,6 +101,10 @@ claim. `--test` adds each target's own gate (`run-all.sh`, `go test`/`vet`/
 `gofmt`, `vitest`/`eslint`); `-n` prints the commands without running them.
 The `ui` target is not needed to run the stack in development: Vite compiles
 the SPA on demand.
+
+**Which checks when:** `bash test.sh` while a change is being made, and before handing a build over to try by hand. `bash test.sh full`
+once, after the review's fixes and before pushing a change to `ui/`, `api/` or `desktop/`; not again unless the code changes. A change
+to documents alone needs neither. Neither mode runs the Playwright sign-in test (`ui/e2e`, `bun run e2e`).
 
 The underlying commands, if you want one of them on its own:
 

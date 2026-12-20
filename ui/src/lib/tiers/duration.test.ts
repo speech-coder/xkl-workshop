@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { durationUnitFrom, formatDuration } from './duration';
+import { durationUnitFrom, formatDuration, spanText } from './duration';
 
 const R = 16000;
 describe('formatDuration', () => {
@@ -39,5 +39,18 @@ describe('durationUnitFrom', () => {
 		expect(durationUnitFrom('auto')).toBe('auto');
 		expect(durationUnitFrom('minutes')).toBe('auto');
 		expect(durationUnitFrom(undefined)).toBe('auto');
+	});
+});
+
+describe('spanText (design 22: where an interval runs, on a card of the boundary popup)', () => {
+	it('writes the ends in whole milliseconds and the length as the hover label does', () => {
+		expect(spanText(0, 4992, R)).toBe('0–312 ms · 312 ms');
+		expect(spanText(4992, 36032, R)).toBe('312–2252 ms · 1.94 s');
+		expect(spanText(4992, 36032, R, 'ms')).toBe('312–2252 ms · 1940 ms');
+		expect(spanText(8, 24, R)).toBe('1–2 ms · 1 ms'); // 0.5 ms rounds up, 1.5 ms too
+	});
+	it('leaves out a length of nothing, and says nothing with no rate', () => {
+		expect(spanText(16000, 16000, R)).toBe('1000–1000 ms');
+		expect(spanText(0, 100, 0)).toBe('');
 	});
 });

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import TierLane from './TierLane.svelte';
 import type { TimelineState } from '../timeline/timeline';
 
@@ -110,6 +110,64 @@ describe('TierLane double-click', () => {
 	});
 });
 
+describe('TierLane: a double or right click near an edge of a label is on the boundary there (W150)', () => {
+	const ivs = [
+		{ id: 'a', start_sample: 21000, end_sample: 22000, label: 'dark' },
+		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit' }
+	];
+	// the box measured as the page would (happy-dom measures nothing): 100 px from x = 100
+	const boxAt = (b: HTMLElement, left: number, width: number) => {
+		b.getBoundingClientRect = () => ({ left, right: left + width, width, top: 0, bottom: 20, height: 20, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+	};
+	const at = (b: HTMLElement, type: string, clientX: number) => b.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX }));
+
+	it('hands the boundary at the near edge to the page, and the label when it is not that near', () => {
+		const bounds: number[] = [];
+		const opened: string[] = [];
+		const [a] = lane(zoomed_view(), ivs, { onContext: (iv: { id: string }) => opened.push(iv.id), onBoundaryOpen: (bd: { sample: number }) => (bounds.push(bd.sample), true) });
+		boxAt(a, 100, 100);
+		at(a, 'dblclick', 102);
+		at(a, 'contextmenu', 197);
+		expect(bounds).toEqual([21000, 22000]);
+		expect(opened).toEqual([]);
+		at(a, 'dblclick', 0); // no place (a synthetic event): the label, not the left edge it lies beyond
+		expect(opened).toEqual(['a']);
+		opened.length = 0;
+		at(a, 'dblclick', 106); // 6 px in: the label
+		at(a, 'contextmenu', 150);
+		expect(opened).toEqual(['a', 'a']);
+		expect(bounds).toHaveLength(2);
+	});
+
+	it('leaves a box too narrow to have a middle to its label, wherever it is clicked (review)', () => {
+		const opened: string[] = [];
+		const bounds: number[] = [];
+		const [a] = lane(zoomed_view(), ivs, { onContext: (iv: { id: string }) => opened.push(iv.id), onBoundaryOpen: (bd: { sample: number }) => (bounds.push(bd.sample), true) });
+		boxAt(a, 100, 10);
+		at(a, 'dblclick', 101);
+		at(a, 'contextmenu', 109);
+		expect(opened).toEqual(['a', 'a']);
+		expect(bounds).toEqual([]);
+	});
+
+	it('opens the label when the page has no boundary there (the edge of the lane), and takes no edge cut off by the view', () => {
+		const opened: string[] = [];
+		const bounds: number[] = [];
+		const [a] = lane(zoomed_view(), ivs, { onContext: (iv: { id: string }) => opened.push(iv.id), onBoundaryOpen: (bd: { sample: number }) => (bounds.push(bd.sample), false) });
+		boxAt(a, 100, 100);
+		at(a, 'dblclick', 101);
+		expect(bounds).toEqual([21000]);
+		expect(opened).toEqual(['a']);
+		unmount(mounted.pop()!);
+		document.body.innerHTML = '';
+		const taken: number[] = [];
+		const [c] = lane(zoomed_view(), [{ id: 'c', start_sample: 10000, end_sample: 22000, label: 'long' }], { onContext: () => {}, onBoundaryOpen: (bd: { sample: number }) => (taken.push(bd.sample), true) });
+		boxAt(c, 0, 200);
+		at(c, 'dblclick', 1); // its start is off the left of the view: the box's edge there is the view's, not a boundary
+		expect(taken).toEqual([]);
+	});
+});
+
 function zoomed_view(): TimelineState {
 	return { sampleRate: 16000, totalSamples: 46797, viewStartSample: 20000, samplesPerPixel: 10 };
 }
@@ -120,6 +178,18 @@ describe('TierLane hover label', () => {
 		{ id: 'b', start_sample: 22000, end_sample: 23000, label: 'suit in greasy wash water' }
 	];
 	const tip = () => document.querySelector<HTMLElement>('.hover-label');
+	// happy-dom lays nothing out: these labels are told to be cut (wider than their box) unless a test says one fits (W145)
+	let fits = new Set<string>();
+	beforeEach(() => {
+		fits = new Set();
+		vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+			return this.classList.contains('interval') && !fits.has(this.dataset.id ?? '') ? 200 : 0;
+		});
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+			return this.classList.contains('interval') ? 60 : 0;
+		});
+	});
+	afterEach(() => vi.restoreAllMocks());
 	const enter = (b: HTMLElement) => {
 		b.dispatchEvent(new MouseEvent('mouseenter'));
 		flushSync();
@@ -205,6 +275,23 @@ describe('TierLane hover label', () => {
 		expect(tip()).toBeNull();
 	});
 
+	it('is placed again when the view moves under a focused label that is cut, with no loop of updates (Copilot on #205)', () => {
+		const view = $state({ ...zoomed });
+		mounted.push(mount(TierLane, { target: document.body, props: { name: 'text', intervals: ivs, get timeline() { return view; } } }));
+		flushSync();
+		const [a] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		a.dispatchEvent(new FocusEvent('focus'));
+		flushSync();
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
+		expect(() => {
+			view.samplesPerPixel = 8;
+			flushSync();
+			view.viewStartSample = 20200;
+			flushSync();
+		}).not.toThrow();
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
+	});
+
 	it('stays while the button is focused after the pointer leaves, and goes on blur', () => {
 		const [a] = lane(zoomed, ivs);
 		a.dispatchEvent(new FocusEvent('focus'));
@@ -242,6 +329,75 @@ describe('TierLane hover label', () => {
 		document.body.dispatchEvent(new Event('scroll'));
 		flushSync();
 		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('dark');
+	});
+
+	it('is not shown for a label that can be read in its box: it would hide the cursor and the place edited (W145)', () => {
+		fits = new Set(['a']);
+		const [a, b] = lane(zoomed, ivs);
+		enter(a);
+		expect(tip()).toBeNull();
+		leave(a);
+		a.dispatchEvent(new FocusEvent('focus'));
+		flushSync();
+		expect(tip()).toBeNull(); // nor on keyboard focus
+		enter(b); // b's is cut
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('suit in greasy wash water');
+	});
+
+	it('drops the label of a cut one when the pointer moves to one that fits', () => {
+		fits = new Set(['a']);
+		const [a, b] = lane(zoomed, ivs);
+		enter(b);
+		expect(tip()).not.toBeNull();
+		leave(b);
+		enter(a);
+		expect(tip()).toBeNull();
+	});
+
+	it('is shown for a label that runs past the lane\'s right edge, though its own box has room (review finding)', () => {
+		fits = new Set(['a', 'b']);
+		const [, b] = lane(zoomed, ivs);
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+			const r = (left: number, right: number) => ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+			if (this.classList.contains('track')) return r(0, 300);
+			if (this.parentElement?.classList.contains('interval')) return r(280, 420); // the label's text, past the track's right edge
+			return r(0, 0);
+		});
+		enter(b);
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('suit in greasy wash water');
+	});
+
+	it('keeps the focused label\'s when the pointer is on one that fits (review finding)', () => {
+		fits = new Set(['a']);
+		const [a, b] = lane(zoomed, ivs);
+		b.dispatchEvent(new FocusEvent('focus'));
+		flushSync();
+		enter(a);
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('suit in greasy wash water');
+	});
+
+	it('is measured again when the label under the pointer changes (review finding)', () => {
+		fits = new Set(['a']);
+		const list = $state({ ivs: ivs.map((x) => ({ ...x })) });
+		mounted.push(mount(TierLane, { target: document.body, props: { name: 'text', get intervals() { return list.ivs; }, timeline: zoomed } }));
+		flushSync();
+		const [a] = [...document.querySelectorAll<HTMLButtonElement>('button.interval')];
+		enter(a);
+		expect(tip()).toBeNull();
+		fits = new Set(); // renamed to a label its box cuts
+		list.ivs = [{ ...ivs[0], label: 'a much longer label than the box' }, ivs[1]];
+		flushSync();
+		expect(tip()!.querySelector('.hover-text')!.textContent?.trim()).toBe('a much longer label than the box');
+		fits = new Set(['a']); // and back to one that fits
+		list.ivs = [{ ...ivs[0], label: 'dark' }, ivs[1]];
+		flushSync();
+		expect(tip()).toBeNull();
+	});
+
+	it('is narrow, so that a long label takes two or three lines rather than one long one (W145)', () => {
+		const [, b] = lane(zoomed, ivs);
+		enter(b);
+		expect(tip()!.style.maxWidth).toMatch(/^min\(18rem, [\d.]+px\)$/);
 	});
 
 	it('is border-box, so its padding counts inside the viewport cap', () => {
@@ -895,7 +1051,12 @@ describe('TierLane intervals with no label', () => {
 		expect([commit.length, keeps, cancels]).toEqual([0, 1, 0]);
 	});
 
-	it('the label shown on hover is the word in brackets', () => {
+	it('the label shown on hover is the word in brackets (when its box cuts it, W145)', () => {
+		vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(60);
+		onTestFinished(() => {
+			vi.restoreAllMocks();
+		});
 		const [, g] = lane(view, ivs);
 		g.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
 		flushSync();

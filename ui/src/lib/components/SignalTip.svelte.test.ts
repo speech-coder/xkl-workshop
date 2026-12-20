@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import SignalTip from './SignalTip.svelte';
@@ -69,5 +72,25 @@ describe('the tip over the signal', () => {
 	it('writes the length in the unit it is told to', () => {
 		show({ durationUnit: 's' });
 		expect(itemLine()).toBe('dark,\u00a0length: 0.10 s');
+	});
+});
+
+describe('SignalTip width (W145)', () => {
+	const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'SignalTip.svelte'), 'utf8');
+	const rule = (sel: string) => {
+		const at = css.indexOf(`${sel} {`);
+		return at < 0 ? '' : css.slice(at, css.indexOf('}', at));
+	};
+	it('is narrow, and its lines wrap rather than run on, end in an ellipsis or lose their end', () => {
+		expect(rule('.tip')).toContain('max-width: min(18rem, 100vw)');
+		for (const r of [rule('.tip'), rule('.tip-line')]) {
+			expect(r).not.toContain('nowrap');
+			expect(r).not.toContain('ellipsis');
+			expect(r).not.toContain('line-clamp');
+		}
+	});
+
+	it('takes its own width wherever it stands, so that near the right edge it is measured whole and goes left of the pointer (review finding)', () => {
+		expect(rule('.tip')).toContain('width: max-content');
 	});
 });

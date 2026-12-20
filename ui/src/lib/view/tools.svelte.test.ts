@@ -20,6 +20,18 @@ vi.mock('$lib/api/client', async (orig) => ({
 	tiersFor: async () => ({ sets: [SET], skipped: [] })
 }));
 
+// the popup's player (audio/clip.ts), seen from outside: what it was asked to play, and its events to fire
+const clip = vi.hoisted(() => ({ plays: [] as { from: number; to: number; rate: number; ev: { onEnd?: (e?: string) => void; onWarn?: (m: string) => void } }[], stops: 0, disposed: 0 }));
+vi.mock('$lib/audio/clip', () => ({
+	createClipPlayer: () => ({
+		play: (_s: Float32Array, rate: number, from: number, to: number, ev = {}) => {
+			clip.plays.push({ from, to, rate, ev });
+			return () => {};
+		},
+		stop: () => clip.stops++,
+		dispose: () => clip.disposed++
+	})
+}));
 import { AppContext } from './app.svelte';
 import { ViewController } from './controller.svelte';
 
@@ -284,6 +296,288 @@ describe('the Insert tool (design 18)', () => {
 		view.requestEdit(1, 'r.annot.json:1:2');
 		expect(view.properties?.id).toBe('r.annot.json:1:2');
 		expect(view.editingId).toBeNull();
+	});
+
+	describe('names both sides of a new boundary (design 22)', () => {
+		const labels = () => liveIntervals(view.edits, 'r.annot.json', word).map((x) => x.text);
+		const cutAt = (s: number) => {
+			toLane(1);
+			view.selectTool('insert');
+			view.insertAtClick(s * rate);
+			// no flush: with no lane on the page to point at, the page would close the name as out of view (intervalNameUnshown)
+			return view.labelPopup!;
+		};
+
+		it('gives the popup the interval that ends at the boundary: the one that was cut, with its label and its start', () => {
+			const p = cutAt(2);
+			expect(p.left).toEqual({ id: 'r.annot.json:1:2', text: 'she', start: 1 * rate });
+			expect(p.target.leftId).toBe('r.annot.json:1:2');
+			expect(p.sample).toBe(2 * rate);
+		});
+
+		it('keeps both labels as ONE step with the cut: one Undo takes back the cut and both names', () => {
+			const p = cutAt(2);
+			view.commitPopup('mid', p.target, 'he');
+			expect(labels()).toEqual(['', 'he', 'mid']);
+			expect(view.edits.undone).toHaveLength(1);
+			view.undoLabel(false);
+			expect(labels()).toEqual(['', 'she']);
+			expect(view.dirty).toBe(false);
+		});
+
+		it('names the silence and the first word of an empty stretch at once', () => {
+			const p = cutAt(0.4);
+			expect(p.left?.text).toBe('');
+			view.commitPopup('she', p.target, '<sil>');
+			expect(labels()).toEqual(['<sil>', 'she', 'she']);
+			expect(view.edits.undone).toHaveLength(1);
+		});
+
+		it('leaves the left side as it is when the popup hands no label for it', () => {
+			const p = cutAt(2);
+			view.commitPopup('mid', p.target);
+			expect(labels()).toEqual(['', 'she', 'mid']);
+		});
+
+
+		it('has one card for a drag with Insert, which cuts at both ends', () => {
+			toLane(1);
+			view.selectTool('insert');
+			view.insertSpan(0.2 * rate, 0.7 * rate);
+			expect(view.labelPopup?.kind).toBe('interval');
+			expect(view.labelPopup?.left).toBeNull();
+			expect(view.labelPopup?.target.leftId).toBeNull();
+		});
+
+		describe('playing (step 2, W147)', () => {
+			beforeEach(() => {
+				clip.plays.length = 0;
+				clip.stops = 0;
+			});
+			const withSound = () => {
+				view.decoded = { samples: new Float32Array(10 * rate), sampleRate: rate, peak: 1 };
+			};
+
+			it('plays each side to the boundary, and across from the start of the left one to the end of the right one (Q2)', () => {
+				const p = cutAt(2);
+				expect(view.popupStretch(p.target, 'left')).toEqual([1 * rate, 2 * rate]);
+				expect(view.popupStretch(p.target, 'right')).toEqual([2 * rate, 10 * rate]);
+				expect(view.popupStretch(p.target, 'across')).toEqual([1 * rate, 10 * rate]);
+				withSound();
+				const stopElement = vi.fn();
+				view.waveform = { stop: stopElement } as never; // the waveform lane's own player stops: two sounds at once are neither
+				view.playPopup(p.target, 'left');
+				expect(stopElement).toHaveBeenCalledTimes(1);
+				view.waveform = null;
+				expect(clip.plays.map((x) => [x.from, x.to, x.rate])).toEqual([[1 * rate, 2 * rate, rate]]);
+				expect(view.popupPlaying).toBe('left');
+				view.playPopup(p.target, 'across');
+				expect(clip.plays[1]).toMatchObject({ from: 1 * rate, to: 10 * rate });
+				expect(view.popupPlaying).toBe('across');
+			});
+
+			it('stops with the same button, and is no longer playing when the sound ends', () => {
+				const p = cutAt(2);
+				withSound();
+				view.playPopup(p.target, 'right');
+				view.playPopup(p.target, 'right');
+				expect(clip.stops).toBe(1);
+				expect(view.popupPlaying).toBeNull();
+				expect(clip.plays).toHaveLength(1);
+				view.playPopup(p.target, 'right');
+				clip.plays[1].ev.onEnd!();
+				expect(view.popupPlaying).toBeNull();
+			});
+
+			it('is not stopped by the end of a play that another replaced', () => {
+				const p = cutAt(2);
+				withSound();
+				view.playPopup(p.target, 'left');
+				view.playPopup(p.target, 'right');
+				clip.plays[0].ev.onEnd!();
+				expect(view.popupPlaying).toBe('right');
+			});
+
+			it('says in the popup why the sound did not play, and that a stalled start did not move', () => {
+				const p = cutAt(2);
+				withSound();
+				vi.stubGlobal('fetch', () => Promise.resolve(new Response('', { status: 404 }))); // no shell: no hint
+				view.playPopup(p.target, 'left');
+				clip.plays[0].ev.onEnd!('Playing was blocked by the system. Press play again.');
+				expect(view.popupSound).toEqual({ text: 'Playing was blocked by the system. Press play again.', failed: true });
+				expect(view.popupPlaying).toBeNull();
+				view.playPopup(p.target, 'left');
+				expect(view.popupSound).toBeNull(); // a new play clears it
+				clip.plays[1].ev.onWarn!('The sound did not start: the audio output is not taking it.');
+				expect(view.popupSound).toEqual({ text: 'The sound did not start: the audio output is not taking it.', failed: true });
+				view.popupSoundReset('It is working, so it was left alone: press Play again.', true);
+				expect(view.popupSound).toEqual({ text: 'It is working, so it was left alone: press Play again.', failed: false });
+			});
+
+			it('gives up a start that did not move: the button is Play again, so the press after a Reset sound plays (review finding)', () => {
+				const p = cutAt(2);
+				withSound();
+				vi.stubGlobal('fetch', () => Promise.resolve(new Response('', { status: 404 })));
+				view.playPopup(p.target, 'across');
+				clip.plays[0].ev.onWarn!('The sound did not start: the audio output is not taking it.');
+				expect(view.popupPlaying).toBeNull();
+				expect(clip.stops).toBe(1);
+				view.playPopup(p.target, 'across');
+				expect(clip.plays).toHaveLength(2);
+				expect(view.popupPlaying).toBe('across');
+			});
+
+			it('says the recording is still loading when it has no samples yet, and plays nothing', () => {
+				const p = cutAt(2);
+				view.decoded = null;
+				view.playPopup(p.target, 'left');
+				expect(clip.plays).toHaveLength(0);
+				expect(view.popupSound?.text).toMatch(/still loading/);
+				expect(view.popupPlaying).toBeNull();
+				view.decodeError = 'Error: 500 fetching audio'; // a decode that failed is not tried again: no "still loading" (Copilot on #207)
+				view.playPopup(p.target, 'left');
+				expect(view.popupSound).toEqual({ text: 'The recording could not be read for playing (Error: 500 fetching audio).', failed: true });
+				expect(clip.plays).toHaveLength(0);
+			});
+
+			it('stops and forgets what it said when the popup goes', () => {
+				const p = cutAt(2);
+				withSound();
+				view.playPopup(p.target, 'left');
+				view.popupSound = { text: 'x', failed: true };
+				view.popupClosed();
+				expect(clip.stops).toBe(1);
+				expect(view.popupPlaying).toBeNull();
+				expect(view.popupSound).toBeNull();
+			});
+
+			it('closes its sound context when the view goes', () => {
+				const was = clip.disposed;
+				stop();
+				expect(clip.disposed).toBe(was + 1);
+				stop = $effect.root(() => {
+					view = new ViewController(new AppContext()); // afterEach stops a root again
+				});
+			});
+
+			it('has no left side to play without a left card', () => {
+				toLane(1);
+				view.selectTool('insert');
+				view.insertSpan(0.2 * rate, 0.7 * rate);
+				const t = view.labelPopup!.target;
+				expect(view.popupStretch(t, 'left')).toBeNull();
+				expect(view.popupStretch(t, 'across')).toBeNull();
+				withSound();
+				view.playPopup(t, 'across');
+				expect(clip.plays).toHaveLength(0);
+			});
+		});
+
+		describe('moving the boundary (step 3)', () => {
+			const ms = rate / 1000;
+
+			it('moves it 1 ms or 10 ms, and the popup, the spans, the cursor and the next play follow it', () => {
+				const p = cutAt(2);
+				expect(view.popupBoundary).toEqual({ sample: 2 * rate, earlier: true, later: true });
+				view.movePopupBoundary(p.target, -1);
+				expect(view.labelPopup?.sample).toBe(2 * rate - ms);
+				view.movePopupBoundary(p.target, 10);
+				expect(view.labelPopup?.sample).toBe(2 * rate + 9 * ms);
+				expect(view.labelPopup?.left?.start).toBe(1 * rate);
+				expect(view.popupBoundary?.sample).toBe(2 * rate + 9 * ms);
+				expect(view.cursorSample).toBe(2 * rate + 9 * ms);
+				expect(view.popupStretch(view.labelPopup!.target, 'left')).toEqual([1 * rate, 2 * rate + 9 * ms]);
+				expect(view.popupStretch(view.labelPopup!.target, 'right')).toEqual([2 * rate + 9 * ms, 10 * rate]);
+				expect(view.editingId).toBe(p.target.id); // still being named: the popup stays
+			});
+
+			it('keeps the place with both labels as ONE step with the cut, and one Undo takes all of it back', () => {
+				const p = cutAt(2);
+				view.movePopupBoundary(p.target, 10);
+				view.movePopupBoundary(p.target, 10);
+				expect(view.edits.undone).toHaveLength(1);
+				view.commitPopup('mid', p.target, 'he');
+				const ivs = liveIntervals(view.edits, 'r.annot.json', word);
+				expect(ivs.map((x) => x.text)).toEqual(['', 'he', 'mid']);
+				expect(Math.round(ivs[2].t0 * rate)).toBe(2 * rate + 20 * ms);
+				expect(view.edits.undone).toHaveLength(1);
+				view.undoLabel(false);
+				expect(liveIntervals(view.edits, 'r.annot.json', word).map((x) => x.text)).toEqual(['', 'she']);
+				expect(view.dirty).toBe(false);
+			});
+
+			it('is dropped with the cut by Escape', () => {
+				const p = cutAt(2);
+				view.movePopupBoundary(p.target, -10);
+				view.cancelIntervalName();
+				expect(liveIntervals(view.edits, 'r.annot.json', word).map((x) => x.text)).toEqual(['', 'she']);
+				expect(view.dirty).toBe(false);
+				expect(view.edits.undone).toHaveLength(0);
+			});
+
+			it('stops at its neighbour, as a drag does, and says it can go no further that way', () => {
+				const p = cutAt(1.004);
+				for (let k = 0; k < 3; k++) view.movePopupBoundary(p.target, -10);
+				const at = view.labelPopup!.sample;
+				expect(at).toBeGreaterThan(1 * rate);
+				expect(at).toBeLessThan(1 * rate + 4 * ms);
+				expect(view.popupBoundary).toMatchObject({ earlier: false, later: true });
+				const was = view.edits;
+				view.movePopupBoundary(p.target, -1);
+				expect(view.edits).toBe(was);
+				view.movePopupBoundary(p.target, 1);
+				expect(view.labelPopup!.sample).toBe(at + ms);
+			});
+
+			it('stops what is playing, which is of the old place', () => {
+				clip.stops = 0;
+				const p = cutAt(2);
+				view.decoded = { samples: new Float32Array(10 * rate), sampleRate: rate, peak: 1 };
+				view.playPopup(p.target, 'left');
+				view.movePopupBoundary(p.target, 1);
+				expect(clip.stops).toBe(1);
+				expect(view.popupPlaying).toBeNull();
+			});
+
+			it('moves nothing with one card, once the name is kept, or for a name that is not of a fresh cut', () => {
+				toLane(1);
+				view.selectTool('insert');
+				view.insertSpan(0.2 * rate, 0.7 * rate);
+				expect(view.popupBoundary).toBeNull();
+				let was = view.edits;
+				view.movePopupBoundary(view.labelPopup!.target, 1);
+				expect(view.edits).toBe(was);
+				view.cancelIntervalName();
+				const p = cutAt(2);
+				view.commitPopup('mid', p.target);
+				expect(view.popupBoundary).toBeNull();
+				was = view.edits;
+				view.movePopupBoundary(p.target, 1); // a popup that a blur ended late hands back its target: it is too late to move
+				expect(view.edits).toBe(was);
+				const q = cutAt(5);
+				view.justAdded = null;
+				expect(view.popupBoundary).toBeNull();
+				was = view.edits;
+				view.movePopupBoundary(q.target, 1);
+				expect(view.edits).toBe(was);
+			});
+
+			it('counts each insertion, so that a new one is a new popup even with the number of one that was dropped', () => {
+				const n = view.popupSerial;
+				const p = cutAt(2);
+				view.cancelIntervalName();
+				const q = cutAt(2);
+				expect(q.target.id).toBe(p.target.id);
+				expect(view.popupSerial).toBe(n + 2);
+			});
+		});
+
+		it('has one card for a name that is not of a fresh cut', () => {
+			cutAt(2);
+			view.justAdded = null; // as when the name is asked for again, of what is already there
+			expect(view.labelPopup?.kind).toBe('interval');
+			expect(view.labelPopup?.left).toBeNull();
+		});
 	});
 
 	it('More… in the popup keeps the label typed and opens the Properties dialog on what was just made', () => {

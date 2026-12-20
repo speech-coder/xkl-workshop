@@ -2097,3 +2097,178 @@ passing note, a failed one stays in red (and is logged in full). Choices:
   dialog a good reset after a stall lets the stalled take go, since a stall is a warning and Play stayed disabled. Declined: telling
   apart two failures with the same text while a reset runs. The same text is the same failure, of the sound server the reset is
   restarting, and the reset's answer ("press Play again", or why not) is the answer to both.
+
+**Play in the Source dialog, before opening (W144, extends W122).** Asked for 2026-12-21: a recording should be heard before it is
+opened. The dialog's foot has **Play** just left of Cancel; it is off until a recording is chosen in the list (a click on a row, or
+the open one, which the dialog starts on), and turns into **Stop** while it plays (**Loading…** while the bytes come). It plays the
+chosen recording from its start until it ends or Stop. Choosing another row, opening one, Cancel, Escape or the dialog going away
+stops it; a recording that finishes loading after a stop is not played. Choices:
+
+- **Fetched whole and played from a blob** (`playBlob`, as the recording dialog plays a take), in a browser as in the desktop shell:
+  the shell cannot hand an element a URL of its own scheme (W51), and one way for both is fewer to keep right. A long recording is
+  fetched whole before it starts; the corpus's are seconds long.
+- **A click chooses, it does not play.** A sound starting on every click while one looks down the list would be loud; Play is one
+  more click, and Enter or a double click still opens.
+- **Failures say why** in the dialog, as the lanes do: not loaded (`describeLoadError`), blocked by the system, or failed or stalled,
+  with the shell's WSLg hint and **Reset sound** (W140, W143); a good reset frees a stalled play, so Play can be pressed again.
+- The component takes the URL as a prop (`previewUrl`, the API's `audioUrl` from `ViewCard`; W17): with none, there is no Play.
+- **Independent review**, all accepted: a Stop while the bytes came let the download run on (it is aborted now, and the abort is not
+  a failure); another folder left the old recording playing with nothing in the list to show it (it stops when the list no longer has
+  it); a stall warning stayed after the recording played to its end (taken back); a closed and reopened dialog showed what was said the
+  last time (cleared on opening); and a failure's cause reached no console (logged, as the recording dialog does).
+- **Not verified in the window:** that a corpus recording plays from the dialog in the desktop shell (the blob path is the one the
+  lanes and the recording dialog already use there).
+
+**The hover labels: a lane's only when its label is cut, and both narrower (W145, amends W121 and W137).** Asked for 2026-12-21:
+the label over a lane covered the cursor and the place being edited, and hid the instant one was editing; and the labels were too
+wide. Two changes:
+
+- **A lane's hover label shows only for a label its box cuts** (wider than its interval, so not all of it can be read in the lane),
+  on hover as on keyboard focus. A label that can be read where it is gets nothing over it. Measured, not reckoned from the text: the
+  interval's button is wider inside than out (`scrollWidth > clientWidth`, with a pixel of slack). The length (W121) then shows with a
+  cut label only; it is always in the tip over the signal (W137) while the lane is chosen.
+- **Both labels are narrower and wrap**: the lane's is at most 18rem (and never wider than the lane's track), the tip over the signal
+  at most 18rem with each line wrapping to three at most, instead of one long line or an ellipsis. A long label takes two or three
+  lines.
+- The window check (`desktop/check.sh`) hovers a label that fits (no label) and the same one squeezed to 6 px (its label, whole);
+  its pattern for the label's text had not followed W137's `label, length: …` and now does. 147 checks passed in the window.
+- **Independent review**, six accepted: a label cut by the lane's right edge (its box runs on past the lane, so the box does not cut
+  it) counts as cut; both labels take their own width (`width: max-content`) before they are measured and placed, so near the window's
+  right edge the tip goes left of the pointer rather than being squeezed into a column; the pointer on a label that fits no longer hides
+  the focused one's label when that is cut; a label renamed, or an interval moved, under a still pointer or focus is measured again;
+  the tip's lines are not clamped, so a long label does not lose its length; and the window check makes sure its first label fits
+  before it calls the missing hover label a success, and puts back only the width it changed. **Declined:** that a label of two or
+  three lines can be taller than its lane and spill over the lanes beside it. W121 kept it inside its lane on one line; narrow and
+  wrapped is what was asked for here, and the lane under it stays readable at the label's sides.
+- **Copilot on #205.** Accepted: the effect that drops the label when the view moves called `refreshLabel()` tracked, and that read
+  `hover` after writing it, so zooming or scrolling with a cut label under the keyboard focus looped until Svelte stopped it
+  (`effect_update_depth_exceeded`, reproduced by a test before the fix). `showLabel` now says whether it showed one, and
+  `refreshLabel` runs untracked wherever it is called from.
+
+**Insert names both sides of the new boundary (W146, design 22 step 1).** 2026-12-22, decided on `docs/design/22-boundary-popup.md`
+(Q1, Q3 and Q4 as recommended; Q2 changed, for step 2: Play across plays from the start of the left interval to the end of the right
+one, not a fixed span either side). A click with Insert that cuts an interval in two opens the label popup with **two cards**, laid
+out as the intervals are in the lane: "Ends here" on the left, with the cut interval's label, and "Starts here" on the right, empty,
+with the boundary's time between them on a spine and each card saying where its interval runs ("312–2252 ms · 1.94 s", the length
+as the hover label writes it). Choices:
+
+- **The focus starts on the first empty card, left first**, so the first boundary of an empty lane names the silence, then Tab
+  takes you to the word. Tab in the left field goes to the right one and Shift+Tab back; past them Tab is the browser's, to the
+  buttons. A press on a card away from its field gives that side the focus. The focused card is drawn in the lane-focus colour.
+- **One step with the cut.** Enter or OK keeps both labels as part of the insertion's own step (`joinSteps`, as W118 did for one
+  label): one Undo takes back the cut and both names. A side whose label was not changed is not touched (the page is handed no label
+  for it). More… keeps both and opens Properties on the right-hand interval. Escape drops the cut, whatever was typed.
+- **A bad label is refused on its own card**, which gets the focus; leaving the popup keeps each side that is good and leaves a bad
+  or emptied one as it was (making a stretch unlabeled takes Enter, as before).
+- **One card stays for** a landmark, a drag with Insert (two cuts; Q3), and any name that is not of a fresh cut.
+- **`input.label-field` is still the field of what was inserted** (the right card's, when there are two); the left card's is
+  `input.left-field`, so the window's self-check, which finds the popup's field by that class, works as it did. It now also checks
+  the two cards' layout in the window, and names both sides and undoes them in one step.
+- **About 36rem wide**, and the cards stack under 34rem of window. Steps 2 to 4 (play each side and across, move the boundary from
+  the popup, light the side in the lane and over the signal) follow; then Q1, the same popup for an existing boundary.
+- **Review.** One finding, fixed: the left card's label was compared untrimmed with what was typed, so an untouched label read with
+  a space at an end (Praat files have them) was rewritten, trimmed, by Enter or by leaving the popup.
+- **Checked in the real window** (`desktop/check.sh`): two new checks, the two cards' layout and naming both sides with one Undo,
+  pass, and with #205 merged in all 149 pass.
+
+**The boundary popup plays each side, and both (W147, design 22 step 2).** 2026-12-22. Each card of the two-card popup (W146) has
+**Play**, which plays its interval: the left one from its start to the boundary, the right one from the boundary to its end; **Play
+across**, at the foot, plays from the start of the left interval to the end of the right one (Q2 as decided). The one playing reads
+**Stop**. `Alt+P` plays the focused side and `Alt+A` both, by the key and not the character; plain keys still type. Choices:
+
+- **Web Audio, not the waveform lane's player** (the owner chose it when asked). The lane's audio element stops at the end of a region
+  on its `timeupdate`, which WebKit fires about every 250 ms, so a side would run on into the next word, which is the very thing being
+  listened for. `audio/clip.ts` cuts the stretch from the decoded samples (the same ones the waveform is drawn from, at the canonical
+  rate) into an `AudioBuffer`, so it ends on the sample. `p` and the rest keep the element for now.
+- **A 5 ms fade at each end** (a quarter of a stretch shorter than 20 ms), so a cut in the middle of a wave does not click (Q4: no
+  snapping to a zero crossing).
+- **The same failures as the element's, said in the popup.** A context that refuses to start says why (`describePlayError`); one whose
+  time has not moved 1.5 s after it started is a stall (`STALL_MESSAGE`), and the play is given up, so the button is Play again for
+  the press after a Reset sound. A message the sound server may be behind gets the shell's WSLg hint and **Reset sound** (W140, W143).
+  After a failure or a stall the next play makes a new context, as W142 rebuilds the element.
+- **WebKit starts Web Audio only after a real gesture.** In the desktop window a context made without one stays suspended and its
+  `resume()` never answers (the window check measured it; MiniBrowser does the same with its default policy, and plays at once with
+  `--autoplay-policy=allow`). The shell cannot change that: WebKit's website policies are fixed when the web view is made, and Wails
+  makes it. A click on Play and `Alt+P` are gestures, so a person is not affected; a resume that has not answered in 1.5 s ends the play
+  with "The sound did not start: the system did not let it play. Press Play again.", which a hung sound server may also cause, so the
+  WSLg hint follows it. The window check's clicks are not gestures: it checks that path, and that sound really comes out is checked by
+  hand.
+- **Between plays the context is suspended**, so it holds no stream open on the sound server (under WSLg, what hangs), and it is closed
+  when the view goes.
+- **What it plays is read from the lane when Play is pressed**, so a boundary moved from the popup (step 3) plays from where it is.
+- **One sound at a time.** A play from the popup stops the waveform lane's player and whatever the popup was playing; the popup's
+  sound stops when it closes, however it closes. Nothing else can start a sound while it is open: a click anywhere outside it (another
+  view, a play button) closes it first.
+- **Review.** Accepted: a throw while starting after a late resume was lost, and left Stop on; a resume that answered after 1.5 s was
+  called a stall although it then played; the context was never closed and stayed running between plays; after a stall the button
+  stayed on Stop, so the press after a Reset sound only stopped. Declined: stopping the popup's sound wherever the lane's player starts,
+  since nothing can start it while the popup is open (above).
+- **Copilot on #207.** Both accepted: a play that ended while its context was resuming (stopped, the popup closed, or not in time)
+  left the context running once the resume answered, holding the sound server's stream; it is now suspended again, unless a newer play
+  has it. And a recording whose decoding failed was said to be "still loading" for ever (a failed decode is not tried again until the
+  recording changes); the popup now says it could not be read, with the reason.
+
+**The new boundary moves from the popup (W148, design 22 step 3).** 2026-12-22. The spine between the two cards of the boundary popup
+(W146) has **‹** and **›** under the boundary's time; each moves the boundary 1 ms earlier or later, 10 ms with Shift. `Alt+,` and
+`Alt+.` do the same from either field (with Shift, 10 ms), by the key and not the character, so a plain comma or full stop is still
+typed. The lane, the two spans, the time on the spine, the cursor and the next Play follow it. Choices:
+
+- **A drag's limits.** It stops where a drag of that boundary would: at its neighbours (W58) and at a landmark it would strand (W79),
+  which are the `lo` and `hi` the lane already gives each boundary. A way it cannot go is a dimmed button, and the key that way does
+  nothing; nothing is said, as for a drag. Dimmed with `aria-disabled`, not `disabled`, so a press on it still leaves the keyboard in the
+  field.
+- **This lane alone.** What was just cut is this lane's (W78), so no boundary of another lane at the same instant goes with it.
+- **Part of the insertion's one step.** A move is folded into the cut's own step, as the names are (W146): Enter or OK keeps the labels
+  and the place, Escape or Cancel drops the cut with every move, and one Undo takes all of it back. Only the boundary of a cut that is
+  still being named moves: once the popup is gone (a late blur hands back its target), nothing does.
+- **What is playing stops** on a move, since it is of the old place; the next Play is of the new one.
+- **The popup is the same one as the boundary moves.** It was keyed by its lane and its place, so a move would have made it again and
+  lost what was typed; it is keyed by what it names and by a count of insertions (`popupSerial`), so that an insertion with the number a
+  dropped one had is still a new popup.
+- **Checked:** the controller's moves, limits, one step, Escape and the count, and the popup's buttons and keys, each test watched failing
+  against an injected defect (12); the window check moves the boundary with ›, `Alt+.` and Shift+‹ and finds the same popup, with what
+  was typed and the keyboard in the field.
+
+**The two-card boundary popup has no More… (W149).** 2026-12-24. Asked for by the owner after using step 3: More… kept both labels,
+closed the popup and opened Properties on the right-hand interval, and Cancel there left the popup gone. Offered the choice (remove it,
+or have Cancel in Properties return to the popup), the owner chose to remove it. The popup plays each side and moves the boundary itself
+(W147, W148); what Properties adds (typing exact times, snapping to a parent lane) is a double or right click away once the boundary is
+kept. The one-card popup (a landmark, an Insert drag) keeps its More…. `popupMore` no longer takes a left label. The window check's
+two-card probe now also asks that there is no More….
+
+**A boundary that was there opens in the two-card popup, in Edit and in View (W150, design 22 Q1).** 2026-12-24. Asked for by the
+owner: a double or right click on a boundary opened Properties on the interval that starts there; it now opens the two intervals either
+side of it in the same two-card popup as a boundary just inserted (W146–W148). A double or right click inside an interval still opens
+Properties (or, from View, enters Edit for it, as before). The gesture was the owner's choice when asked: double or right click, not a
+single one, so a press on a handle stays a drag. Choices:
+
+- **In Edit** both labels can be changed, each side and both played, and the boundary moved with ‹ › and `Alt+,` `Alt+.`, as for a new
+  one. Enter or OK keeps it all as **one step** from how it was when the popup opened; Escape or Cancel puts it back as it was, moves
+  included; leaving the popup keeps what is good, as before. A boundary moved there and back is no step.
+- **It moves as a drag of it does:** with the boundaries of other lanes at the same instant (W59), within the room they all have
+  (`roomOf`); a boundary just cut still moves alone (W78, W148).
+- **In View it only plays:** the labels are shown as text (an empty one as "no label"), with Play on each card, Play across and
+  Close; a click on a card chooses the side `Alt+P` plays, `Alt+A` plays across, and Escape, Enter, Close or leaving it close it. View
+  stays View and nothing is changed.
+- **Where a boundary is, in a lane with no handles:** in View no lane has handles, so a double or right click within 4 px of an edge of a
+  label's box is on the boundary there (an edge cut off by the view is not one, and the lane's own ends divide nothing, so the label is
+  opened instead). A handle, where there is one, takes the click first. Only a click inside the box counts, so an event with no place is
+  on the label.
+- **While it is open in Edit, the page waits:** nothing else can change (the checks that gate a change, a replace and a delete say no),
+  an autosave waits, and the page's keys pressed inside the popup (Ctrl+S, Ctrl+Z on one of its buttons) are the popup's, not the page's,
+  so nothing is saved or undone under the step it is making. It closes if its boundary goes or the mode changes under it, keeping what it
+  moved as one step.
+- **Checked:** the controller (opening, one step, Escape, keeping a move, a late blur, the page held, View), the popup's read-only mode,
+  and the lane's edge hit, each watched failing against an injected defect (18); the window check opens a boundary by a double click on its
+  handle, moves it and puts it back with Escape, renames by a right click with one Undo, and opens one in View by a right click at a
+  label's edge, read only.
+- **Review.** All six accepted: a label read with a space at an end was rewritten (trimmed) by only opening and closing the popup, so
+  the label is now compared trimmed, as the left card's already was; a late blur or Escape of a popup that had gone could close, or put
+  back, the next one opened on the same boundary, so each opening is numbered and only the open one answers; a save started while it was
+  open left its moves as separate steps, so a save keeps it first; a click refused because something else is open said nothing, and now
+  says why; a label narrower than 12 px had no middle and so could not be opened at all, so such a box is the label's wherever it is
+  clicked (zoom in for its boundaries); and edits replaced under it (another recording) had the old history grafted on when it closed, so
+  it folds or puts back only edits that came from the ones it opened on. Each fix was watched failing its test with the fix taken out (8).
+- **The window check's waits say what was on the page when they time out** (the dialogs open, the popup, the focus, the search bar): two
+  runs of it failed at a Ctrl+F whose search bar did not come within 3 s, at different places and before anything of this was reached,
+  and three runs after passed; it was not caught again, so the next time it happens says why.

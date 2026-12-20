@@ -92,18 +92,17 @@ describe('the Select tool (design 18): the properties of a label', () => {
 		expect(s.endRoom).toEqual({ lo: 1 * RATE + 1, hi: 10 * RATE - 1 });
 	});
 
-	it('a boundary opens the interval that starts there; the last one, the interval that ends there; from View mode too, in any tool', () => {
-		view.setEditMode(false);
-		view.openBoundary(lane(), 1 * RATE);
-		flushSync();
-		expect(view.editMode).toBe(true);
-		expect(view.properties!.subject).toMatchObject({ label: 'she', begin: 1 * RATE, end: 4 * RATE });
-		view.closeProperties();
-		view.openBoundary(lane(), 10 * RATE);
-		expect(view.properties!.subject).toMatchObject({ label: 'ka' });
-		view.closeProperties();
-		view.openBoundary(lane(), 5 * RATE + 3); // not a boundary: nothing opens
+	it('a boundary opens the two intervals either side of it in the two-card popup (W150), not Properties; the lane\'s edge and a place that is no boundary are not taken', () => {
+		adjust();
+		expect(view.openBoundary(lane(), 4 * RATE)).toBe(true);
 		expect(view.properties).toBeNull();
+		expect(view.labelPopup).toMatchObject({ fresh: false, readOnly: false, text: 'ka', left: { text: 'she', start: 1 * RATE }, sample: 4 * RATE });
+		expect(view.labelPopup?.target.pair).toBe(true);
+		view.cancelPopup(view.labelPopup!.target);
+		expect(view.labelPopup).toBeNull();
+		expect(view.openBoundary(lane(), 10 * RATE)).toBe(false); // the end of the recording divides nothing: the label opens instead
+		expect(view.openBoundary(lane(), 5 * RATE + 3)).toBe(false);
+		expect(view.pairPopup).toBeNull();
 	});
 
 	it('has no boundary to move at the start of the lane or the end of the recording: the edge cuts instead, inside the interval', () => {
@@ -721,5 +720,193 @@ describe('z zooms to what is selected (design 18, T7)', () => {
 		const before = view.timeline;
 		key('z', { ctrlKey: true });
 		expect(view.timeline).toBe(before);
+	});
+});
+
+describe('a boundary that was there, in the two-card popup (W150, design 22 Q1)', () => {
+	const syl = () => view.labelTiers.find((t) => t.name === 'syl')!;
+	const sylAt4 = () => syl().boundaries.some((b) => b.sample === 4 * RATE);
+	const open = () => {
+		view.openBoundary(lane(), 4 * RATE); // no flush: with no lane on the page to point at, the page would close it as out of view
+		return view.labelPopup!.target;
+	};
+
+	it('changes both labels and the place as ONE step, and the boundaries at the same instant go with it, as a drag takes them', () => {
+		adjust();
+		// the fixture has no rules, so no lanes are linked: the link of a schema's rules, as linksOf would give it
+		view.linksFor = (item: number, bound: number) => (item === 1 && bound === 2 ? [{ item: 3, bound: 2, sample: 4 * RATE, lo: 1 * RATE + 1, hi: 10 * RATE - 1 }] : []);
+		const t = open();
+		expect(view.popupBoundary).toMatchObject({ sample: 4 * RATE, earlier: true, later: true });
+		view.movePopupBoundary(t, 10);
+		view.movePopupBoundary(t, 10);
+		expect(view.labelPopup?.sample).toBe(4 * RATE + 320);
+		expect(sylAt4()).toBe(false);
+		expect(syl().boundaries.some((b) => b.sample === 4 * RATE + 320)).toBe(true);
+		const steps = view.edits.undone.length;
+		view.commitPopup('ko', t, 'sha');
+		expect(view.labelPopup).toBeNull();
+		expect(live()).toEqual([[0, 1, ''], [1, 4.02, 'sha'], [4.02, 10, 'ko']]);
+		expect(view.edits.undone).toHaveLength(steps - 2 + 1); // the two moves and both labels are one step
+		view.undoLabel(false);
+		expect(live()).toEqual([[0, 1, ''], [1, 4, 'she'], [4, 10, 'ka']]);
+		expect(sylAt4()).toBe(true);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('is as it was after Escape, whatever was moved', () => {
+		adjust();
+		const t = open();
+		view.movePopupBoundary(t, -10);
+		view.cancelPopup(t);
+		expect(live()).toEqual([[0, 1, ''], [1, 4, 'she'], [4, 10, 'ka']]);
+		expect(view.edits.undone).toHaveLength(0);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('keeps a move when left with no label changed, as one step; moved there and back is no step', () => {
+		adjust();
+		let t = open();
+		view.movePopupBoundary(t, 1);
+		view.movePopupBoundary(t, -1);
+		view.keepPopup(t);
+		expect(view.edits.undone).toHaveLength(0);
+		t = open();
+		view.movePopupBoundary(t, 1);
+		view.movePopupBoundary(t, 1);
+		view.keepPopup(t);
+		expect(view.edits.undone).toHaveLength(1);
+		expect(live()[1][1]).toBe(4.002);
+	});
+
+	it('changes nothing for a label left as it was, and nothing when a late blur of a popup that has gone hands back its target', () => {
+		adjust();
+		const t = open();
+		view.commitPopup('ka', t, undefined);
+		expect(view.edits.undone).toHaveLength(0);
+		view.commitPopup('zz', t, 'yy');
+		view.movePopupBoundary(t, 1);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('holds the page while it is open in Edit: nothing else changes, and the page\'s keys from inside it are not the page\'s', () => {
+		adjust();
+		const t = open();
+		expect(view.canChangeNow()).toBe(false);
+		view.movePopupBoundary(t, 10);
+		const inside = document.createElement('div');
+		inside.className = 'label-popup';
+		const button = document.createElement('button');
+		inside.append(button);
+		document.body.append(inside);
+		const e = new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true });
+		button.dispatchEvent(e);
+		view.onKeydown(Object.defineProperty(e, 'target', { value: button }) as KeyboardEvent);
+		expect(view.labelPopup).not.toBeNull();
+		expect(live()[1][1]).toBe(4.01); // Ctrl+Z from the popup did not undo the move under it
+		inside.remove();
+		view.keepPopup(t);
+		expect(view.canChangeNow()).toBe(true);
+	});
+
+	it('in View, only plays: the labels as they are, no move, nothing changed, and View stays View', () => {
+		view.setEditMode(false);
+		flushSync();
+		const t = open();
+		expect(view.editMode).toBe(false);
+		expect(view.labelPopup).toMatchObject({ readOnly: true, text: 'ka', left: { text: 'she' } });
+		expect(view.popupBoundary).toBeNull();
+		expect(view.popupStretch(t, 'across')).toEqual([1 * RATE, 10 * RATE]);
+		view.movePopupBoundary(t, 10);
+		view.commitPopup('zz', t, 'yy');
+		expect(view.labelPopup).toBeNull();
+		expect(view.dirty).toBe(false);
+		expect(live()).toEqual([[0, 1, ''], [1, 4, 'she'], [4, 10, 'ka']]);
+	});
+
+	it('closes when the mode changes under it, keeping what it moved as one step', () => {
+		adjust();
+		const t = open();
+		view.movePopupBoundary(t, 10);
+		view.pairPopup = { ...view.pairPopup!, readOnly: true }; // as if the mode had changed under it (the page's own switch asks first)
+		expect(view.labelPopup).toBeNull(); // read before a flush: with no lane on the page, the flush would close it for that reason too
+		view.pairPopup = { ...view.pairPopup!, readOnly: false };
+		view.setEditMode(false);
+		expect(view.labelPopup).toBeNull();
+		flushSync();
+		expect(view.pairPopup).toBeNull();
+	});
+
+	it('is not closed by a late blur or Escape of a popup on the same boundary that has gone (review)', () => {
+		adjust();
+		const old = open();
+		view.keepPopup(old);
+		const now = open();
+		view.movePopupBoundary(now, 1);
+		view.cancelPopup(old);
+		view.keepPopup(old);
+		view.commitPopup('zz', old, 'yy');
+		expect(view.pairPopup?.serial).toBe(now.serial);
+		view.movePopupBoundary(old, 1); // nor moved by it
+		expect(view.labelPopup?.sample).toBe(4 * RATE + 16);
+		view.cancelPopup(now);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('changes no label for one only told again with its ends trimmed (a label read with a space at an end)', () => {
+		adjust();
+		const t = open();
+		view.commitPopup(' ka ', t, undefined);
+		expect(view.edits.undone).toHaveLength(0);
+		expect(view.dirty).toBe(false);
+	});
+
+	it('says why it does not open while something else is open, and opens nothing', () => {
+		adjust();
+		open();
+		view.saveNote = null;
+		const first = view.pairPopup;
+		expect(view.openBoundary(lane(), 1 * RATE)).toBe(true);
+		expect(view.pairPopup).toBe(first);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^Not opened: finish what is open first/); // (set to null above, so narrowed)
+	});
+
+	it('leaves edits that were replaced under it as they are: it neither folds them nor puts its own back (review)', () => {
+		adjust();
+		const t = open();
+		view.movePopupBoundary(t, 10);
+		view.edits = { current: {}, undone: [], redone: [] }; // as another recording's would be
+		view.keepPopup(t);
+		expect(view.edits.undone).toHaveLength(0); // the old history is not grafted on
+		expect(view.dirty).toBe(false);
+		// opened on edits that have a step, and those replaced: Escape does not bring the old ones back
+		const u = open();
+		view.movePopupBoundary(u, 10);
+		view.keepPopup(u);
+		expect(view.edits.undone).toHaveLength(1);
+		view.openBoundary(lane(), 1 * RATE); // the one at 4 s has moved
+		const w = view.labelPopup!.target;
+		view.edits = { current: {}, undone: [], redone: [] };
+		view.cancelPopup(w);
+		expect(view.dirty).toBe(false);
+		expect(view.edits.undone).toHaveLength(0);
+	});
+
+	it('is kept, as one step, when a save starts while it is open', () => {
+		adjust();
+		const t = open();
+		view.movePopupBoundary(t, 10);
+		view.movePopupBoundary(t, 10);
+		void view.saveEdits();
+		expect(view.pairPopup).toBeNull();
+		expect(view.edits.undone.length).toBeLessThanOrEqual(1);
+		expect(live()[1][1]).toBe(4.02);
+	});
+
+	it('counts each opening, so that a boundary opened again is a new popup', () => {
+		adjust();
+		const n = view.popupSerial;
+		view.cancelPopup(open());
+		open();
+		expect(view.popupSerial).toBe(n + 2);
 	});
 });

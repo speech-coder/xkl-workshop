@@ -1,5 +1,6 @@
 import { sayWithHint } from '../audio/hint';
 import { mayBeTheSoundServer } from '../audio/playerror';
+import { createClipPlayer } from '../audio/clip';
 import { SvelteSet } from 'svelte/reactivity';
 import { pinsOf } from './pins';
 import { untrack } from 'svelte';
@@ -9,6 +10,7 @@ import { amplitudeText, energyText, f0Text, gramText, signalTrackFrom, type Gram
 import type { AppContext, CardLike } from './app.svelte';
 import type WaveformLane from '$lib/components/WaveformLane.svelte';
 import type { Boundary } from '$lib/components/TierLane.svelte';
+import { nudgeSample } from '$lib/tiers/bounds';
 import { linksOf, roomOf, type LaneBounds, type Link } from '$lib/tiers/links';
 import { checkContain, parentOf, unreadableRules, type CLane, type Violation } from '$lib/tiers/contain';
 import { insertProblem, landmarkRoom, lastSampleInside } from '$lib/tiers/landmarks';
@@ -66,7 +68,19 @@ import { analyze, ApiError, audioUrl, sliceWindowFits, spectralSlice, ConflictEr
 		index: number;
 		bound: number | null;
 		fresh: boolean;
+		/**
+		 * The interval that ends at the new boundary, when the popup names both sides of it (design 22): a click with Insert that cut
+		 * one interval in two. Null for a landmark, for a drag with Insert (one card), and for a name that is not of a fresh cut.
+		 */
+		leftId?: string | null;
+		/** A boundary that was already there, opened by a double or right click (W150): `pairPopup` holds what it needs. */
+		pair?: boolean;
+		/** Which opening of it (`popupSerial`): a late blur of one that has gone is not the one open now. */
+		serial?: number;
 	};
+
+	/** What a Play of the boundary popup plays (design 22): the side that ends at the boundary, the one that starts there, or both. */
+	export type PopupSide = 'left' | 'right' | 'across';
 
 	export type LaneSubmit = { name: string; kind: 'interval' | 'point'; before: string; role?: string; modifies?: string; relations?: Relations; inSchema?: boolean };
 
@@ -449,13 +463,88 @@ export class ViewController implements CardLike {
 	};
 
 	/**
-	 * A double click or a right click on a boundary: the interval that starts there, in Properties, as a click inside it would. The last
-	 * boundary of a lane starts nothing, and is the end of the interval before it.
+	 * A double click or a right click on a boundary (W150): the two intervals either side of it, in the two-card popup, as for a boundary
+	 * just inserted (design 22, Q1). In Edit both labels and the place can be changed; in View it only plays. True when it was a boundary
+	 * (taken, even if it could not open now); false for the edge of the lane, which divides nothing (the label is opened instead).
 	 */
-	openBoundary = (tier: (ViewController['labelTiers'])[number], sample: number) => {
+	openBoundary = (tier: (ViewController['labelTiers'])[number], sample: number): boolean => {
+		const bd = tier.boundaries.find((b) => b.sample === sample);
 		const all = [...tier.intervals, ...tier.empties];
-		const iv = all.find((x) => x.start_sample === sample) ?? all.find((x) => x.end_sample === sample);
-		if (iv) this.labelIntervalByMouse(tier, iv);
+		const left = bd && all.find((x) => x.endBound === bd.bound);
+		const right = bd && all.find((x) => x.startBound === bd.bound);
+		if (!bd || !left || !right) return false;
+		const readOnly = !this.editMode;
+		if (!readOnly) {
+			if (this.refuseRun('open its boundary')) return true;
+			if (this.saving || !this.canChangeNow()) {
+				this.saveNote = { text: this.saving ? 'Not opened: a save is under way. Open it again in a moment.' : 'Not opened: finish what is open first (a label being named, or a question).', failed: false };
+				return true;
+			}
+			this.editLaneRaw = tier.item;
+			this.saveNote = null;
+		} else this.lookAt(tier.name, tier.item);
+		this.selectedRef = { item: tier.item, id: right.id };
+		this.selectedPoint = null;
+		this.editingPoint = false;
+		this.intervalEnd = { start: right.start_sample, end: right.end_sample };
+		this.popupSerial++;
+		this.pairPopup = { item: tier.item, bound: bd.bound, leftId: left.id, rightId: right.id, before: this.edits, readOnly, serial: this.popupSerial };
+		return true;
+	};
+
+	/**
+	 * A boundary that was already there, in the two-card popup (W150). `before` is the edits when it opened: what the popup does (both
+	 * labels, the moves) is ONE step from there when it is kept, and Escape goes back to it. In View (`readOnly`) it only plays.
+	 */
+	pairPopup = $state<{ item: number; bound: number; leftId: string; rightId: string; before: Edits; readOnly: boolean; serial: number } | null>(null);
+
+	/** Whether `t` is the popup on a boundary that is open now, and not one that has gone (whose blur can come late). */
+	private isOpenPair = (t: PopupTarget) => {
+		const p = this.pairPopup;
+		return p !== null && t.pair === true && p.rightId === t.id && p.bound === t.bound && p.serial === t.serial;
+	};
+
+	/** The popup on a boundary that was there closes: kept (what it changed is one step) or dropped (the edits as they were). */
+	private endPair = (keep: boolean) => {
+		const p = this.pairPopup;
+		if (!p) return;
+		this.pairPopup = null;
+		// only on the edits it made: ones replaced under it (another recording, a reload) are not its to fold or put back
+		const its = this.edits.current === p.before.current || this.edits.undone.includes(p.before.current);
+		if (p.readOnly || this.saving || !its) return;
+		// moved and moved back is no step
+		const same = JSON.stringify(this.edits.current) === JSON.stringify(p.before.current);
+		this.edits = keep && !same ? joinSteps(p.before, this.edits) : p.before;
+	};
+
+	/** The popup's Enter or OK on a boundary that was there: the labels that changed, with any move, as one step. */
+	private commitPair = (text: string, t: PopupTarget, left?: string) => {
+		const p = this.pairPopup;
+		if (!p || !this.isOpenPair(t)) return; // a late blur of a popup that has gone: nothing is its now
+		if (!p.readOnly && !this.saving) {
+			const tier = this.labelTiers.find((x) => x.item === p.item);
+			const now = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === p.rightId);
+			const meta = this.labelMeta[p.rightId];
+			if (meta && now && now.label.trim() !== text.trim()) this.edits = setLabel(this.edits, meta.ref, meta.original, text);
+			this.labelLeftSide(t, left);
+		}
+		this.endPair(true); // in View it only closes
+	};
+
+	/** Escape or Cancel in the popup: what was inserted is not, and a boundary that was there is as it was. */
+	cancelPopup = (t: PopupTarget) => {
+		if (t.pair) {
+			if (this.isOpenPair(t)) this.endPair(false);
+		} else if (t.kind === 'interval') this.cancelIntervalName();
+		else this.cancelLandmarkLabel();
+	};
+
+	/** The popup was left with nothing typed: what it moved stays (one step), and so does what was inserted. */
+	keepPopup = (t: PopupTarget) => {
+		if (t.pair) {
+			if (this.isOpenPair(t)) this.endPair(true);
+		} else if (t.kind === 'interval') this.keepIntervalName();
+		else this.keepLandmarkLabel();
 	};
 
 	/** A right click on a landmark: its label in the popup, the cursor where it was. */
@@ -1001,11 +1090,153 @@ export class ViewController implements CardLike {
 	 * The popup's Enter or OK: the label of what was just inserted, as ONE step with the insertion. It works from what the popup was opened
 	 * for, not from the page's state now. (A place, or the other edge, is for the Properties dialog: `popupMore`.)
 	 */
-	commitPopup = (text: string, t: PopupTarget) => {
+	commitPopup = (text: string, t: PopupTarget, left?: string) => {
+		if (t.pair) return this.commitPair(text, t, left);
 		const before = this.edits;
-		if (t.kind === 'interval') this.commitLabel(t.id, text);
-		else this.commitLandmarkLabel(t.item, t.index, text);
+		if (t.kind === 'interval') {
+			this.commitLabel(t.id, text);
+			this.labelLeftSide(t, left);
+		} else this.commitLandmarkLabel(t.item, t.index, text);
 		this.edits = joinSteps(before, this.edits, t.fresh);
+	};
+
+	/** The label typed in the popup's left card (design 22), for the interval that ends at the new boundary; undefined leaves it as it is. */
+	private labelLeftSide = (t: PopupTarget, text: string | undefined) => {
+		if (text === undefined || !t.leftId || this.saving) return;
+		const meta = this.labelMeta[t.leftId];
+		if (meta) this.edits = setLabel(this.edits, meta.ref, meta.original, text);
+	};
+
+	/** What the boundary popup is playing (design 22 step 2, W147), and what it has to say about the sound (null: nothing). */
+	popupPlaying = $state<PopupSide | null>(null);
+	popupSound = $state<{ text: string; failed: boolean } | null>(null);
+
+	// Web Audio, not the waveform lane's element: a side has to end at the boundary, and the element stops on its timeupdate (W147)
+	private clips = createClipPlayer();
+
+	/**
+	 * Where each Play of the popup plays, read from the lane as it is now (a boundary moved from the popup plays from where it is): the
+	 * left side from its start to the boundary, the right from the boundary to its end, and across from the start of the left to the end
+	 * of the right (Q2). Null when that side is not there (no left card).
+	 */
+	popupStretch = (t: PopupTarget, which: PopupSide): [number, number] | null => {
+		const tier = this.labelTiers.find((x) => x.item === t.item);
+		if (!tier) return null;
+		const all = [...tier.intervals, ...tier.empties];
+		const right = all.find((x) => x.id === t.id);
+		const left = t.leftId ? all.find((x) => x.id === t.leftId) : undefined;
+		if (!right) return null;
+		if (which === 'right') return [right.start_sample, right.end_sample];
+		if (!left) return null;
+		return which === 'left' ? [left.start_sample, left.end_sample] : [left.start_sample, right.end_sample];
+	};
+
+	/**
+	 * The boundary the popup names both sides of, while it may be moved from the popup (design 22 step 3): where it is, and whether it can
+	 * go earlier or later. Its room is a drag's (W58, W79: its neighbours, and a landmark it would strand), in this lane alone: what was
+	 * just cut is this lane's, and no boundary of another lane goes with it. Null when there is nothing to move (one card, a landmark).
+	 */
+	popupBoundary = $derived.by(() => {
+		const t = this.labelPopup?.target;
+		if (!t || !this.popupMovable(t)) return null;
+		const room = this.popupRoom(t);
+		return room ? { sample: room.sample, earlier: room.sample > room.lo, later: room.sample < room.hi } : null;
+	});
+
+	/**
+	 * Where the popup's boundary is and how far it may go. One just cut goes alone (it is this lane's, W78); one that was there goes with
+	 * the boundaries of other lanes at the same instant, as a drag of it does (W59), and so within the room they all have.
+	 */
+	private popupRoom = (t: PopupTarget) => {
+		const bd = this.labelTiers.find((x) => x.item === t.item)?.boundaries.find((x) => x.bound === t.bound);
+		if (!bd) return null;
+		const room = t.pair ? this.roomOfBoundary(t.item)(bd) : bd;
+		return { sample: bd.sample, lo: room.lo, hi: room.hi };
+	};
+
+	/** Only the boundary of a cut that is still being named moves from the popup: its move is then part of the insert's own step. */
+	private popupMovable = (t: PopupTarget) => {
+		if (t.pair) {
+			const p = this.pairPopup;
+			return p !== null && !p.readOnly && this.isOpenPair(t) && !this.saving;
+		}
+		if (t.kind !== 'interval' || !t.fresh || !t.leftId || t.bound === null || this.saving || this.editingId !== t.id) return false;
+		const meta = this.labelMeta[t.id];
+		return meta !== undefined && this.isJustAdded('interval', meta.ref);
+	};
+
+	/**
+	 * ‹ and ›, or Alt+, and Alt+. in the popup: the new boundary `ms` earlier or later (1 ms, or 10 with Shift), stopping where a drag
+	 * would, as part of the insertion's one step (Escape drops it all, Undo takes it all back). The lane, the spans and the next play
+	 * follow it; what is playing stops, as it is of the old place. At the limit nothing moves and nothing is said (W79).
+	 */
+	movePopupBoundary = (t: PopupTarget, ms: number) => {
+		const rate = this.timeline.sampleRate;
+		if (!this.popupMovable(t) || !rate || t.bound === null) return;
+		const room = this.popupRoom(t);
+		if (!room) return;
+		const to = nudgeSample(room.sample, ms, rate, room);
+		if (to === room.sample) return;
+		const moves = this.boundaryMoves(t.item, t.bound, to, !t.pair);
+		if (moves.length === 0) return;
+		this.stopPopupPlay();
+		// one just cut: into the cut's own step; one that was there: steps that the popup makes one when it closes (endPair)
+		this.edits = t.pair ? moveBoundaries(this.edits, moves) : joinSteps(this.edits, moveBoundaries(this.edits, moves), true);
+		this.followBoundary(t.item, t.bound, to, false);
+	};
+
+	/** A Play of the popup: plays that stretch, or stops it when it is the one playing. Anything else playing stops. */
+	playPopup = (t: PopupTarget, which: PopupSide) => {
+		if (this.popupPlaying === which) {
+			this.stopPopupPlay();
+			return;
+		}
+		const span = this.popupStretch(t, which);
+		if (!span) return;
+		const d = this.decoded;
+		if (!d) {
+			// not there yet, or never will be: a decode that failed is not tried again until the recording changes (Copilot on #207)
+			this.popupSound = this.decodeError
+				? { text: `The recording could not be read for playing (${this.decodeError}).`, failed: true }
+				: { text: 'The recording is still loading. Try again in a moment.', failed: false };
+			return;
+		}
+		this.waveform?.stop();
+		this.popupSound = null;
+		this.popupPlaying = which;
+		this.clips.play(d.samples, d.sampleRate, span[0], span[1], {
+			onEnd: (error) => {
+				if (this.popupPlaying === which) this.popupPlaying = null;
+				if (error) this.popupSay(error);
+			},
+			// a start that did not move is given up: the button is Play again, ready for after a Reset sound
+			onWarn: (message) => {
+				if (this.popupPlaying === which) this.stopPopupPlay();
+				this.popupSay(message);
+			}
+		});
+	};
+
+	/** What went wrong with the popup's sound, said in the popup, with the shell's hint when it may be the sound server (W140). */
+	private popupSay = (message: string) => {
+		if (!mayBeTheSoundServer(message)) this.popupSound = { text: message, failed: true };
+		else void sayWithHint(message, (t) => (this.popupSound = { text: t, failed: true }), () => this.popupSound?.text);
+	};
+
+	/** What Reset sound said, in the popup (a good answer is a note, not a failure). */
+	popupSoundReset = (text: string, ok: boolean) => {
+		this.popupSound = { text, failed: !ok };
+	};
+
+	stopPopupPlay = () => {
+		this.clips.stop();
+		this.popupPlaying = null;
+	};
+
+	/** The popup is gone: its sound stops, and what it said about it goes with it. */
+	popupClosed = () => {
+		this.stopPopupPlay();
+		this.popupSound = null;
 	};
 
 	/** "More…" in the popup: the label typed is kept, and the Properties dialog opens on the item, for its edges, its place and its snaps. */
@@ -1040,6 +1271,8 @@ export class ViewController implements CardLike {
 
 	/** The annotation files with unsaved edits, saved one after another; the first that cannot be asked about waits. */
 	saveEdits = async (nestingAccepted: string | null = null) => {
+		// a boundary open in its popup is kept first (its labels as they are, its moves as one step), so the save is of what it did
+		if (!this.saving && this.pairPopup && !this.pairPopup.readOnly) this.endPair(true);
 		if (this.saving || !this.selected || !this.dirty) return;
 		const source = sourcesEdited(this.edits)[0];
 		// The schema asks before a file with a place where nested lanes disagree is saved: the file being saved, which
@@ -1413,6 +1646,9 @@ export class ViewController implements CardLike {
 			return;
 		}
 		const el = event.target as HTMLElement | null;
+		// the label popup's own keys are its own (a press on its Play buttons leaves the focus on one): Ctrl+S or Ctrl+Z there would save or
+		// undo under the step it is making
+		if (el?.closest?.('.label-popup')) return;
 		if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
 			return;
 		}
@@ -2271,7 +2507,7 @@ export class ViewController implements CardLike {
 	};
 
 	canReplaceNow = (): boolean => {
-		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null;
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.pairPopup === null && this.askReplace === null && this.askWide === null;
 	};
 
 	/** Replace in the current match and go on to the next. With no match selected it only goes to the next one. */
@@ -2418,6 +2654,7 @@ export class ViewController implements CardLike {
 		this.selectedRef = { item: file.item, id };
 		this.intervalEnd = piece ? { start: this.cursorSample, end: Math.round(piece.t1 * rate) } : null;
 		this.justAdded = { kind: 'interval', item: file.item, index: cut.ref.index };
+		this.popupSerial++;
 		this.editInterval(id, true);
 	};
 
@@ -2453,11 +2690,12 @@ export class ViewController implements CardLike {
 		this.intervalEnd = piece ? { start: Math.round(piece.t0 * rate), end: Math.round(piece.t1 * rate) } : null;
 		this.seek(begin);
 		this.justAdded = { kind: 'interval', item: file.item, index: cut.ref.index, before };
+		this.popupSerial++;
 		this.editInterval(id, true);
 	};
 
 	canChangeNow = (): boolean => {
-		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askMergeRun === null && this.askConflict === null;
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.pairPopup === null && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askMergeRun === null && this.askConflict === null;
 	};
 
 	mergeSelected = () => {
@@ -3028,11 +3266,12 @@ export class ViewController implements CardLike {
 		this.intervalEnd = null;
 		this.selectedPoint = { item: lane.item, index: ref.index };
 		this.justAdded = { kind: 'point', item: lane.item, index: ref.index };
+		this.popupSerial++;
 		this.editingPoint = true;
 	};
 
 	canDeleteNow = (): boolean => {
-		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askMergeRun === null && this.askConflict === null;
+		return this.editMode && !this.saving && this.editingId === null && !this.editingPoint && this.pairPopup === null && this.askReplace === null && this.askWide === null && this.askDelete === null && this.askMerge === null && this.askMergeRun === null && this.askConflict === null;
 	};
 
 	/** Ask whether to delete these (in the lane being edited); `otherLanes` matches elsewhere are left, and said so. */
@@ -3664,6 +3903,9 @@ export class ViewController implements CardLike {
 	 */
 	justAdded = $state<{ kind: 'interval' | 'point'; item: number; index: number; before?: Edits } | null>(null);
 
+	/** One more for each insertion, so that a new one is a new popup even when it gets the number a dropped one had (the popup is keyed by it). */
+	popupSerial = $state(0);
+
 	isJustAdded = (kind: 'interval' | 'point', ref: { item: number; index: number }) =>
 		this.justAdded !== null && this.justAdded.kind === kind && this.justAdded.item === ref.item && this.justAdded.index === ref.index;
 
@@ -3691,6 +3933,23 @@ export class ViewController implements CardLike {
 	labelPopup = $derived.by(() => {
 		const rate = this.timeline.sampleRate;
 		if (!rate) return null;
+		const pair = this.pairPopup;
+		if (pair) {
+			// a boundary that was there (W150): gone (undone, deleted, the recording changed) or the mode changed under it, it closes
+			const tier = this.labelTiers.find((t) => t.item === pair.item);
+			const all = tier ? [...tier.intervals, ...tier.empties] : [];
+			const left = all.find((x) => x.id === pair.leftId);
+			const right = all.find((x) => x.id === pair.rightId);
+			if (!tier || !left || !right || left.endBound !== pair.bound || right.startBound !== pair.bound || pair.readOnly === this.editMode) return null;
+			return {
+				kind: 'interval' as const, fresh: false, readOnly: pair.readOnly, lane: tier.name, sample: right.start_sample, end: right.end_sample, text: right.label,
+				title: `Boundary in ${tier.name}`,
+				what: 'the interval that starts here',
+				item: tier.item, bound: pair.bound as number | null, index: 0,
+				left: { id: left.id, text: left.label, start: left.start_sample },
+				target: { kind: 'interval' as const, item: tier.item, id: right.id, index: 0, bound: pair.bound as number | null, fresh: false, leftId: left.id, pair: true, serial: pair.serial }
+			};
+		}
 		if (this.editingId !== null) {
 			const meta = this.labelMeta[this.editingId];
 			if (!meta) return null;
@@ -3698,12 +3957,19 @@ export class ViewController implements CardLike {
 			const iv = tier && [...tier.intervals, ...tier.empties].find((x) => x.id === this.editingId);
 			if (!tier || !iv) return null;
 			const fresh = this.isJustAdded('interval', meta.ref);
+			// a click with Insert cut one interval in two: the popup names both sides of the new boundary (design 22). A drag made an
+			// interval cut at both ends (justAdded.before), and names only it.
+			const left =
+				fresh && !this.justAdded?.before && iv.startBound !== null
+					? ([...tier.intervals, ...tier.empties].find((x) => x.endBound === iv.startBound) ?? null)
+					: null;
 			return {
-				kind: 'interval' as const, fresh, lane: tier.name, sample: iv.start_sample, end: iv.end_sample, text: iv.label,
+				kind: 'interval' as const, fresh, readOnly: false, lane: tier.name, sample: iv.start_sample, end: iv.end_sample, text: iv.label,
 				title: `New boundary in ${tier.name}`,
 				what: 'the interval that starts here',
 				item: tier.item, bound: iv.startBound, index: 0,
-				target: { kind: 'interval' as const, item: tier.item, id: this.editingId, index: 0, bound: iv.startBound, fresh }
+				left: left ? { id: left.id, text: left.label, start: left.start_sample } : null,
+				target: { kind: 'interval' as const, item: tier.item, id: this.editingId, index: 0, bound: iv.startBound, fresh, leftId: left?.id ?? null }
 			};
 		}
 		if (!this.editingPoint || !this.selectedPoint) return null;
@@ -3712,10 +3978,11 @@ export class ViewController implements CardLike {
 		if (!tier || !p) return null;
 		const fresh = this.isJustAdded('point', this.selectedPoint);
 		return {
-			kind: 'point' as const, fresh, lane: tier.name, sample: Math.round(p.t_s * rate), end: Math.round(p.t_s * rate), text: p.text,
+			kind: 'point' as const, fresh, readOnly: false, lane: tier.name, sample: Math.round(p.t_s * rate), end: Math.round(p.t_s * rate), text: p.text,
 			title: `New landmark in ${tier.name}`,
 			what: 'the landmark',
 			item: tier.item, bound: null as number | null, index: p.index,
+			left: null,
 			target: { kind: 'point' as const, item: tier.item, id: '', index: p.index, bound: null as number | null, fresh }
 		};
 	});
@@ -4340,6 +4607,8 @@ export class ViewController implements CardLike {
 
 	constructor(app: AppContext) {
 		this.app = app;
+		// the popup's player closes its sound context when the view goes (its effects are cleaned up with it)
+		$effect(() => () => this.clips.dispose());
 		// the first recording, when none was given
 		$effect(() => {
 			if (!this.selected && !this.missing && this.app.items.length > 0 && this.sourceName === '') this.selected = this.app.items[0].id;
@@ -4498,6 +4767,11 @@ export class ViewController implements CardLike {
 			if (this.setReadOnly && this.editMode) this.setEditMode(false);
 		});
 
+		// a popup on a boundary that was there whose boundary has gone (or the mode changed under it): what it moved is kept, as one step
+		$effect(() => {
+			if (this.pairPopup && !this.labelPopup) untrack(() => this.endPair(true));
+		});
+
 		$effect(() => {
 			const p = this.labelPopup;
 			void [this.timeline.viewStartSample, this.timeline.samplesPerPixel, this.laneWidth, this.popupTick];
@@ -4535,7 +4809,7 @@ export class ViewController implements CardLike {
 			}
 			// no such lane on the page: nothing to point at, so it is left as it is made (as a name asked for out of view always was)
 			this.popupAnchor = null;
-			untrack(() => (p.kind === 'interval' ? this.intervalNameUnshown() : this.landmarkLabelUnshown()));
+			untrack(() => (p.target.pair ? this.endPair(true) : p.kind === 'interval' ? this.intervalNameUnshown() : this.landmarkLabelUnshown()));
 		});
 
 		$effect(() => {
@@ -4573,6 +4847,7 @@ export class ViewController implements CardLike {
 				this.saving ||
 				this.editingId !== null ||
 				this.editingPoint ||
+				(this.pairPopup !== null && !this.pairPopup.readOnly) ||
 				this.dragging !== null ||
 				this.askConflict !== null ||
 				this.askDiscard !== null ||

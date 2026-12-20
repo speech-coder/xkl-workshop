@@ -21,7 +21,7 @@
 	import BoundaryLines from './BoundaryLines.svelte';
 	import SignalTip from './SignalTip.svelte';
 	import { HOVER_DEFAULTS, type HoverSetting } from '../tiers/hoverplace';
-	import type { DurationUnit } from '../tiers/duration';
+	import { spanText as spanOf, type DurationUnit } from '../tiers/duration';
 	import { BOUNDARY_LINES_DEFAULTS, type BoundaryLinesSetting } from '../tiers/focuslines';
 	import DetailLane from './DetailLane.svelte';
 	import TracksMenu from './TracksMenu.svelte';
@@ -61,6 +61,8 @@
 
 	/** What a blank label is called in a question. */
 	const shownLabel = (s: string) => (s === '' ? '(no label)' : s);
+	// where an interval runs, on a card of the boundary popup (design 22): "312–2252 ms · 1.94 s", the length as the hover label writes it
+	const spanText = (from: number, to: number) => spanOf(from, to, view.timeline.sampleRate, durationUnit);
 	/** The delete question's answers: delete (here, or with what is linked in other lanes), and for an interval its merges with the neighbours. */
 	function deleteChoices() {
 		const ask = view.askDelete;
@@ -160,7 +162,7 @@
 			onActivate();
 		}} onfocusin={onActivate} aria-label="View of {view.selected ?? 'a recording'}">
 	<header>
-		<Source items={view.items} selected={view.selected} sources={view.sources} source={view.sourceName} onSource={view.chooseSource} onCancel={view.resetSource} onAdd={view.canAddSource ? view.addFolderFromDialog : null} error={view.sourceError} addError={view.folderError} maxRecordMinutes={view.maxRecordMinutes} onRecordSaved={view.recordingSaved} onChoose={view.chooseRecording} />
+		<Source items={view.items} selected={view.selected} sources={view.sources} source={view.sourceName} onSource={view.chooseSource} onCancel={view.resetSource} onAdd={view.canAddSource ? view.addFolderFromDialog : null} error={view.sourceError} addError={view.folderError} maxRecordMinutes={view.maxRecordMinutes} onRecordSaved={view.recordingSaved} onChoose={view.chooseRecording} previewUrl={audioUrl} />
 		<span class="meta">
 			{view.timeline.sampleRate.toLocaleString()} Hz ·
 			{sampleToSeconds(view.timeline, view.timeline.totalSamples).toFixed(2)} s ·
@@ -673,7 +675,7 @@
 
 	<!-- The name of what Insert just made, above the lane being edited, pointing at the cursor in it. -->
 	{#if view.labelPopup && view.popupAnchor}
-		{#key `${view.labelPopup.lane}:${view.labelPopup.sample}`}
+		{#key `${view.labelPopup.lane}:${view.labelPopup.target.kind}:${view.labelPopup.target.id}:${view.labelPopup.target.index}:${view.popupSerial}`}
 			<LabelPopup
 				title={view.labelPopup.title}
 				at="{sampleToMs(view.timeline, view.labelPopup.sample).toFixed(0)} ms"
@@ -682,11 +684,21 @@
 				fresh={view.labelPopup.fresh}
 				anchor={view.popupAnchor}
 				target={view.labelPopup.target}
+				left={view.labelPopup.left ? { text: view.labelPopup.left.text, span: spanText(view.labelPopup.left.start, view.labelPopup.sample) } : null}
+				span={view.labelPopup.left ? spanText(view.labelPopup.sample, view.labelPopup.end) : ''}
 				problemOf={(text, t) => ((t as PopupTarget).kind === 'interval' ? intervalLabelProblem(text) : labelProblem(text))}
-				onCommit={(text, t) => view.commitPopup(text, t as PopupTarget)}
+				playing={view.popupPlaying}
+				sound={view.popupSound}
+				onPlay={(which) => view.playPopup(view.labelPopup!.target, which)}
+				onStop={view.popupClosed}
+				onSoundReset={view.popupSoundReset}
+				boundary={view.popupBoundary}
+				onMove={(ms) => view.movePopupBoundary(view.labelPopup!.target, ms)}
+				onCommit={(text, t, left) => view.commitPopup(text, t as PopupTarget, left)}
 				onMore={(text, t) => view.popupMore(text, t as PopupTarget)}
-				onCancel={(t) => ((t as PopupTarget).kind === 'interval' ? view.cancelIntervalName() : view.cancelLandmarkLabel())}
-				onKeep={(t) => ((t as PopupTarget).kind === 'interval' ? view.keepIntervalName() : view.keepLandmarkLabel())}
+				readOnly={view.labelPopup.readOnly}
+				onCancel={(t) => view.cancelPopup(t as PopupTarget)}
+				onKeep={(t) => view.keepPopup(t as PopupTarget)}
 			/>
 		{/key}
 	{/if}

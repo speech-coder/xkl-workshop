@@ -6,6 +6,12 @@
 	import RecordDialog from './RecordDialog.svelte';
 	import Icon from './Icon.svelte';
 	import { canRecord } from '../audio/recorder';
+	import { playBlob } from '../audio/playblob';
+	import { describeLoadError } from '../audio/playerror';
+	import { carriesAudioHint, sayWithHint } from '../audio/hint';
+	import SoundReset from './SoundReset.svelte';
+	import { onDestroy } from 'svelte';
+	import { report } from '../log';
 	import { filterRecordings, MATCH_MODES, noMatchMessage, sourceLabel, type MatchMode, type SourceInfo } from '../tiers/source';
 
 	/**
@@ -28,7 +34,10 @@
 		recordable = canRecord(),
 		maxRecordMinutes = 30,
 		onRecordSaved = (_path: string) => {},
-		onChoose = (_id: string) => {}
+		onChoose = (_id: string) => {},
+		previewUrl = null,
+		play = playBlob,
+		fetchAudio = (url: string, signal?: AbortSignal) => fetch(url, { signal })
 	}: {
 		/** The recordings of the source, in the order to list them. */
 		items?: { id: string }[];
@@ -54,6 +63,12 @@
 		/** A take was saved at this path (the desktop's Save As): the list may have a new recording. */
 		onRecordSaved?: (path: string) => void;
 		onChoose?: (id: string) => void;
+		/** Where a listed recording's sound is (the API's audio route): Play in the dialog plays it before it is opened. null: no Play. */
+		previewUrl?: ((id: string) => string) | null;
+		/** Plays the bytes (lib/audio/playblob.ts); for tests. */
+		play?: typeof playBlob;
+		/** Fetches them: a blob is what both a browser and the desktop shell can play (lib/audio/source.ts); for tests. */
+		fetchAudio?: (url: string, signal?: AbortSignal) => Promise<Response>;
 	} = $props();
 
 	let open = $state(false);
@@ -85,10 +100,86 @@
 	let canOpen = $derived(chosen !== null && matches.some((m) => m.id === chosen));
 
 	async function opened() {
+		previewNote = resetSaid = null; // what was said about the last time is not news
 		if (chosen === null || !items.some((i) => i.id === chosen)) chosen = items.some((i) => i.id === selected) ? selected : null;
 		await tick();
 		field?.focus();
 	}
+	// Play: the recording chosen in the list, heard before it is opened. Fetched whole and played from a blob, from its start until it ends
+	// or Stop; choosing another, opening, leaving or closing the dialog stops it.
+	let preview = $state<{ id: string; loading: boolean } | null>(null);
+	let previewNote = $state<string | null>(null);
+	let resetSaid = $state<string | null>(null); // what a good Reset sound said
+	let stopPlaying: (() => void) | null = null;
+	let loading: AbortController | null = null; // a stop while the bytes come stops the download too
+	let attempt = 0;
+	function stopPreview() {
+		attempt++;
+		loading?.abort();
+		loading = null;
+		stopPlaying?.();
+		stopPlaying = null;
+		preview = null;
+	}
+	function failed(text: string) {
+		void sayWithHint(text, (t) => (previewNote = t), () => previewNote);
+	}
+	async function startPreview(id: string) {
+		stopPreview();
+		previewNote = resetSaid = null;
+		const mine = ++attempt;
+		preview = { id, loading: true };
+		const ctl = (loading = new AbortController());
+		let blob: Blob;
+		try {
+			const r = await fetchAudio(previewUrl!(id), ctl.signal);
+			if (!r.ok) throw new Error(`the audio could not be loaded (${r.status})`);
+			blob = await r.blob();
+		} catch (e) {
+			if (mine !== attempt) return; // stopped: the abort is not a failure
+			loading = null;
+			preview = null;
+			report('error', 'Source: the recording could not be loaded to play', e);
+			previewNote = describeLoadError(e);
+			return;
+		}
+		loading = null;
+		if (mine !== attempt) return; // stopped, or another chosen, while it loaded
+		preview = { id, loading: false };
+		stopPlaying = play(
+			blob,
+			(error) => {
+				if (mine !== attempt) return;
+				stopPlaying = null;
+				preview = null;
+				if (error) report('error', 'Source: the recording could not be played', error);
+				else previewNote = null; // it played to its end: a stall said on the way came right
+				if (error === 'NotAllowedError') previewNote = 'Playing was blocked by the system. Click Play again.';
+				else if (error === 'NotSupportedError') previewNote = 'The system cannot play this recording.';
+				else if (error) failed(`The recording could not be played (${error}).`);
+			},
+			undefined,
+			(warning) => mine === attempt && failed(warning)
+		);
+	}
+	function togglePreview() {
+		if (preview) stopPreview();
+		else if (canOpen && chosen !== null) void startPreview(chosen);
+	}
+	function choose(id: string) {
+		if (preview && preview.id !== id) stopPreview();
+		if (id !== chosen) previewNote = resetSaid = null;
+		chosen = id;
+	}
+	onDestroy(stopPreview);
+	$effect(() => {
+		if (!open) stopPreview();
+	});
+	// Another folder, or a list read again without it: what plays is no longer in the list, and nothing would show it.
+	$effect(() => {
+		if (preview && !items.some((i) => i.id === preview!.id)) stopPreview();
+	});
+
 	function leave() {
 		open = false;
 		onCancel();
@@ -158,15 +249,35 @@
 							type="button"
 							aria-current={item.id === selected ? 'true' : undefined}
 							aria-pressed={item.id === chosen}
-							onclick={() => (chosen = item.id)}
+							onclick={() => choose(item.id)}
 							ondblclick={() => openIt(item.id)}>{item.id}</button
 						>
 					</li>
 				{/each}
 			</ul>
 		{/if}
+		{#if previewNote}<p class="preview-note problem" role="alert">
+				{previewNote}{#if carriesAudioHint(previewNote)}{@const shown = previewNote}<SoundReset
+						onReset={(text, ok) => {
+							if (previewNote !== shown) return;
+							if (ok) stopPreview(); // a stalled one is still "playing": let it go, so that Play can be pressed again
+							previewNote = ok ? null : text;
+							resetSaid = ok ? text : null;
+						}}
+					/>{/if}
+			</p>{/if}
+		{#if resetSaid}<p class="preview-note" role="status">{resetSaid}</p>{/if}
 		<DialogActions>
 			{#if recordable}<button type="button" class="record-open" onclick={startRecording}><Icon name="mic" /> Record…</button>{/if}
+			{#if previewUrl}<button
+					type="button"
+					class="preview"
+					disabled={!preview && !canOpen}
+					aria-pressed={preview !== null}
+					title={preview ? `Stop playing ${preview.id}` : canOpen ? `Play ${chosen} before opening it` : 'Choose a recording in the list to hear it.'}
+					onclick={togglePreview}
+					>{#if preview}<Icon name="stop" /> {preview.loading ? 'Loading…' : 'Stop'}{:else}<Icon name="play" /> Play{/if}</button
+				>{/if}
 			<button type="button" class="cancel" onclick={leave}>Cancel</button>
 			<button type="submit" class="primary open" disabled={!canOpen} title={canOpen ? undefined : 'Choose a recording in the list.'}>Open</button>
 		</DialogActions>
@@ -217,6 +328,17 @@
 	.source-menu:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+	.preview {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		min-width: 6.5rem;
+		justify-content: center;
+	}
+	.preview-note {
+		margin: 0.4rem 0 0;
+		font-size: 0.9rem;
 	}
 	.record-open {
 		margin-right: auto;
