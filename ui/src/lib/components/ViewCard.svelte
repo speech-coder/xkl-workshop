@@ -19,6 +19,7 @@
 	import { f0Axis } from '../trace/trace';
 	import { trackOffset } from '../tiers/trackoffset';
 	import BoundaryLines from './BoundaryLines.svelte';
+	import SideShade from './SideShade.svelte';
 	import SignalTip from './SignalTip.svelte';
 	import { HOVER_DEFAULTS, type HoverSetting } from '../tiers/hoverplace';
 	import { spanText as spanOf, type DurationUnit } from '../tiers/duration';
@@ -336,6 +337,9 @@
 						nearSample={view.cursorSample}
 						setting={boundaryLines}
 					/>
+					{#if view.popupSides}
+						<SideShade lit={view.popupSides.lit} dim={view.popupSides.dim} timeline={view.timeline} width={view.laneWidth} gutter="{trackLeft}px" />
+					{/if}
 					<SignalTip
 						item={view.shown.has('annotations') && !inactive ? view.tipItem : null}
 						sample={inactive ? null : view.signalSample}
@@ -346,7 +350,7 @@
 						gutter="{trackLeft}px"
 						{durationUnit}
 						tip={hover.overSignal}
-						shade={hover.shadeSpan}
+						shade={hover.shadeSpan && !view.popupSides}
 					/>
 				</div>
 
@@ -364,7 +368,7 @@
 							saving={view.saving}
 							canUndo={canUndo(view.edits)}
 							canRedo={canRedo(view.edits)}
-							tools={view.tool}
+							merge={view.merge}
 							palette={view.palette}
 							activeTool={view.currentTool}
 							onTool={view.selectTool}
@@ -385,11 +389,7 @@
 							onMode={view.setEditMode}
 							onUndo={() => view.undoLabel(false)}
 							onRedo={() => view.undoLabel(true)}
-							onLabel={view.editSelected}
 							onMerge={view.mergeSelected}
-							onCut={view.cutSelected}
-							onCopy={view.copySelected}
-							onPaste={view.pasteHere}
 							onFind={() => (view.searchOpen ? view.closeSearch() : view.openSearch())}
 							onNesting={() => (view.nestingOpen ? view.closeNesting() : view.openNesting())}
 							onSave={() => void view.saveEdits()}
@@ -463,6 +463,7 @@
 									onBoundaryOpen={(bd) => view.openBoundary(tier, bd.sample)}
 									onBoundaryClick={view.deleteClicks && view.editLane === tier.item ? (bd) => view.askBoundary(tier.item, bd.sample) : null}
 									onSelect={(iv) => view.selectLabel(tier, iv)}
+									sides={view.popupSides?.item === tier.item ? view.popupSides : null}
 									hotSample={view.labelPopup?.lane === tier.name ? Math.max(view.labelPopup.sample, Math.ceil(view.timeline.viewStartSample)) : null}
 									runIds={view.runIdsOf(tier.item)}
 									onRange={view.selectEdits && view.editLane === tier.item ? (a, c) => view.rangeSelect(tier, a, c) : null}
@@ -691,6 +692,7 @@
 				sound={view.popupSound}
 				onPlay={(which) => view.playPopup(view.labelPopup!.target, which)}
 				onStop={view.popupClosed}
+				onSide={view.setPopupSide}
 				onSoundReset={view.popupSoundReset}
 				boundary={view.popupBoundary}
 				onMove={(ms) => view.movePopupBoundary(view.labelPopup!.target, ms)}

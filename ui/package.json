@@ -39,6 +39,6 @@
 	},
 	"type": "module",
 	"dependencies": {
-		"tiny-auth-ui": "link:tiny-auth-ui"
+		"tiny-auth-ui": "github:speech-coder/tiny-auth-ui#e53629c"
 	}
 }

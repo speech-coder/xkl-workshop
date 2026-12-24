@@ -286,7 +286,7 @@ describe('the Insert tool (design 18)', () => {
 		expect(view.dirty).toBe(false);
 	});
 
-	it('changes what is already there in the Properties dialog (F2, the toolbar Label), not in a popup', () => {
+	it('changes what is already there in the Properties dialog (F2), not in a popup', () => {
 		toLane(1);
 		view.selectedRef = { item: 1, id: 'r.annot.json:1:2' };
 		view.editSelected();

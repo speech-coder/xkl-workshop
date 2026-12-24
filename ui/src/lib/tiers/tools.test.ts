@@ -3,7 +3,7 @@ import type { ToolbarState } from './toolbar';
 import { BUILT_TOOLS, paletteButton, changesAnnotation, chooseTool, DEFAULT_TOOL, gesture, GESTURES, INTENT_NAMES, intentProblem, resetTool, settleTool, TARGETS, TOOL_IDS, toolButton, type GestureKind, type Hit, type Intent, type Target, type ToolId, type ToolOrView } from './tools';
 
 const hit = (target: Target): Hit => ({ target, lane: 'words', item: 1, index: 4, sample: 1000 });
-const state = (over: Partial<ToolbarState> = {}): ToolbarState => ({ editMode: true, editKind: 'interval', editLane: 1, editLaneName: 'words', selection: null, clipLabel: null, ...over });
+const state = (over: Partial<ToolbarState> = {}): ToolbarState => ({ editMode: true, editKind: 'interval', editLane: 1, editLaneName: 'words', selection: null, ...over });
 const names = (tool: ToolOrView, kind: GestureKind) => Object.fromEntries(TARGETS.map((t) => [t, gesture(tool, kind, hit(t)).do]));
 const ALL: ToolOrView[] = [null, ...TOOL_IDS];
 

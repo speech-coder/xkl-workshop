@@ -49,7 +49,7 @@ const selfCheckScript = `
   };
   const loadRecIds = async () => { window.__recIds = ((await (await fetch('/api/corpus')).json()).items || []).map(i => i.id); return window.__recIds; };
   const recSel = (c) => ({ get value() { return recOf(c); }, set value(id) { void pickRec(id, c); }, get options() { return (window.__recIds || []).map(v => ({ value: v, textContent: v })); }, dispatchEvent() {} });
-  // what is already there is changed in the Properties dialog (F2, the toolbar's Label, a double-click): its label field, OK, and Cancel
+  // what is already there is changed in the Properties dialog (F2, a double-click): its label field, OK, and Cancel
   const dlgLabel = () => document.querySelector('dialog[open] input.label');
   const dlgPause = (ms) => new Promise(r => setTimeout(r, ms));
   const dlgOk = async (to) => { const f = dlgLabel(); if (to !== undefined) { f.value = to; f.dispatchEvent(new Event('input', { bubbles: true })); } f.form.requestSubmit(); await dlgPause(400); };
@@ -60,11 +60,7 @@ const selfCheckScript = `
   // the Checks button counts what is wrong with the setup (the settings file, containment rules that could not be read); the panel says what
   const setupNotice = () => Number((((document.querySelector('.toolbar button.checksbtn') || {}).dataset) || {}).setup || 0) > 0;
   const isOff = (b) => !!b && b.getAttribute('aria-disabled') === 'true';
-  // a row of the Actions menu is named by its label, not by the key written beside it
-  const tbName = (b) => (b.getAttribute('aria-label') || (b.querySelector('.grow') || b).textContent).replace(/\s+/g, ' ').trim();
-  // Merge, Label, Cut, Copy and Paste are rows of the Actions menu: open it to read them, close it before anything else is done (a popup makes the page's keys wait)
-  const selOpen = async () => { if (!document.querySelector('.toolbar [data-popup-body=actions]')) { const o = document.querySelector('.toolbar [data-popup=actions]'); if (o) { o.click(); await new Promise(r => setTimeout(r, 120)); } } };
-  const selClose = async () => { if (document.querySelector('.toolbar [data-popup-body=actions]')) { document.querySelector('.toolbar [data-popup=actions]').click(); await new Promise(r => setTimeout(r, 120)); } };
+  const tbName = (b) => (b.getAttribute('aria-label') || b.textContent).replace(/\s+/g, ' ').trim();
   try {
     await until('app', () => document.querySelector('header .source-open'));
     await until('listed', async () => (await loadRecIds()).length > 0);
@@ -1562,11 +1558,8 @@ const selfCheckScript = `
         const cursorAt = () => (q('.timelane .value') || {}).textContent;
         key('f'); key('f'); key('f'); key('f'); await sleep(300);
         const c0 = cursorAt();
-        await selOpen();
-        const lbl = q('.toolbar [data-tool=label]');
-        res.rn_tool_on = !!lbl && !isOff(lbl);
         const base2 = unsaved();
-        lbl.click();
+        key('F2');
         await until('rn_point', () => !!dlgLabel(), 3000);
         const d = dlgLabel() && dlgLabel().closest('dialog');
         res.rn_landmark_popup = !!d && /^LM$/.test((d.querySelector('h2') || {}).textContent || '') && document.activeElement === dlgLabel() && !d.querySelector('input.end');
@@ -1653,9 +1646,7 @@ const selfCheckScript = `
       await sleep(300);
       const cursor0 = cur();
       const base = unsaved(), n0 = all().length;
-      await selOpen();
-      res.cp_buttons = !!btn('Copy') && !!btn('Paste') && isOff(btn('Paste'));
-      await selClose();
+      res.cp_no_buttons = !btn('Copy') && !btn('Paste') && !btn('Cut') && !btn('Label') && !btn('Actions');
       // the interval under the cursor, cut 30 ms in, the new part left unlabeled: a short labelled interval and a long ghost
       labelled()[0].click(); await sleep(300);
       await goTo(530); // 30 ms into the long interval that runs from 0.5 s
@@ -1665,9 +1656,7 @@ const selfCheckScript = `
       const label0 = short.textContent.trim(), copiedW = width(short);
       short.click(); await sleep(300);
       key('c', { ctrlKey: true }); await sleep(300);
-      await selOpen();
-      res.cp_copied = /Copied/.test(stat()) && !isOff(btn('Paste')) && unsaved() === base + 1 && width(short) < 40;
-      await selClose();
+      res.cp_copied = /Copied/.test(stat()) && unsaved() === base + 1 && width(short) < 40;
       const ghost = ghosts()[0], ghostLeft = left(ghost), ghostW = width(ghost);
       ghost.click(); await sleep(300);
       key('v', { ctrlKey: true }); await sleep(500);
@@ -1744,13 +1733,9 @@ const selfCheckScript = `
       const target = labelled().find(b => width(b) > 200);
       const tl = left(target), tw = width(target), tname = target.textContent.trim();
       target.click(); await sleep(300);
-      await selOpen();
-      res.cx_button = !!btn('Cut') && !isOff(btn('Cut')) && !!btn('Insert tool') && !btn('Add') && !btn('Split') && !btn('Add landmark');
-      await selClose();
+      res.cx_tools = !!btn('Insert tool') && !btn('Cut') && !btn('Add') && !btn('Split') && !btn('Add landmark');
       key('x', { ctrlKey: true }); await sleep(500);
-      await selOpen();
-      res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5) && !isOff(btn('Paste'));
-      await selClose();
+      res.cx_interval = /Cut/.test(stat()) && all().length === n0 && ghosts().length === g0 + 1 && unsaved() === base + 1 && ghosts().some(b => Math.abs(left(b) - tl) < 2 && Math.abs(width(b) - tw) < 1.5);
       // pasted back into the stretch it left
       const hole = ghosts().find(b => Math.abs(left(b) - tl) < 2);
       hole.click(); await sleep(300);
@@ -1813,9 +1798,7 @@ const selfCheckScript = `
       res.tb_landmark_selected = !!(document.querySelector('.pointlane[data-tier=LM] .handle.picked') || document.querySelector('.pointlane[data-tier=LM] .handle'));
       if (!(isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''))) { q('.pointlane[data-tier=LM] .name').click(); await sleep3(300); }
       res.tb_lm_insert = !isOff(btn('Insert tool')) && /click in LM or on the signal to add a landmark/.test(btn('Insert tool').title);
-      await selOpen();
       res.tb_lm_merge_off = isOff(btn('Merge')) && /interval lane/.test(btn('Merge').title);
-      await selClose();
       res.tb_lm_delete = !isOff(btn('Delete tool')) && /click an item to remove it/.test(btn('Delete tool').title);
       // the Delete key asks for the selected landmark, naming it and its lane (the Delete tool is checked below)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
@@ -1826,17 +1809,18 @@ const selfCheckScript = `
       lane('ipa').querySelector('.name').click(); await sleep3(300);
       res.tb_iv_insert = /click in ipa or on the signal to cut the interval/.test(btn('Insert tool').title);
       // the selection is a landmark, so Merge (an interval's) is dimmed and says to select one
-      await selOpen();
       res.tb_iv_merge = isOff(btn('Merge')) && /Select an interval/.test(btn('Merge').title);
-      await selClose();
-      await selOpen();
-      res.tb_other_lane_off = isOff(btn('Cut')) && /that lane's name/.test(btn('Cut').title);
-      await selClose();
+      // and Cut's key, on a selection in another lane than the one being edited, does nothing and says why
+      {
+        const before = ((q('.toolbar .state') || {}).textContent || '').trim();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', ctrlKey: true, bubbles: true, cancelable: true })); await sleep3(300);
+        res.tb_other_lane_off = /Click the lane name/.test((q('.toolbar .note') || {}).textContent || '') && ((q('.toolbar .state') || {}).textContent || '').trim() === before;
+      }
       // back to the landmark lane, as the next check expects
       q('.pointlane[data-tier=LM] .name').click(); await sleep3(300);
       // viewing: the editing tools are not there, and a line says that it is read-only and how to edit
       toggleMode(); await sleep3(300);
-      res.tb_view_off = !q('.toolbar [data-tool=insert]') && !q('.toolbar [data-tool=cut]') && !q('.toolbar [data-tool=delete]') && /Click Edit/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.find');
+      res.tb_view_off = !q('.toolbar [data-tool=insert]') && !q('.toolbar [data-tool=merge]') && !q('.toolbar [data-tool=delete]') && /Click Edit/.test((q('.toolbar .hint') || {}).textContent || '') && !!q('.toolbar button.find');
       toggleMode(); await sleep3(300);
       res.tb_back_editing = (isEditing() && /Lane\s+LM/.test((q('.toolbar .status') || {}).textContent || ''));
       // the Insert tool (design 18): chosen by its button, a click on an interval of the lane being edited cuts it where the pointer is and
@@ -2093,6 +2077,21 @@ const selfCheckScript = `
         const lf = d && d.querySelector('input.left-field');
         const rf = d && d.querySelector('input.right-field');
         res.pair_edit = !!d && !!lf && !!rf && /^Boundary in ipa/.test(d.getAttribute('aria-label') || '') && !q('dialog[open]') && !d.querySelector('button.more');
+        // the side being named is lit and the other hatched (design 22 step 4), in the lane and over the signal, meeting at the boundary;
+        // the focus moved to the other card swaps them
+        const rect = (e) => e.getBoundingClientRect();
+        const layers = () => Array.from(document.querySelectorAll('.sides-layer')).map(l => ({ lane: !!l.closest('.tier'), lit: rect(l.querySelector('.side-lit')), dim: rect(l.querySelector('.side-dim')) }));
+        if (lf) lf.focus();
+        await sleep(150);
+        const onLeft = layers();
+        if (rf) rf.focus();
+        await sleep(150);
+        const onRight = layers();
+        const meet = (a, b) => Math.abs(a.right - b.left) <= 1.5;
+        res.pair_sides = onLeft.length === 2 && onRight.length === 2 && onLeft.filter(x => x.lane).length === 1
+          && onLeft.every(x => x.lit.width > 0 && x.dim.width > 0 && meet(x.lit, x.dim)) && onRight.every(x => meet(x.dim, x.lit))
+          && Math.abs(onLeft[0].lit.right - onLeft[1].lit.right) <= 1.5;
+        if (!res.pair_sides) res.pair_sides_dbg = JSON.stringify({ onLeft, onRight });
         const later = d && d.querySelector('.nudge button.later');
         if (later) { later.click(); await sleep(200); }
         const hNow = () => handles().find(x => x.getAttribute('aria-valuenow') !== at0 && Math.abs(Number(x.getAttribute('aria-valuenow')) - Number(at0)) <= 2);
@@ -2100,6 +2099,7 @@ const selfCheckScript = `
         if (lf) { lf.focus(); lf.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }
         await sleep(300);
         res.pair_escape = moved && !dlg() && unsaved() === u0 && !hNow();
+        res.pair_sides_gone = !document.querySelector('.sides-layer');
         if (!res.pair_escape) res.pair_dbg = JSON.stringify({ moved, open: !!dlg(), u: unsaved(), u0, at0 });
         // again, and this time a label kept
         const h2 = handles().find(x => x.getAttribute('aria-valuenow') === at0);
@@ -2148,9 +2148,7 @@ const selfCheckScript = `
       if (!isEditing()) toggleMode();
       await sleep(300);
       const btn = (t) => Array.from(document.querySelectorAll('.toolbar button')).find(b => tbName(b) === t);
-      await selOpen();
       res.merge_buttons = !!btn('Insert tool') && !!btn('Merge') && !btn('Split') && !btn('Add') && !Array.from(document.querySelectorAll('.toolbar button')).some(b => /Cut interval/.test(b.textContent));
-      await selClose();
       const base = unsaved(), before = all().length;
       const [a, b] = all(); const ta = a.textContent.trim(), tb = b.textContent.trim();
       a.click(); await sleep(300);
@@ -2405,7 +2403,7 @@ const selfCheckScript = `
       fb.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await sleep(150);
     }
     {
-      // Change a label that is already there, without the cursor on it (the toolbar's Label, or F2): the popup points at the item's own
+      // Change a label that is already there, without the cursor on it (F2): the popup points at the item's own
       // start, the item is marked there, the cursor stays where it is, and one edit is made. An interval, last of the checks that
       // count on the selection and the view, and then a landmark is selected again for the ones that follow.
       {

@@ -23,7 +23,7 @@
 		saving = false,
 		canUndo,
 		canRedo,
-		tools,
+		merge,
 		palette = null,
 		activeTool = 'select',
 		dirty,
@@ -44,11 +44,7 @@
 		onUndo = () => {},
 		onRedo = () => {},
 		onTool = (_: ToolId) => {},
-		onLabel = () => {},
 		onMerge = () => {},
-		onCut = () => {},
-		onCopy = () => {},
-		onPaste = () => {},
 		onFind = () => {},
 		onNesting = () => {},
 		onSave = () => {},
@@ -69,7 +65,7 @@
 		palette?: Record<ToolId, Tool> | null;
 		/** The tool chosen, which a click and the Alt keys change. */
 		activeTool?: ToolId;
-		tools: { label: Tool; merge: Tool; cut: Tool; copy: Tool; paste: Tool };
+		merge: Tool;
 		dirty: boolean;
 		editCount: number;
 		/** The last thing that happened, and whether it went wrong. */
@@ -96,11 +92,7 @@
 		onUndo?: () => void;
 		onRedo?: () => void;
 		onTool?: (id: ToolId) => void;
-		onLabel?: () => void;
 		onMerge?: () => void;
-		onCut?: () => void;
-		onCopy?: () => void;
-		onPaste?: () => void;
 		onFind?: () => void;
 		onNesting?: () => void;
 		onSave?: () => void;
@@ -122,11 +114,11 @@
 	const WAIT_SAVING = 'Saving your edits. Try again in a moment.';
 	const MAX_LISTED = 8;
 
-	let open = $state<'checks' | 'actions' | null>(null);
-	// A popup whose button has gone (Edit left, or the last item outside its lane put right) is closed: nothing else would, and the page
+	let open = $state<'checks' | null>(null);
+	// A popup whose button has gone (the last item outside its lane put right) is closed: nothing else would, and the page
 	// leaves its own keys alone while one is open.
 	$effect(() => {
-		if ((open === 'actions' && !editMode) || (open === 'checks' && !showChecks)) open = null;
+		if (open === 'checks' && !showChecks) open = null;
 	});
 	$effect(() => {
 		const now = open !== null;
@@ -138,10 +130,8 @@
 	});
 	let root = $state<HTMLElement | null>(null);
 
-	// What each command can do now. Everything that changes the annotations waits while a save is under way (what is being
-	// saved is the edits as they were when it began); Copy changes nothing and does not wait.
-	const on = (t: Tool, waits = true) => t.enabled && !(waits && saving);
-	const why = (t: Tool, waits = true) => (waits && saving && t.enabled ? WAIT_SAVING : t.title);
+	// Everything that changes the annotations waits while a save is under way (what is being saved is the edits as they were when it began).
+	let mergeOn = $derived(merge.enabled && !saving);
 	let undoOn = $derived(canUndo && !saving);
 	let redoOn = $derived(canRedo && !saving);
 	const history = (can: boolean, what: string, key: string) => (saving ? WAIT_SAVING : can ? `${what} (${key})` : `Nothing to ${what.toLowerCase()}`);
@@ -184,7 +174,6 @@
 	});
 	// A control that is hidden when the bar narrows may be the one that had the Tab stop.
 	function resized() {
-		if (open === 'actions') open = null; // the menu is placed from its button, which may have moved
 		queueMicrotask(() => rove());
 	}
 	// A button pressed with the mouse does not keep the keyboard: the arrows then move the page's window and cursor, as they do before the
@@ -223,7 +212,7 @@
 			(body?.querySelector<HTMLElement>('button') ?? body)?.focus();
 		});
 	});
-	// Up and down move between the rows of the open popup (the Actions menu, or the Checks panel), round the ends; Home and End go to the first and last.
+	// Up and down move between the rows of the open popup (the Checks panel), round the ends; Home and End go to the first and last.
 	function menuKey(e: KeyboardEvent) {
 		if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || !open) return;
 		// the rows are real buttons that stay focusable when a command cannot act (aria-disabled, not disabled), so every one can be reached
@@ -307,38 +296,18 @@
 					{/each}
 				</span>
 			{/if}
-			<span class="more" role="group" aria-label="Actions">
+			<span class="group" role="group" aria-label="Actions">
 				<button
 					type="button"
-					class="xk-button tbtn actions"
-					data-popup="actions"
-					aria-haspopup="menu"
-					aria-expanded={open === 'actions'}
-					title="What to do with the selection: merge, label, cut, copy, paste"
-					onclick={() => (open = open === 'actions' ? null : 'actions')}
+					class="xk-button tbtn"
+					data-tool="merge"
+					aria-label="Merge"
+					aria-disabled={mergeOn ? undefined : 'true'}
+					title={saving && merge.enabled ? WAIT_SAVING : merge.title}
+					onclick={() => run(mergeOn, onMerge)}
 				>
-					Actions <Icon name="chevron" size="0.9em" />
+					<Icon name="merge" /><span class="words"> Merge</span>
 				</button>
-				{#if open === 'actions'}
-					<div class="xk-menu popup" role="menu" aria-label="Commands for the selection" data-popup-body="actions" onkeydown={menuKey} tabindex="-1">
-						{#each [['merge', 'merge', 'Merge', tools.merge, true, onMerge], ['label', 'tag', 'Label', tools.label, true, onLabel], ['cut', 'cut', 'Cut', tools.cut, true, onCut], ['copy', 'copy', 'Copy', tools.copy, false, onCopy], ['paste', 'paste', 'Paste', tools.paste, true, onPaste]] as const as [id, icon, label, t, waits, go] (id)}
-							{#if id === 'cut'}<div class="xk-menu-sep" role="separator"></div>{/if}
-							<button
-								type="button"
-								role="menuitem"
-								class="xk-menu-item"
-								data-tool={id}
-								aria-disabled={on(t, waits) ? undefined : 'true'}
-								title={why(t, waits)}
-								onclick={() => on(t, waits) && choose(go)}
-							>
-								<Icon name={icon} />
-								<span class="grow">{label}</span>
-								<span class="key">{K[id]}</span>
-							</button>
-						{/each}
-					</div>
-				{/if}
 			</span>
 		{:else}
 			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Click Edit to change labels and boundaries.'}</span>
@@ -426,7 +395,7 @@
 
 	<div class="strip">
 		{#if !editMode && lanes.length > 0}
-			<label class="lines" title="The lane whose span and boundary lines are drawn over the signal, and that the step keys go along (y: the next lane, Y: none)">
+			<label class="lines" title="Show one lane's boundaries over the signal">
 				Lines
 				<select
 					data-lines
@@ -542,21 +511,10 @@
 		gap: 0.15rem;
 	}
 	.group + .group,
-	.switch + .group,
-	.group + .more {
+	.switch + .group {
 		padding-left: 0.4rem;
 		border-left: 1px solid var(--border);
 	}
-	.more {
-		display: inline-flex;
-		position: relative;
-	}
-	.xk-menu-sep {
-		height: 1px;
-		margin: 0.2rem 0;
-		background: var(--border);
-	}
-
 	/* the tools: no edge until they are pointed at, so the bar reads as a few groups and not a row of boxes */
 	.tbtn {
 		display: inline-flex;
@@ -709,9 +667,6 @@
 	.popup {
 		top: calc(100% + 0.3rem);
 	}
-	.more .popup {
-		left: 0;
-	}
 	.checksbtn.warn {
 		color: var(--danger);
 	}
@@ -762,10 +717,6 @@
 	.key {
 		color: var(--muted);
 		font-size: 0.75rem;
-	}
-	.xk-menu-item[aria-disabled='true'] {
-		color: var(--faint);
-		cursor: default;
 	}
 
 	/* narrow: the words go, and Checks is its count */

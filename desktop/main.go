@@ -52,6 +52,9 @@ func main() {
 	}
 }
 
+// instanceWait is how long a start waits for another on the same folder that is starting or ending.
+const instanceWait = 10 * time.Second
+
 func run() error {
 	data := flag.String("data", defaultData(), "folder for this user's corpus, objects and catalog")
 	uiDir := flag.String("ui", "", "serve the SPA from this folder (ui/build) instead of the embedded copy")
@@ -81,12 +84,37 @@ func run() error {
 		}
 		*data = tmp // never the person's own corpus
 	}
+	// Before anything is started or written: a start on a folder that has its mxklab already only asks for that window.
+	var inst *instance
+	var instErr error
+	if *data != "" {
+		if inst, instErr = claimInstance(*data, instanceWait); inst == nil && instErr == nil {
+			if *check != "" { // a check that did not run must not look like one that passed
+				return fmt.Errorf("mxklab is already running on %s: close it before a check", *data)
+			}
+			fmt.Fprintln(os.Stderr, "mxklab is already running: showing its window.")
+			return nil
+		}
+	}
+	if inst != nil {
+		defer inst.Close() // deferred first, so that it is given up last, when the catalog is closed
+	}
 	if !hasOutput { // started from the Start menu: no terminal, so what would be printed goes to a file
-		startLogFile(*data)
+		if instErr != nil {
+			startLogFile("") // the temporary folder: the log in the data folder is the running one's
+		} else {
+			startLogFile(*data)
+		}
 	}
 	if err := requireData(*data); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	if instErr != nil {
+		return instErr
+	}
+	if inst.problem != nil {
+		log.Printf("a second start will not be able to show this window: %v", inst.problem)
 	}
 	wantW, wantH, err := parseSize(*size)
 	if err != nil {
@@ -305,7 +333,23 @@ func run() error {
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if guard.requested() {
 			e.Cancel()
+		} else {
+			inst.stopAnswering() // the window is going
 		}
+	})
+	// Another start on this folder wants to see the window (instance.go). Not before it is shown: there is none until then.
+	var shown sync.Once
+	win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+		shown.Do(func() {
+			go func() {
+				for range inst.show {
+					logger.Info("another start asked for the window")
+					win.UnMinimise()
+					win.Show()
+					win.Focus()
+				}
+			}()
+		})
 	})
 	if *check != "" {
 		// Reached only when the hook let the close through: the window really is going.
@@ -331,7 +375,9 @@ func run() error {
 			wails.Quit()
 		}()
 	}
-	return wails.Run()
+	err = wails.Run()
+	inst.stopAnswering() // the window has gone; a start from now on takes over when this one has ended
+	return err
 }
 
 // sizeWindow sets the window to wantW x wantH, or, when those are 0, to a share of the screen it opened on

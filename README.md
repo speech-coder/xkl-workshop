@@ -66,8 +66,8 @@ cloud will run, with nothing at any provider: sign-in by e-mail (`tiny-auth-ws`,
 Mailpit), Caddy in front (`tiny-proxy-ws`), and the orchestrator checking the signed identity over a
 bucket in a local Garage.
 
-The login card is the sibling repository `tiny-auth-ui`, linked while it is unpublished: clone it next
-to this folder and run `bun link` there, then `bun install` in `ui/`.
+The login card is [`tiny-auth-ui`](https://github.com/speech-coder/tiny-auth-ui), which `bun install`
+fetches at the commit named in `ui/package.json`; change the commit there to take a newer one.
 
 Needs, once: Garage and Mailpit running from `~/garage` and `~/mailpit` (`docker compose up -d`, and
 `~/garage/setup.sh` the first time), `caddy` on the PATH, and `tiny-auth-ws` built in
@@ -124,3 +124,9 @@ and Caddy's own rules (those are tested in `tiny-proxy-ws`).
 `xkl-ws` (C++/Drogon) does the DSP and stays a separate repository and process
 — W2. Additional analyzers register as further web services behind the same
 REST contract rather than linking in.
+
+## Licences
+
+mxklab is under the MIT License (`LICENSE`). What the app carries from others is listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), written by `python3 scripts/third-party-notices.py`;
+run it again after changing a Go or web dependency.

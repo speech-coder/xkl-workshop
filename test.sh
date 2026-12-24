@@ -15,9 +15,10 @@ step() { # name, folder, command
 	echo "== $1"
 	(cd "$2" && eval "$3") || failed+=("$1")
 }
-# the type errors main already has are listed, not new ones told apart: the count is what to compare
+# the type errors main already has are listed, not new ones told apart: the count is what to compare. There is no warning
+# on main, and the build prints them (an unused style, say), so any is a failure.
 # --output machine: the form with the count in capitals, which svelte-check otherwise picks only for some callers
-typecheck='out=$(bun x svelte-check --threshold error --output machine 2>&1); echo "$out" | tail -1; n=$(echo "$out" | grep -o "[0-9]* ERRORS" | cut -d" " -f1); [[ -n $n && $n -le ${KNOWN_TYPE_ERRORS:-6} ]] || { echo "$out"; false; }'
+typecheck='out=$(bun x svelte-check --threshold warning --output machine 2>&1); echo "$out" | tail -1; n=$(echo "$out" | grep -o "[0-9]* ERRORS" | cut -d" " -f1); w=$(echo "$out" | grep -o "[0-9]* WARNINGS" | cut -d" " -f1); [[ -n $n && $n -le ${KNOWN_TYPE_ERRORS:-6} && $w == 0 ]] || { echo "$out"; false; }'
 # run a check that says what is wrong by printing it: it fails if it prints anything, and shows what
 clean() { local out; out=$("$@" 2>&1); local rc=$?; [[ -z $out && $rc == 0 ]] || { echo "$out"; false; }; }
 step "ui tests" ui "bun run test"

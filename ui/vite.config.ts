@@ -3,8 +3,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
 	plugins: [sveltekit()],
-	// tiny-auth-ui is linked from a sibling folder while it is unpublished, and has its own
-	// node_modules: without this the page would run two copies of Svelte.
+	// One copy of Svelte, also when tiny-auth-ui is linked from a local checkout that has
+	// its own node_modules.
 	// Under test, Svelte's browser build, or mount() is the server one and refuses to run.
 	resolve: { dedupe: ['svelte'], ...(process.env.VITEST ? { conditions: ['browser'] } : {}) },
 	server: {

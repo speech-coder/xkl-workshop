@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SideShade from './SideShade.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { sampleToX, spanToWidth, xToSample, type TimelineState } from '../timeline/timeline';
 	import StepButtons from './StepButtons.svelte';
@@ -83,6 +84,7 @@
 		onInsertSpan = null,
 		onDeleteClick = null,
 		onBoundaryOpen = null,
+		sides = null,
 		runIds = null,
 		onRange = null,
 		onExtend = null,
@@ -138,7 +140,8 @@
 		onInsertSpan?: ((from: number, to: number) => void) | null;
 		/** The Delete tool is on in this lane: a click on an interval asks to delete it (after selecting it), and a double-click does nothing more. */
 		onDeleteClick?: ((interval: Interval) => void) | null;
-		/** A double click or a right click on a boundary: the page opens the interval it starts, in Properties. */
+		/** The two sides of the boundary whose popup is open in this lane: the one being named lit, the other hatched (design 22 step 4). */
+		sides?: { lit: [number, number]; dim: [number, number] } | null;
 		/** A double or right click on a boundary; true when it was taken (false: there is none there, and the label is opened instead). */
 		onBoundaryOpen?: ((boundary: { sample: number }) => boolean | void) | null;
 		/** The labels of a run (design 18, T5): marked as selected, with the one that is the selection. */
@@ -671,7 +674,7 @@
 	</div>
 	<!-- A drag across the lane (Insert) has its keyboard form in Enter at the cursor. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="track" data-timeline bind:this={trackEl} bind:clientWidth={trackW} onpointerdown={pressLane}>
+	<div class="track" class:sided={sides !== null} data-timeline bind:this={trackEl} bind:clientWidth={trackW} onpointerdown={pressLane}>
 		{#each intervals as iv (iv.id)}
 			<!-- Cut to the lane: one that ended before it began is not drawn, and one that began before it
 			     starts at its left edge, so its label is there and no two boxes overlap (tiers/visible.ts). -->
@@ -713,6 +716,9 @@
 				</button>
 			{/if}
 		{/each}
+		{#if sides}
+			<SideShade lit={sides.lit} dim={sides.dim} {timeline} width={trackW} />
+		{/if}
 		{#each handles as bd (bd.id)}
 			{@const at = drag && drag.bd.id === bd.id ? drag.sample : bd.sample}
 			{#if bd.passive}
@@ -1036,6 +1042,11 @@
 	.interval.active {
 		background: var(--accent-soft);
 		color: var(--accent-text);
+	}
+	/* While the two sides of a boundary are lit and hatched, the selected label's own fill would make its side look lit too. */
+	.sided .interval.active {
+		background: transparent;
+		color: inherit;
 	}
 	/* A run of labels: each is selected, and a bar along the top says so as well as the colour does. */
 	.interval.run {

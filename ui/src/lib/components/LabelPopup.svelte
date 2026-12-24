@@ -53,6 +53,7 @@
 		onStop = () => {},
 		onSoundReset = (_text: string, _ok: boolean) => {},
 		boundary = null,
+		onSide = (_side: 'left' | 'right' | null) => {},
 		readOnly = false,
 		onMove = (_ms: number) => {},
 		onCommit = (_text: string, _target: unknown, _left?: string) => {},
@@ -94,6 +95,8 @@
 		boundary?: { earlier: boolean; later: boolean } | null;
 		/** Only plays: the labels are shown, not fields (View, W150). With two cards only. */
 		readOnly?: boolean;
+		/** Which side is being named (the card with the focus), for the page to light it; null with one card. */
+		onSide?: (side: 'left' | 'right' | null) => void;
 		/** Move the boundary by this many ms (negative: earlier). */
 		onMove?: (ms: number) => void;
 		/** The label, and the left card's when there is one and it was changed (undefined: leave it as it is). */
@@ -148,6 +151,11 @@
 		focused = true;
 		first.focus();
 		first.select();
+	});
+
+	$effect(() => {
+		const now = twoSided ? side : null;
+		untrack(() => onSide(now));
 	});
 
 	const fieldOf = (which: 'left' | 'right') => (which === 'left' ? leftField : field);

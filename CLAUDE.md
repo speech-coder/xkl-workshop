@@ -59,6 +59,7 @@ reasoning is recorded.
 - **The desktop app** (Wails v3, `desktop/`; W51, W53): the real SPA in a native window with the `xkl-ws`
   sidecar, bundled fonts (W52), a settings file with zoom and font size (W65, W69). Linux only so far;
   `desktop/check.sh` drives the real window (see its README).
+  One runs per data folder: a second start shows the first's window and ends (W153, `desktop/instance.go`).
 - **`./dev.sh`** starts all three services in one terminal.
 
 ### What is a placeholder
@@ -338,14 +339,8 @@ need: an unfiltered pull request response is several screens long.
   `cd /mnt/c && powershell.exe -NoProfile -Command "Set-Location '\\wsl.localhost\Ubuntu\home\giovanni\xkl-workshop'; git ..."`.
   Pass long commit messages with `git commit -F <file>` so two layers of shell
   quoting cannot mangle them.
-- **`tiny-auth-lib` is a private module** (`github.com/speech-coder/tiny-auth-lib`, a sibling
-  repository, see `docs/design/00-plan.md`). Go can fetch it only with
-  `GOPRIVATE=github.com/speech-coder/*` and git credentials for GitHub; neither WSL git nor
-  Go has them by default. Once fetched it is in the module cache and builds are offline, so
-  this matters on a fresh machine or in CI. One way that changes no git configuration: run
-  the first `go build` or `go mod download` with a one-command credential helper that asks
-  the Windows `gh` for its token (`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper
-  GIT_CONFIG_VALUE_0=<script that prints username= and password=>`).
+- **`tiny-auth-lib` and `tiny-auth-ui` are sibling repositories**, both public, so a fresh
+  machine needs no credentials for them (see `docs/design/00-plan.md`).
 - **This repository is private** while incubating, but licensed **MIT** (`LICENSE`), like `xkl` and `xkl-ws`, since the
   upstream relicense landed (W20). Cloud services are AGPL-3.0 (W49).
 - Node and bun are WSL-native; `npm` was installed separately because Ubuntu's

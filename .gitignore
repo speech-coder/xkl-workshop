@@ -56,3 +56,6 @@
 # Python bytecode from the scripts
 __pycache__/
 *.pyc
+
+# Application data written under the working folder by a test run.
+.local/

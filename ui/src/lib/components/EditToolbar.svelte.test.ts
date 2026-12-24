@@ -19,7 +19,7 @@ const base = () => ({
 	editMode: true,
 	canUndo: true,
 	canRedo: false,
-	tools: { label: no('Select an interval or a landmark first'), merge: no('Select an interval first'), cut: no('Select something first'), copy: ok('Copy it (Ctrl+C)'), paste: no('Nothing copied yet') },
+	merge: no('Select an interval first'),
 	dirty: false,
 	editCount: 0,
 	autosave: { enabled: false, seconds: 5 }
@@ -34,7 +34,7 @@ function show(over: Record<string, unknown> = {}) {
 			props: {
 				...base(),
 				onMode: (e: boolean) => calls.push(e ? 'edit' : 'view'),
-				onUndo: rec('undo'), onRedo: rec('redo'), onLabel: rec('label'), onMerge: rec('merge'), onCut: rec('cut'), onCopy: rec('copy'), onPaste: rec('paste'), onDelete: rec('delete'),
+				onUndo: rec('undo'), onRedo: rec('redo'), onMerge: rec('merge'), onDelete: rec('delete'),
 				onFind: rec('find'), onNesting: rec('nesting'), onSave: rec('save'), onGoTo: (i: number) => calls.push('goto' + i),
 				...over
 			}
@@ -43,14 +43,7 @@ function show(over: Record<string, unknown> = {}) {
 	flushSync();
 	const q = <T extends Element>(s: string) => document.querySelector(s) as T;
 	const qa = (s: string) => Array.from(document.querySelectorAll<HTMLElement>(s));
-	// the clipboard and the selection's commands are rows of the Actions menu: open it when the row is not there
-	const tool = (id: string) => {
-		if (!document.querySelector(`[data-tool=${id}]`) && ['merge', 'label', 'cut', 'copy', 'paste'].includes(id)) {
-			document.querySelector<HTMLElement>('[data-popup=actions]')?.click();
-			flushSync();
-		}
-		return q<HTMLButtonElement>(`[data-tool=${id}]`);
-	};
+	const tool = (id: string) => q<HTMLButtonElement>(`[data-tool=${id}]`);
 	const click = (el: Element) => (el.dispatchEvent(new MouseEvent('click', { bubbles: true })), flushSync());
 	const status = () => q('.status').textContent!.replace(/\s+/g, ' ').trim();
 	return { calls, q, qa, tool, click, status };
@@ -90,11 +83,11 @@ describe('view mode and edit mode', () => {
 		expect(v.q('button.find')).not.toBeNull();
 		expect(v.q('.bar').getAttribute('role')).toBe('toolbar');
 	});
-	it('shows history, the tool palette and one Actions menu in Edit mode, each icon with a name of its own', () => {
+	it('shows history, the tool palette and Merge in Edit mode, each icon with a name of its own', () => {
 		const v = show();
 		expect(v.qa('.bar [role=group]').map((g) => g.getAttribute('aria-label') + ':' + Array.from(g.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') || b.textContent!.trim()).join('+')).filter((s) => !s.startsWith('Mode') && !s.startsWith('Editing tool'))).toEqual([
 			'History:Undo+Redo',
-			'Actions:Actions'
+			'Actions:Merge'
 		]);
 		for (const b of v.qa('.tbtn')) expect(b.getAttribute('aria-label') || b.textContent!.trim()).not.toBe('');
 		expect(v.q('.bar').classList.contains('edit') || v.q('.toolbar').classList.contains('edit')).toBe(true);
@@ -114,10 +107,13 @@ describe('a command that cannot act', () => {
 		expect(merge.disabled).toBe(false);
 		expect(merge.title).toBe('Select an interval first');
 		v.click(merge);
-		v.click(v.tool('cut'));
 		expect(v.calls).toEqual([]);
-		v.click(v.tool('copy'));
-		expect(v.calls).toEqual(['copy']);
+	});
+	it('merges when it can', () => {
+		const v = show({ merge: ok('Merge it (Ctrl+J)') });
+		expect(v.tool('merge').textContent!.trim()).toBe('Merge');
+		v.click(v.tool('merge'));
+		expect(v.calls).toEqual(['merge']);
 	});
 	it('says Nothing to undo, and undoes when there is something', () => {
 		const v = show();
@@ -127,35 +123,13 @@ describe('a command that cannot act', () => {
 		v.click(v.tool('undo'));
 		expect(v.calls).toEqual(['undo']);
 	});
-	it('waits for a save under way: nothing that changes the annotations acts, Copy still does', () => {
-		const v = show({ saving: true, dirty: true, editCount: 2, tools: { ...base().tools, cut: ok('Cut it') } });
-		for (const id of ['undo', 'cut']) {
+	it('waits for a save under way: nothing that changes the annotations acts', () => {
+		const v = show({ saving: true, dirty: true, editCount: 2, merge: ok('Merge it') });
+		for (const id of ['undo', 'merge']) {
 			expect(v.tool(id).getAttribute('aria-disabled'), id).toBe('true');
 			v.click(v.tool(id));
 		}
-		expect(v.tool('cut').title).toMatch(/Saving your edits/);
-		v.click(v.tool('copy'));
-		expect(v.calls).toEqual(['copy']);
-	});
-});
-
-describe('the Label tool', () => {
-	it('is dimmed with its reason until something is selected, and then opens the label popup', () => {
-		const off = show();
-		expect(off.tool('label').getAttribute('aria-disabled')).toBe('true');
-		expect(off.tool('label').title).toBe('Select an interval or a landmark first');
-		off.click(off.tool('label'));
-		expect(off.calls).toEqual([]);
-		document.body.innerHTML = '';
-		const on = show({ tools: { ...base().tools, label: ok('Change the label of the label "a" of words (F2)') } });
-		expect(on.tool('label').textContent).toMatch(/Label/);
-		on.click(on.tool('label'));
-		expect(on.calls).toEqual(['label']);
-	});
-	it('waits for a save under way', () => {
-		const v = show({ saving: true, dirty: true, editCount: 1, tools: { ...base().tools, label: ok('Change it (F2)') } });
-		expect(v.tool('label').getAttribute('aria-disabled')).toBe('true');
-		v.click(v.tool('label'));
+		expect(v.tool('merge').title).toMatch(/Saving your edits/);
 		expect(v.calls).toEqual([]);
 	});
 });
@@ -296,20 +270,7 @@ describe('the checks that have something to say', () => {
 	});
 });
 
-describe('the Actions menu', () => {
-	it('opens a menu of Merge, Label, Cut, Copy and Paste with their keys, and the rows do what the buttons did', () => {
-		const v = show({ tools: { ...base().tools, cut: ok('Cut it') } });
-		v.click(v.q('[data-popup=actions]'));
-		const rows = v.qa('[role=menu] [role=menuitem]');
-		expect(rows.map((r) => r.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Merge Ctrl+J', 'Label F2', 'Cut Ctrl+X', 'Copy Ctrl+C', 'Paste Ctrl+V']);
-		expect(rows[4].getAttribute('aria-disabled')).toBe('true');
-		expect(rows[4].title).toBe('Nothing copied yet');
-		v.click(rows[4]);
-		expect(v.calls).toEqual([]);
-		v.click(rows[2]);
-		expect(v.calls).toEqual(['cut']);
-		expect(v.q('[role=menu]')).toBeNull();
-	});
+describe('an open popup', () => {
 	it('tells the page a popup is open, so its keys wait', () => {
 		let open = false;
 		const props = { ...base(), outside: [{ lane: 'a', label: 'x', ms: 1, reason: 'r' }] };
@@ -429,7 +390,7 @@ describe('what the review found', () => {
 		v.click(v.q('button.mode[data-mode=edit]'));
 		expect(v.calls).toEqual([]);
 	});
-	it('closes the menu when Edit is left, and the list when nothing is outside any more, so the page gets its keys back', () => {
+	it('closes the list when nothing is outside any more, so the page gets its keys back', () => {
 		const props = $state({ ...base(), outside: [{ lane: 'a', label: 'x', ms: 1, reason: 'r' }], popupOpen: false });
 		mounted.push(mount(EditToolbar, { target: document.body, props }));
 		flushSync();
@@ -439,15 +400,6 @@ describe('what the review found', () => {
 		props.outside = [];
 		flushSync();
 		expect(document.querySelector('[role=dialog]')).toBeNull();
-		expect(props.popupOpen).toBe(false);
-		props.outside = [{ lane: 'a', label: 'x', ms: 1, reason: 'r' }];
-		flushSync();
-		document.querySelector<HTMLElement>('[data-popup=actions]')!.click();
-		flushSync();
-		expect(props.popupOpen).toBe(true);
-		props.editMode = false;
-		flushSync();
-		expect(document.querySelector('[role=menu]')).toBeNull();
 		expect(props.popupOpen).toBe(false);
 	});
 	it('closes a popup on a press inside the toolbar but outside the popup', () => {
@@ -462,17 +414,6 @@ describe('what the review found', () => {
 		v.q('[role=dialog]').dispatchEvent(new Event('pointerdown', { bubbles: true }));
 		flushSync();
 		expect(v.q('[role=dialog]')).not.toBeNull();
-	});
-	it('leaves the menu rows out of the arrow keys of the bar', async () => {
-		const v = show();
-		v.click(v.q('[data-popup=actions]'));
-		await Promise.resolve();
-		const own = v.qa('.bar button').filter((b) => !b.closest('[data-popup-body]'));
-		expect(own.filter((b) => b.tabIndex === 0)).toHaveLength(1);
-		// the rows are not part of the bar's one Tab stop, and are not given or taken one by it
-		const rows = v.qa('[role=menuitem]');
-		expect(rows.length).toBeGreaterThan(0);
-		expect(own.some((b) => rows.includes(b))).toBe(false);
 	});
 });
 
@@ -519,10 +460,10 @@ describe('the keyboard after a button of the bar is pressed', () => {
 
 describe('what the cold review found', () => {
 	it('lets the page have its keys back when the toolbar goes away with a popup open', () => {
-		const props = $state({ ...base(), popupOpen: false });
+		const props = $state({ ...base(), settingsError: 'x', popupOpen: false });
 		const m = mount(EditToolbar, { target: document.body, props });
 		flushSync();
-		document.querySelector<HTMLElement>('[data-popup=actions]')!.click();
+		document.querySelector<HTMLElement>('button.checksbtn')!.click();
 		flushSync();
 		expect(props.popupOpen).toBe(true);
 		unmount(m);
@@ -541,22 +482,6 @@ describe('what the cold review found', () => {
 		document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 		flushSync();
 		expect(v.q('[role=dialog]')).toBeNull();
-	});
-	it('closes the Actions menu when the window is resized, and says it is a menu', () => {
-		const v = show();
-		expect(v.q('[data-popup=actions]').getAttribute('aria-haspopup')).toBe('menu');
-		v.click(v.q('[data-popup=actions]'));
-		expect(v.q('[role=menu]')).not.toBeNull();
-		window.dispatchEvent(new Event('resize'));
-		flushSync();
-		expect(v.q('[role=menu]')).toBeNull();
-	});
-	it('separates the clipboard from Merge and Label in the menu, and names the menu apart from its group', () => {
-		const v = show();
-		v.click(v.q('[data-popup=actions]'));
-		const kids = Array.from(v.q('[role=menu]').children).map((c) => c.getAttribute('role'));
-		expect(kids).toEqual(['menuitem', 'menuitem', 'separator', 'menuitem', 'menuitem', 'menuitem']);
-		expect(v.q('[role=menu]').getAttribute('aria-label')).not.toBe(v.q('[role=group][aria-label=Actions]').getAttribute('aria-label'));
 	});
 });
 
@@ -605,15 +530,12 @@ describe('arrow keys in the Checks panel', () => {
 		arrow('ArrowDown');
 		expect(document.activeElement).toBe(rows[0]);
 	});
-	it('keeps its keys from the page behind it, and goes to the ends of the Actions menu too', async () => {
-		const v = show();
+	it('keeps its keys from the page behind it', async () => {
+		const v = await open();
 		let reached = false;
 		const seen = () => (reached = true);
 		window.addEventListener('keydown', seen);
-		v.click(v.q('[data-popup=actions]'));
-		await Promise.resolve();
-		await Promise.resolve();
-		const rows = v.qa('[role=menu] button');
+		const rows = v.qa('[role=dialog] button');
 		arrow('End');
 		expect(document.activeElement).toBe(rows[rows.length - 1]);
 		arrow('Home');

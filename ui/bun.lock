@@ -5,7 +5,7 @@
     "": {
       "name": "ui",
       "dependencies": {
-        "tiny-auth-ui": "link:tiny-auth-ui",
+        "tiny-auth-ui": "github:speech-coder/tiny-auth-ui#e53629c",
       },
       "devDependencies": {
         "@eslint/js": "^10.0.1",
@@ -452,7 +452,7 @@
 
     "svelte-eslint-parser": ["svelte-eslint-parser@1.8.1", "", { "dependencies": { "eslint-scope": "^8.2.0", "eslint-visitor-keys": "^4.0.0", "espree": "^10.0.0", "postcss": "^8.4.49", "postcss-scss": "^4.0.9", "postcss-selector-parser": "^7.0.0", "semver": "^7.7.2" }, "peerDependencies": { "svelte": "^3.37.0 || ^4.0.0 || ^5.0.0" }, "optionalPeers": ["svelte"] }, "sha512-5zgKBqAf6V8Jyrmr1jViksyG4NKT8NheYwkdxRaMRDAqpGWi9wR8ktcGrAZbfMn/PHUp1BWzAp0cYQECkWuAMA=="],
 
-    "tiny-auth-ui": ["tiny-auth-ui@link:tiny-auth-ui", {}],
+    "tiny-auth-ui": ["tiny-auth-ui@github:speech-coder/tiny-auth-ui#e53629c", { "peerDependencies": { "svelte": "^5.0.0" } }, "speech-coder-tiny-auth-ui-e53629c", "sha512-uCBB4CH/5CvkjXAPVhRKVpc+xiWyJyO3o4AF4RCb0lVu3CiNPOl4iDviDADF8+lHBHJ44Ufoek50JzovGjbO1A=="],
 
     "tinybench": ["tinybench@2.9.0", "", {}, "sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg=="],
 

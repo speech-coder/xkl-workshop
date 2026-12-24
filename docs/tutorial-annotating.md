@@ -102,13 +102,13 @@ as intervals with no label. (Dragging, §3, or `w` `e` `a`, §2, do the two cuts
 | Do this | To |
 |---|---|
 | Click an interval | select it |
-| **F2** or **Enter** | change its label in a popup (Enter keeps it, Escape drops it) |
+| Double-click, right-click, **F2** or **Enter** | change its label in a popup (Enter keeps it, Escape drops it) |
 | **Ctrl+J** or *Merge* | join the selected interval with the next one |
 | **Delete** | delete the selected item (it asks first) |
 | **Ctrl+C / V / X** | copy, paste, cut a label |
 | **Ctrl+F** | find in the labels (Enter next, Esc close) |
 | `<` / `>` | cursor to the previous / next annotation |
-| Double-click an interval | zoom to it |
+| **z** | zoom to the selection |
 
 ## 6. Move a boundary
 

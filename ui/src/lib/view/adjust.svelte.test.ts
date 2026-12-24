@@ -506,6 +506,15 @@ describe('a run of labels (design 18, T5)', () => {
 		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^2 labels selected\. Click one label to paste over it/);
 		expect(view.dirty).toBe(false);
 	});
+	it('Ctrl+V with nothing copied says so (no button is left to say it)', () => {
+		view.selectLabel(lane(), by('she'));
+		view.clip = null;
+		view.saveNote = null;
+		const event = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, cancelable: true });
+		view.onKeydown(event);
+		expect((view.saveNote as { text: string } | null)?.text).toMatch(/^Nothing copied yet/);
+		expect(event.defaultPrevented).toBe(true);
+	});
 	it('an edit gives the run up: the labels are numbered again', () => {
 		view.selectLabel(lane(), by('she'));
 		view.extendRun(lane(), by('ka'));
@@ -908,5 +917,34 @@ describe('a boundary that was there, in the two-card popup (W150, design 22 Q1)'
 		view.cancelPopup(open());
 		open();
 		expect(view.popupSerial).toBe(n + 2);
+	});
+});
+
+describe('the sides of the popup\'s boundary, for the lane and the signal (design 22 step 4)', () => {
+	const open = () => view.openBoundary(lane(), 4 * RATE); // no flush, as above
+
+	it('lights the side being named and hatches the other, and follows a move', () => {
+		adjust();
+		open();
+		expect(view.popupSides).toBeNull(); // until the popup says which card has the focus
+		view.setPopupSide('right');
+		expect(view.popupSides).toEqual({ item: 1, lit: [4 * RATE, 10 * RATE], dim: [1 * RATE, 4 * RATE] });
+		view.setPopupSide('left');
+		expect(view.popupSides).toEqual({ item: 1, lit: [1 * RATE, 4 * RATE], dim: [4 * RATE, 10 * RATE] });
+		view.movePopupBoundary(view.labelPopup!.target, 10);
+		expect(view.popupSides?.lit).toEqual([1 * RATE, 4 * RATE + 160]);
+		expect(view.popupSides?.dim).toEqual([4 * RATE + 160, 10 * RATE]);
+	});
+
+	it('goes with the popup', () => {
+		adjust();
+		open();
+		view.setPopupSide('left');
+		view.cancelPopup(view.labelPopup!.target);
+		expect(view.popupSides).toBeNull();
+		open();
+		view.popupClosed();
+		expect(view.popupSide).toBeNull();
+		expect(view.popupSides).toBeNull();
 	});
 });

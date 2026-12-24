@@ -84,6 +84,7 @@ Costs and risks:
    detection, messages and Reset sound under WSLg.
 3. Moving the boundary from the popup, with the limits of a drag. **Built (W148):** in this lane alone (what was cut is this lane's),
    with a way it cannot go dimmed, and the popup kept the same one as it moves, with what was typed.
-4. The light and the hatching of the sides in the lane and over the signal.
+4. The light and the hatching of the sides in the lane and over the signal. **Built (W151):** in every two-card popup, in Edit and
+   View, following the boundary as it moves.
 5. Later (Q1): a right click on an existing boundary opens the same popup. **Built (W150):** a double or right click, in Edit (labels,
    play, move, one step) and in View (play only, the labels as text).

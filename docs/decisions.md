@@ -2272,3 +2272,24 @@ single one, so a press on a handle stays a drag. Choices:
 - **The window check's waits say what was on the page when they time out** (the dialogs open, the popup, the focus, the search bar): two
   runs of it failed at a Ctrl+F whose search bar did not come within 3 s, at different places and before anything of this was reached,
   and three runs after passed; it was not caught again, so the next time it happens says why.
+
+**The popup's two sides are lit and hatched (W151, design 22 step 4).** 2026-12-24. While a two-card popup is open (a boundary just
+inserted, or one that was there, in Edit or View), the side whose card has the focus is lit in the lane-focus colour and the other is
+hatched, both in the popup's lane and over all the signal tracks, meeting at the boundary. `Tab` or a click on the other card swaps them,
+and they follow the boundary as it moves (they are read from the lane, as what Play plays is). Choices:
+
+- **One component for both places** (`SideShade`), placed by the timeline (W6) and taking no pointer, so a click or a drag under it is
+  as before. It is not drawn on paper.
+- **The hatching is in the text's own colour**, mixed thin, rather than the mockup's black, which would not show in the dark theme.
+- **Nothing else looks lit while they show:** the hover's shade over the signal (W121) and the selected label's fill in the lane are
+  off until the popup closes (review).
+- **The popup says which side** (`onSide`); the page does not watch the focus. A popup with one card says none.
+
+**No Actions menu; Merge is a button (W152).** 2026-12-24. The Edit toolbar is history, the tools (Select, Insert, Delete), **Merge**, Find, Checks and Save. The Actions menu is gone, and with it **Label**, **Cut**, **Copy** and **Paste** as controls: a label is edited where it is (double click, right click, Enter or F2; clearing an interval's label there does what Cut did to it). **Ctrl+C, Ctrl+X and Ctrl+V stay** (W82, W83), since copying a label with its length is what the other gestures do not do. This replaces the button parts of W82, W83 and W118's toolbar. In View, the lane menu keeps its name, **Lines**, and its tooltip is one short sentence.
+
+**A second start shows the running window (W153).** 2026-12-24. One mxklab runs per data folder, since the catalog is one process's at a time (W35); a second start used to end with `catalog: timeout`, and from the Start menu with nothing at all. It now asks the first to show its window and ends. Another folder (`-data`) is another mxklab. Choices:
+
+- **Our own, not the window library's single instance:** that one acts only when the window is made, after the catalog has already been refused; it is one per application, not per folder; and it needs a D-Bus session.
+- **A lock file says who is first, a socket beside it carries the request.** The system drops the lock with the process, so a killed mxklab leaves nothing to clear. The first one writes where the socket is into the folder; a path too long for the system gets a private folder under the temporary one.
+- **A first one that is starting or ending is waited for** (10 s), and then said to be not answering, with the folder.
+- **Raising the window is a request the desktop may decline:** some show only a mark in the task bar.

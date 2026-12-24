@@ -749,3 +749,34 @@ describe('LabelPopup on a label read with a space at an end (review of W150)', (
 		}
 	});
 });
+
+describe('LabelPopup says which side is being named (design 22 step 4)', () => {
+	const two = (over: Record<string, unknown> = {}) => {
+		const sides: unknown[] = [];
+		const v = show({ title: 'New boundary in words', text: '', left: { text: '', span: '' }, span: '', onSide: (x: unknown) => sides.push(x), ...over });
+		return { ...v, sides };
+	};
+
+	it('says the side it opens on, and each one the focus moves to', () => {
+		const v = two();
+		expect(v.sides).toEqual(['left']);
+		v.q<HTMLInputElement>('input.right-field').focus();
+		flushSync();
+		v.q<HTMLInputElement>('input.left-field').focus();
+		flushSync();
+		expect(v.sides).toEqual(['left', 'right', 'left']);
+	});
+
+	it('says it in View too, when a card is clicked', () => {
+		const v = two({ readOnly: true, left: { text: 'a', span: '' }, text: 'b' });
+		v.q('.left-card').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+		flushSync();
+		expect(v.sides).toEqual(['right', 'left']);
+	});
+
+	it('says there is none with one card', () => {
+		const sides: unknown[] = [];
+		show({ onSide: (x: unknown) => sides.push(x) });
+		expect(sides).toEqual([null]);
+	});
+});

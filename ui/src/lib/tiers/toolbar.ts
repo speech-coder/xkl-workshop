@@ -25,8 +25,6 @@ export interface ToolbarState {
 	editLane: number | null;
 	editLaneName: string | null;
 	selection: Selection | null;
-	/** The label of what was copied, or null when nothing was. */
-	clipLabel: string | null;
 }
 
 export interface Tool {
@@ -46,14 +44,6 @@ const runOf = (s: Selection | null): number => (s && s.run && s.run > 1 ? s.run 
 const oneLabel = (n: number, verb: string): Tool => ({ enabled: false, title: `${n} labels selected. Click one label to ${verb}.` });
 
 const needsEdit = (verb: string): Tool => ({ enabled: false, title: `Click Edit to ${verb}` });
-
-/** Change the label of the selected interval or landmark, in the Properties dialog (F2); the cursor stays where it is. */
-export function labelTool(s: ToolbarState): Tool {
-	if (!s.editMode) return needsEdit('change a label');
-	if (s.selection === null) return { enabled: false, title: 'Select an item to change its label (F2)' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'change its label');
-	return { enabled: true, title: `Change the label of ${describeSelection(s.selection)} (F2)` };
-}
 
 export function insertTool(s: ToolbarState): Tool {
 	if (!s.editMode) return needsEdit('insert');
@@ -82,24 +72,6 @@ function onSelection(s: ToolbarState, verb: string, key: string, does: (sel: Sel
 	return { enabled: true, title: does(s.selection) };
 }
 
-export function cutTool(s: ToolbarState): Tool {
-	return onSelection(s, 'cut', 'Ctrl+X', (sel) => `Cut ${describeSelection(sel)}. ${sel.kind === 'point' ? 'The landmark is removed' : 'The interval stays, unlabeled'} (Ctrl+X)`);
-}
-
 export function deleteTool(s: ToolbarState): Tool {
 	return onSelection(s, 'delete', 'Delete', (sel) => `Delete ${describeSelection(sel)} (Delete). You confirm first.`);
-}
-
-/** Copy works in View mode too, and from any lane. */
-export function copyTool(s: ToolbarState): Tool {
-	if (s.selection === null) return { enabled: false, title: 'Select an item to copy it (Ctrl+C)' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'copy it');
-	return { enabled: true, title: `Copy ${describeSelection(s.selection)} (Ctrl+C)` };
-}
-
-export function pasteTool(s: ToolbarState): Tool {
-	if (!s.editMode) return needsEdit('paste');
-	if (s.clipLabel === null) return { enabled: false, title: 'Nothing copied yet' };
-	if (runOf(s.selection)) return oneLabel(runOf(s.selection), 'paste over it');
-	return { enabled: true, title: `Paste "${s.clipLabel}" (Ctrl+V): landmarks at the cursor, intervals into the selection` };
 }

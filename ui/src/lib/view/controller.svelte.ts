@@ -19,7 +19,7 @@ import { tiersToSave } from '$lib/tiers/document';
 import { mergeSets } from '$lib/tiers/sets';
 import { propertiesChange, propertiesProblem, type Subject as PropertiesSubject, type Values as PropertiesValues } from '$lib/tiers/properties';
 import { BUILT_TOOLS, DEFAULT_TOOL, paletteButton, resetTool, settleTool, TOOL_IDS, type ToolId } from '$lib/tiers/tools';
-import { copyTool, cutTool, labelTool, mergeTool, pasteTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
+import { mergeTool, type Selection, type ToolbarState } from '$lib/tiers/toolbar';
 import type { Relations } from '$lib/tiers/lanes';
 import { laneTools, moveTarget, noRelations, relationEdits, relationsOf, suggestions as laneSuggestions } from '$lib/tiers/lanes';
 import { schemaChangeNote } from '$lib/tiers/schemawatch';
@@ -451,7 +451,7 @@ export class ViewController implements CardLike {
 		this.requestEdit(tier.item, iv.id);
 	};
 
-	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2 and the toolbar's Label. */
+	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2. */
 	labelIntervalByMouse = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
 		if (this.saving || !this.openForEditing(tier.item)) return;
 		this.lookAt(tier.name, tier.item);
@@ -1107,6 +1107,26 @@ export class ViewController implements CardLike {
 		if (meta) this.edits = setLabel(this.edits, meta.ref, meta.original, text);
 	};
 
+	/** The card of the boundary popup that has the focus (null: no popup, or one card). */
+	popupSide = $state<'left' | 'right' | null>(null);
+
+	setPopupSide = (side: 'left' | 'right' | null) => {
+		this.popupSide = side;
+	};
+
+	/**
+	 * What the popup's two sides cover, for the lane and the signal (design 22 step 4): the side being named, lit, and the other,
+	 * hatched. Read from the lane as it is now, so a boundary moved from the popup takes them with it. Null with no two-card popup.
+	 */
+	popupSides = $derived.by((): { item: number; lit: [number, number]; dim: [number, number] } | null => {
+		const t = this.labelPopup?.target;
+		const side = this.popupSide;
+		if (!t || !side) return null;
+		const lit = this.popupStretch(t, side);
+		const dim = this.popupStretch(t, side === 'left' ? 'right' : 'left');
+		return lit && dim ? { item: t.item, lit, dim } : null;
+	});
+
 	/** What the boundary popup is playing (design 22 step 2, W147), and what it has to say about the sound (null: nothing). */
 	popupPlaying = $state<PopupSide | null>(null);
 	popupSound = $state<{ text: string; failed: boolean } | null>(null);
@@ -1237,6 +1257,7 @@ export class ViewController implements CardLike {
 	popupClosed = () => {
 		this.stopPopupPlay();
 		this.popupSound = null;
+		this.popupSide = null;
 	};
 
 	/** "More…" in the popup: the label typed is kept, and the Properties dialog opens on the item, for its edges, its place and its snaps. */
@@ -1676,7 +1697,7 @@ export class ViewController implements CardLike {
 			} else if ((k === 'arrowleft' || k === 'arrowright') && !event.altKey && this.selectedRun && !el?.closest('[role=slider], [role=menuitem], [role=radio], [role=tab], [role=option]')) {
 				event.preventDefault();
 				this.nudgeRun((event.shiftKey ? 10 : 1) * (k === 'arrowleft' ? -1 : 1));
-			} else if (k === 'v' && !event.altKey && !event.shiftKey && this.editMode && this.clip) {
+			} else if (k === 'v' && !event.altKey && !event.shiftKey && this.editMode) {
 				event.preventDefault();
 				this.pasteHere();
 			}
@@ -3927,7 +3948,7 @@ export class ViewController implements CardLike {
 	/**
 	 * The label being typed, in a popup above its lane (components/LabelPopup.svelte): of what Insert has just made (a landmark at
 	 * the cursor, the interval that starts at a new boundary). What was already there is edited in the Properties dialog (F2, Enter
-	 * on a label, the toolbar's Label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
+	 * on a label). It points at the item's own start, so the cursor does not have to be moved to it, and the lane
 	 * stays in view. Null when no label is being typed.
 	 */
 	labelPopup = $derived.by(() => {
@@ -4395,11 +4416,8 @@ export class ViewController implements CardLike {
 	});
 
 	// The tools say what they will do, and when they cannot, why: dimmed, not hidden (lib/tiers/toolbar.ts).
-	toolState = $derived<ToolbarState>({ editMode: this.editMode, editKind: this.editKind, editLane: this.editLane, editLaneName: this.editLane === null ? null : (this.laneName(this.editLane) ?? null), selection: this.selection, clipLabel: this.clip?.label ?? null });
-	tool = $derived.by(() => {
-		const st = this.toolState;
-		return { label: labelTool(st), merge: mergeTool(st), cut: cutTool(st), copy: copyTool(st), paste: pasteTool(st) };
-	});
+	toolState = $derived<ToolbarState>({ editMode: this.editMode, editKind: this.editKind, editLane: this.editLane, editLaneName: this.editLane === null ? null : (this.laneName(this.editLane) ?? null), selection: this.selection });
+	merge = $derived(mergeTool(this.toolState));
 
 	// The editing tool of this card (design 18): one at a time, Select to start with. It goes back to Select when Edit mode is left or
 	// another lane is chosen (`setEditMode`, `chooseEditLane`), and `currentTool` settles on Select if the lane it needed has gone.
