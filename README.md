@@ -17,6 +17,9 @@ all.
 [`docs/design-review.md`](docs/design-review.md) is the reasoning behind those
 decisions and a snapshot of where the project stood when it started.
 
+To work on a feature in private before proposing it, see
+[docs/incubating-features.md](docs/incubating-features.md).
+
 ## Layout
 
 ```
