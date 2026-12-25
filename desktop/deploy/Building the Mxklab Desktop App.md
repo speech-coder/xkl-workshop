@@ -155,6 +155,8 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: desktop/go.mod }
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ui/package.json
       - name: Private modules
         run: |
           git config --global url."https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/".insteadOf "https://github.com/"
