@@ -332,7 +332,8 @@ need: an unfiltered pull request response is several screens long.
 
 ## Environment
 
-- **bun, not npm**, for `ui/`. `~/.bun/bin` is on the interactive PATH but not
+- **bun, not npm**, for `ui/`, at the version `packageManager` names in
+  `ui/package.json` (1.5.0). `~/.bun/bin` is on the interactive PATH but not
   in non-interactive shells, so scripted calls need the full path.
 - **Git runs as Windows git, not WSL git** — mixing them on one repo caused
   problems. From a WSL shell, go through interop:
