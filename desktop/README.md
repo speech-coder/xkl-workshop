@@ -130,6 +130,9 @@ The experiment that settled what W51 left open, kept because `spike/check.sh` st
 go build -tags desktop,purego -o /tmp/spike ./spike && SPIKE_OUT=/tmp/spike.json /tmp/spike    # or: spike/check.sh
 ```
 
+**Now on Wails `v3.2.0`** (2026-12-26). The findings below are from the first build, on `v3.1.0`. The app
+keeps one instance per data folder with its own lock (`instance.go`), not with Wails' single-instance option.
+
 ## What was found (2026-11-13, Ubuntu 26.04 under WSL2/WSLg, Go 1.27.3, Wails v3.1.0, WebKitGTK 2.52.6)
 
 | Question | Result |
