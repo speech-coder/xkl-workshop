@@ -1075,6 +1075,16 @@
 	.notices .dismiss {
 		margin-left: 0.75rem;
 	}
+	/* On paper nothing can be dismissed: a message takes its own room rather than lie over the view. After the rules it undoes. */
+	@media print {
+		.notices {
+			height: auto;
+			margin-top: 0;
+		}
+		.notices > p {
+			box-shadow: none;
+		}
+	}
 	/* Two columns above the breakpoint, one below it. minmax(0, …) rather
 	   than a bare fraction: without it a canvas refuses to shrink past its
 	   intrinsic width and the grid overflows the page instead of dividing it,
