@@ -1,6 +1,8 @@
 import { sayWithHint } from '../audio/hint';
+import { tick } from 'svelte';
 import { mayBeTheSoundServer } from '../audio/playerror';
 import { createClipPlayer } from '../audio/clip';
+import { onSoundReset } from '../audio/wasreset';
 import { SvelteSet } from 'svelte/reactivity';
 import { pinsOf } from './pins';
 import { untrack } from 'svelte';
@@ -437,6 +439,7 @@ export class ViewController implements CardLike {
 
 	/** Enter or F2 on a focused label: it is the selection and is edited, unless a run is selected (the editor is for one label). */
 	editLabelByKey = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
+		if (!this.editMode) return this.viewProperties(tier, iv);
 		if (this.refuseRun('change its label')) return;
 		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
@@ -446,7 +449,8 @@ export class ViewController implements CardLike {
 
 	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2. */
 	labelIntervalByMouse = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
-		if (this.saving || !this.editingOr('change a label')) return;
+		if (!this.editMode) return this.viewProperties(tier, iv);
+		if (this.saving) return;
 		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
@@ -1126,6 +1130,12 @@ export class ViewController implements CardLike {
 
 	// Web Audio, not the waveform lane's element: a side has to end at the boundary, and the element stops on its timeupdate (W147)
 	private clips = createClipPlayer();
+	/** A reset of the sound (Reset sound): the popup's player lets go of its context. Returns the way to stop listening. */
+	followSoundReset = () =>
+		onSoundReset(() => {
+			this.stopPopupPlay();
+			this.clips.dispose();
+		});
 
 	/**
 	 * Where each Play of the popup plays, read from the lane as it is now (a boundary moved from the popup plays from where it is): the
@@ -2914,7 +2924,7 @@ export class ViewController implements CardLike {
 	// The Select tool (design 18, with what Adjust was): every boundary and landmark of the lane being edited has a handle; a double-click or a right click on a label, a boundary or a
 	// landmark, or Enter on the selected one, opens its properties, which are its label and its time or times (tiers/properties.ts).
 	selectEdits = $derived(this.editMode && this.currentTool === 'select');
-	properties = $state<{ subject: PropertiesSubject; item: number; id: string | null; index: number } | null>(null);
+	properties = $state<{ subject: PropertiesSubject; item: number; id: string | null; index: number; view?: { start: number | null; end: number | null } } | null>(null);
 	propertiesError = $state<string | null>(null);
 
 	/** What a label or a landmark is now, as the dialog shows it, from the live state; null when it is no longer there. */
@@ -2967,6 +2977,35 @@ export class ViewController implements CardLike {
 		this.propertiesError = null;
 	};
 
+	/**
+	 * A label in View (W156): its Properties to read and play, nothing to change. `view` has the boundaries of its two ends
+	 * that divide it from a neighbour, to be opened from there; the cursor stays where it is.
+	 */
+	viewProperties = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
+		const subject = this.propertiesSubject(tier.item, iv.id, 0);
+		if (!subject) return;
+		this.lookAt(tier.name, tier.item);
+		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
+		this.selectedRef = { item: tier.item, id: iv.id };
+		this.selectedPoint = null;
+		const all = [...tier.intervals, ...tier.empties];
+		const divides = (sample: number) => {
+			const bd = tier.boundaries.find((b) => b.sample === sample);
+			return bd && all.some((x) => x.endBound === bd.bound) && all.some((x) => x.startBound === bd.bound) ? sample : null;
+		};
+		this.propertiesError = null;
+		this.properties = { subject, item: tier.item, id: iv.id, index: 0, view: { start: divides(iv.start_sample), end: divides(iv.end_sample) } };
+	};
+
+	/** From the label's dialog in View to the two cards of one of its boundaries. */
+	viewBoundary = async (sample: number) => {
+		const item = this.properties?.item;
+		this.closeProperties();
+		await tick(); // the dialog gives the focus back first: the popup closes when the focus leaves it
+		const tier = this.labelTiers.find((t) => t.item === item);
+		if (tier) this.openBoundary(tier, sample);
+	};
+
 	closeProperties = () => {
 		this.properties = null;
 		this.propertiesError = null;
@@ -2977,7 +3016,7 @@ export class ViewController implements CardLike {
 		const p = this.properties;
 		const set = this.tierSets[this.tierSetIndex];
 		const rate = this.timeline.sampleRate;
-		if (!p || !set || !rate) return;
+		if (!p || p.view || !set || !rate) return;
 		if (this.saving) {
 			this.propertiesError = 'Saving your edits. Try again in a moment.';
 			return;

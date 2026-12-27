@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onSoundReset } from '../audio/wasreset';
 	import { report } from '../log';
 	import { canvasFont } from '../theme/fonts';
 	import { onDestroy, onMount } from 'svelte';
@@ -321,6 +322,14 @@
 	// its connection to the sound server: under WSLg, once that server was restarted (desktop/wslg-audio-reset.sh) the old connection
 	// went nowhere, and every later play played a scrap of what was buffered, or nothing, until the app was restarted.
 	let rebuild = false;
+	$effect(() =>
+		onSoundReset(() => {
+			stopWatching?.();
+			stopWatching = null;
+			stop();
+			rebuild = true;
+		})
+	);
 	function failed(message: string) {
 		rebuild = true;
 		onPlayError(message);

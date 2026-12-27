@@ -274,14 +274,24 @@ describe('one lane in View: the choice, the stepping lane and the selection agre
 		expect(view.intervalEnd).toEqual({ start: 100, end: 900 });
 	});
 
-	it('a right click on an interval or a landmark in View changes nothing and stays View, saying where to change it (W154)', () => {
+	it('a right click on an interval in View opens its dialog to read and play, stays View, and moves no cursor (W156)', () => {
 		const at = view.cursorSample;
-		view.labelIntervalByMouse(tier(1), iv(1, 'b'));
+		const b = iv(1, 'b');
+		view.labelIntervalByMouse(tier(1), b);
+		flushSync();
+		expect(view.editMode).toBe(false);
+		expect(view.properties).toMatchObject({ id: b.id, view: {} });
+		expect(view.cursorSample).toBe(at);
+		const was = view.edits;
+		view.commitProperties({ label: 'changed', beginMs: 0, endMs: 1 });
+		expect(view.edits).toBe(was);
+	});
+
+	it('a right click on a landmark in View changes nothing and says where to change it (W154)', () => {
 		view.labelLandmarkByMouse(view.pointTiers.find((t) => t.item === 3)!, Math.round(0.5 * RATE));
 		flushSync();
 		expect(view.editMode).toBe(false);
 		expect(view.properties).toBeNull();
-		expect(view.cursorSample).toBe(at);
 		expect(view.saveNote?.text).toBe('Click Edit to change a label.');
 	});
 

@@ -2306,3 +2306,13 @@ owner: a click on a boundary in View moved the cursor, and a right click on a la
 **A view's messages move nothing (W155).** 2026-12-27. Asked for by the owner: the message about a sound that would not play pushed the
 page down and brought up its scroll bar. A view's error and its keys' messages now float under its header, over what is there. An
 error stays until it is replaced or dismissed with its ×; a keys' message still leaves after 6 s.
+
+**In View a label opens to be played (W156, amends W154).** 2026-12-27. A right or double click on a label in View, or Enter or F2 on
+it, opens its Properties read-only: Play, Close, and **Start boundary…** / **End boundary…**, which open the boundary's two cards
+(W150) to play each side and across. A landmark has nothing to play and still says to click Edit.
+
+**Reset sound is always there under WSLg, and it restarts (W157, amends W143).** 2026-12-27. A stuck sound was not always noticed,
+so the button was not offered, and the script's own check could answer that the server was working. The button is in the editing
+toolbar beside Checks (in the header when there is no toolbar), and a press runs the script with `--force`. The page stops what
+plays and drops its playback, before and after. A window that has stopped answering cannot take the press: then run
+`desktop/wslg-audio-reset.sh --force` in a terminal.

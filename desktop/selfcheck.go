@@ -2473,7 +2473,7 @@ const selfCheckScript = `
         }
         key('B'); key('B'); key('B'); await sleep(400); // the cursor back where it was
       }
-      // A right click on an interval changes its label in Edit mode, with the cursor where it was; in View it changes nothing and stays View. The
+      // A right click on an interval changes its label in Edit mode, with the cursor where it was; in View the dialog is read-only, to play, and it stays View. The
       // browser's own menu is kept away on the page, and left alone in a field and for Shift.
       {
         const q = (sel) => document.querySelector(sel);
@@ -2487,7 +2487,14 @@ const selfCheckScript = `
         const inView = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
         ivl.dispatchEvent(inView);
         await sleep(300);
-        res.rc_view = inView.defaultPrevented && !isEditing() && !dlgLabel() && cursorAt() === c0;
+        res.rc_view = inView.defaultPrevented && !isEditing() && !!dlgLabel() && dlgLabel().readOnly && !q('dialog[open] button.ok') && !!q('dialog[open] button.play') && cursorAt() === c0;
+        // from there to the two cards of its boundary, to play only
+        const bb = q('dialog[open] button.boundary-end') || q('dialog[open] button.boundary-start');
+        if (bb) bb.click();
+        await sleep(600);
+        res.rc_view_boundary = !!bb && !q('dialog[open]') && !!q('.label-popup') && !isEditing();
+        const shut = q('.label-popup button.close') || Array.from(document.querySelectorAll('.label-popup button')).find((b) => b.textContent.trim() === 'Close');
+        if (shut) shut.click();
         toggleMode();
         await sleep(300);
         const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });

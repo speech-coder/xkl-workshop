@@ -47,15 +47,15 @@ every click made meanwhile happens at once. The terminal shows, at the moment of
 reading, WSLg's own PulseAudio blocks writing to it and hangs. Every Linux app is then silent. GStreamer falls back to
 OpenAL, which is where the `ALSOFT` line comes from. It sometimes recovers on its own.
 
-**Fix:** press **Reset sound** in the red message. It is there only under WSLg, and runs the script below from inside the app:
-it restarts the server only if it is stuck, and says what it did (usually within 15 s, at most a few minutes). Then press Play again: the app
-rebuilds its playback after a failure, so it needs no restart. If it fails again soon after, the server has hung again; press
-Reset sound again.
+**Fix:** press **Reset sound**, in the toolbar beside **Checks** (also beside the red message). It is there only under WSLg,
+and runs the script below with `--force`: it restarts the server whether or not the script would find it stuck, which cuts
+what other Linux programs are playing. The app stops what it was playing, and the next Play starts afresh (usually within
+15 s, at most a few minutes). If the window itself has stopped answering, the button cannot take the press: use a terminal.
 
 Or from a WSL terminal, in the xkl-workshop folder:
 
 ```sh
-desktop/wslg-audio-reset.sh           # restarts it only if it is stuck; --force restarts it anyway
+desktop/wslg-audio-reset.sh --force   # restarts it; without --force, only if the script finds it stuck
 ```
 
 It needs nothing else closed. Without the script, from Windows PowerShell: `wsl --system -e pidof pulseaudio`, then

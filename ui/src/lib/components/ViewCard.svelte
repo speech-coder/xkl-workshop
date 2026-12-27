@@ -47,6 +47,7 @@
 	import { sampleToMs, sampleToSeconds } from '../timeline/timeline';
 	import { audioUrl } from '../api/client';
 	import SoundReset from './SoundReset.svelte';
+	import { audioHint } from '../audio/hint';
 	import { carriesAudioHint } from '../audio/hint';
 
 	/**
@@ -152,6 +153,15 @@
 	/** The press now going on began on a card that was not active. */
 	let pressedInactive = false;
 	let swallowTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// Under WSLg (the shell gives a hint only there) Reset sound is always at hand: a stuck sound is not always noticed (W157).
+	let wslg = $state(false);
+	void audioHint().then((hint) => (wslg = hint !== ''));
+	const soundReset = (text: string, ok: boolean) => {
+		if (ok) view.sayKey(text);
+		else view.error = text;
+	};
+	$effect(() => view.followSoundReset());
 </script>
 
 
@@ -182,6 +192,10 @@
 			>
 				+ New annotation…
 			</button>
+		{/if}
+		{#if wslg && !(view.shown.has('annotations') && toolbarShown({ lanes: laneCount, bare, canCreate: view.canCreate }))}
+			<!-- with no editing toolbar on the page, it is here -->
+			<SoundReset onReset={soundReset} />
 		{/if}
 		{#if !solo}
 			<button class="xk-button xk-small close-view" type="button" aria-label="Close this view" title="Close this view" onclick={onClose}>×</button>
@@ -366,6 +380,7 @@
 						{#if toolbarShown({ lanes: laneCount, bare, canCreate: view.canCreate })}
 					<EditToolbar
 							bare={bare}
+							onSoundReset={wslg ? soundReset : null}
 							editMode={view.editMode && bare === null}
 							readOnly={view.setReadOnly}
 							saving={view.saving}
@@ -744,6 +759,8 @@
 <PropertiesDialog
 	open={view.properties !== null}
 	subject={view.properties?.subject ?? null}
+	view={view.properties?.view ?? null}
+	onBoundary={view.viewBoundary}
 	waiting={view.saving ? 'Saving your edits. Try again in a moment.' : null}
 	error={view.propertiesError}
 	onEdit={() => (view.propertiesError = null)}
