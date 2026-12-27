@@ -47,6 +47,7 @@
 	import { sampleToMs, sampleToSeconds } from '../timeline/timeline';
 	import { audioUrl } from '../api/client';
 	import SoundReset from './SoundReset.svelte';
+	import { audioHint } from '../audio/hint';
 	import { carriesAudioHint } from '../audio/hint';
 
 	/**
@@ -152,6 +153,15 @@
 	/** The press now going on began on a card that was not active. */
 	let pressedInactive = false;
 	let swallowTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// Under WSLg (the shell gives a hint only there) Reset sound is always at hand: a stuck sound is not always noticed (W157).
+	let wslg = $state(false);
+	void audioHint().then((hint) => (wslg = hint !== ''));
+	const soundReset = (text: string, ok: boolean) => {
+		if (ok) view.sayKey(text);
+		else view.error = text;
+	};
+	$effect(() => view.followSoundReset());
 </script>
 
 
@@ -183,25 +193,32 @@
 				+ New annotation…
 			</button>
 		{/if}
+		{#if wslg && !(view.shown.has('annotations') && toolbarShown({ lanes: laneCount, bare, canCreate: view.canCreate }))}
+			<!-- with no editing toolbar on the page, it is here -->
+			<SoundReset onReset={soundReset} />
+		{/if}
 		{#if !solo}
 			<button class="xk-button xk-small close-view" type="button" aria-label="Close this view" title="Close this view" onclick={onClose}>×</button>
 		{/if}
 	</header>
 
-	{#if view.error}<p class="error" role="alert">
-			{view.error}{#if carriesAudioHint(view.error)}{@const shown = view.error}<SoundReset
-					onReset={(text, ok) => {
-						// A good reset is news, not an error: it goes where the keys' messages go; a failed one takes the red message's place.
-						// Only the message it was pressed on is replaced: one that came meanwhile (a failed save) stays, and the answer passes.
-						if (ok || view.error !== shown) {
-							if (view.error === shown) view.error = null;
-							view.sayKey(text);
-						} else view.error = text;
-					}}
-				/>{/if}
-		</p>{/if}
+	<!-- What is said for a while floats over what is below the header: nothing on the page moves for it. -->
+	<div class="notices">
+		{#if view.error}<p class="error" role="alert">
+				{view.error}{#if carriesAudioHint(view.error)}{@const shown = view.error}<SoundReset
+						onReset={(text, ok) => {
+							// A good reset is news, not an error: it goes where the keys' messages go; a failed one takes the red message's place.
+							// Only the message it was pressed on is replaced: one that came meanwhile (a failed save) stays, and the answer passes.
+							if (ok || view.error !== shown) {
+								if (view.error === shown) view.error = null;
+								view.sayKey(text);
+							} else view.error = text;
+						}}
+					/>{/if}<button class="xk-button xk-small dismiss" type="button" aria-label="Dismiss this message" title="Dismiss" onclick={() => (view.error = null)}>×</button>
+			</p>{/if}
+		{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
+	</div>
 	{#if view.missing}<p class="hint problem" role="note">The recording {view.missing} is not in the folder any more. Choose another from the list; this view keeps its place until you do.</p>{/if}
-	{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
 
 	{#if view.selected}
 		<!-- One wheel handler for the whole stack: every lane shows the same
@@ -363,6 +380,7 @@
 						{#if toolbarShown({ lanes: laneCount, bare, canCreate: view.canCreate })}
 					<EditToolbar
 							bare={bare}
+							onSoundReset={wslg ? soundReset : null}
 							editMode={view.editMode && bare === null}
 							readOnly={view.setReadOnly}
 							saving={view.saving}
@@ -741,6 +759,8 @@
 <PropertiesDialog
 	open={view.properties !== null}
 	subject={view.properties?.subject ?? null}
+	view={view.properties?.view ?? null}
+	onBoundary={view.viewBoundary}
 	waiting={view.saving ? 'Saving your edits. Try again in a moment.' : null}
 	error={view.propertiesError}
 	onEdit={() => (view.propertiesError = null)}
@@ -986,7 +1006,8 @@
 		.card :global(.name button),
 		.card :global(.name input),
 		.card :global(.name label),
-		.card :global(p.hint) {
+		.card :global(p.hint),
+		.notices .dismiss {
 			display: none !important;
 		}
 		/* the recording's name, as text rather than a control */
@@ -1050,6 +1071,36 @@
 	.error {
 		color: var(--danger);
 		font-size: 0.85rem;
+	}
+	/* A line of no height under the header (its negative margin takes back the card's gap): the messages hang from it. */
+	.notices {
+		position: relative;
+		z-index: 20;
+		height: 0;
+		margin-top: -0.75rem;
+	}
+	.notices > p {
+		width: fit-content;
+		max-width: 100%;
+		margin: 0 0 0.25rem;
+		padding: 0.4rem 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--surface);
+		box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+	}
+	.notices .dismiss {
+		margin-left: 0.75rem;
+	}
+	/* On paper nothing can be dismissed: a message takes its own room rather than lie over the view. After the rules it undoes. */
+	@media print {
+		.notices {
+			height: auto;
+			margin-top: 0;
+		}
+		.notices > p {
+			box-shadow: none;
+		}
 	}
 	/* Two columns above the breakpoint, one below it. minmax(0, …) rather
 	   than a bare fraction: without it a canvas refuses to shrink past its

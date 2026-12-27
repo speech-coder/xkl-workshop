@@ -5,6 +5,8 @@
  *
  * Asked once per page, and only when a sound has failed.
  */
+import { soundWasReset } from './wasreset';
+
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 let asked: Promise<string> | null = null;
@@ -46,12 +48,14 @@ export function carriesAudioHint(text: string | null | undefined): boolean {
 }
 
 /**
- * Asks the shell to restart WSLg's sound server if it has hung (desktop/audioreset.go, which runs desktop/wslg-audio-reset.sh). `text`
+ * Asks the shell to restart WSLg's sound server, hung or not (desktop/audioreset.go, which runs desktop/wslg-audio-reset.sh). `text`
  * is what the shell said happened, or why it could not; `ok` is whether it ended well. Usually 5 to 15 s, at worst a few minutes (the shell
  * stops it at 3): it looks twice, 5 s apart, and waits for the new server to answer. Nothing else is needed after it: the next play rebuilds the element (W142).
  */
 export async function resetSound(doFetch: Fetch = (i, init) => fetch(i, init)): Promise<{ ok: boolean; text: string }> {
 	const failed = { ok: false, text: 'The sound could not be reset.' };
+	// before: what plays or waits to play is let go; after: whatever was made while the server was restarting, too
+	soundWasReset();
 	try {
 		const r = await doFetch('/__shell/audio-reset', { method: 'POST' });
 		if (!(r.headers.get('Content-Type') ?? '').startsWith('text/plain')) return failed;
@@ -59,6 +63,8 @@ export async function resetSound(doFetch: Fetch = (i, init) => fetch(i, init)): 
 		return text ? { ok: r.status === 200, text } : failed;
 	} catch {
 		return failed;
+	} finally {
+		soundWasReset();
 	}
 }
 

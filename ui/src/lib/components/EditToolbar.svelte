@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SoundReset from './SoundReset.svelte';
 	import Icon, { type IconName } from './Icon.svelte';
 	import type { Tool } from '../tiers/toolbar';
 	import { TOOL_IDS, type ToolId } from '../tiers/tools';
@@ -29,6 +30,7 @@
 		dirty,
 		editCount,
 		saveNote = null,
+		onSoundReset = null,
 		autosave,
 		laneName = null,
 		runSize = 0,
@@ -70,6 +72,8 @@
 		editCount: number;
 		/** The last thing that happened, and whether it went wrong. */
 		saveNote?: { text: string; failed: boolean } | null;
+		/** Where Reset sound can be offered (under WSLg): told what the reset said. */
+		onSoundReset?: ((text: string, ok: boolean) => void) | null;
 		autosave: { enabled: boolean; seconds: number };
 		/** The lane being edited, in Edit mode. */
 		laneName?: string | null;
@@ -310,7 +314,7 @@
 				</button>
 			</span>
 		{:else}
-			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Click Edit to change labels and boundaries.'}</span>
+			<span class="hint">{bare !== null ? `${bare}.` : readOnly ? `Read-only: ${readOnly}.` : 'Click Edit to change labels and boundaries. Right-click one to play it.'}</span>
 		{/if}
 
 		<span class="spacer"></span>
@@ -327,6 +331,7 @@
 				<Icon name="search" />
 			</button>
 		{/if}
+		{#if onSoundReset}<SoundReset onReset={onSoundReset} />{/if}
 		{#if showChecks}
 			<span class="checks" role="group" aria-label="Checks">
 				<button

@@ -139,6 +139,19 @@ describe('TierLane: a double or right click near an edge of a label is on the bo
 		expect(bounds).toHaveLength(2);
 	});
 
+	it('a click on a boundary selects nothing, so the cursor stays; a click on the label, or a key, selects (W154)', () => {
+		const picked: string[] = [];
+		const [a] = lane(zoomed_view(), ivs, { onSelect: (iv: { id: string }) => picked.push(iv.id) });
+		boxAt(a, 100, 100);
+		const click = (clientX: number, detail: number) => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, detail }));
+		click(102, 1);
+		click(197, 1);
+		expect(picked).toEqual([]);
+		click(150, 1);
+		click(0, 0); // Enter or Space: no place
+		expect(picked).toEqual(['a', 'a']);
+	});
+
 	it('leaves a box too narrow to have a middle to its label, wherever it is clicked (review)', () => {
 		const opened: string[] = [];
 		const bounds: number[] = [];

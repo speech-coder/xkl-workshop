@@ -387,7 +387,11 @@ const selfCheckScript = `
       res.tracks_none_asked = asked.slice();
       res.tracks_none_cursor_moved = /2050|2\.05/.test((document.querySelector('.timelane .value') || {}).textContent || '');
       // A key for a hidden track says so.
+      const laneTop = () => document.querySelector('.workspace').getBoundingClientRect().top;
+      const topBefore = laneTop();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true, cancelable: true })); await wait(300);
+      // the message floats: the lanes are where they were
+      res.tracks_key_note_floats = !!document.querySelector('.notices [data-key-message]') && Math.abs(laneTop() - topBefore) < 0.5;
       res.tracks_key_note = (document.querySelector('[data-key-message]') || {}).textContent || null;
       // Another recording with every track hidden asks only for what it is (the manifest, as the 10 ms of energy), and
       // showing a track there asks for it then, once: the slice for the instant the cursor is on, the F0 contour, the energy.
@@ -426,10 +430,12 @@ const selfCheckScript = `
       await wait(2500);
       window.fetch = realFetch;
     }
-    // A double-click on a label does what a right click does: it enters Edit mode and opens the label's Properties (the one editor), in a
+    // A double-click on a label does what a right click does: in Edit mode it opens the label's Properties (the one editor), in a
     // dialog with the label in it. Cancel puts it away, and View mode is back for what follows.
     const sppOf = () => parseFloat((document.querySelector('header .meta').textContent.match(/([\d.]+) samples\/px/) || [])[1]);
     const lab = document.querySelectorAll('.interval')[2];
+    toggleMode();
+    await new Promise(r => setTimeout(r, 300));
     lab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await new Promise(r => setTimeout(r, 600));
     {
@@ -591,10 +597,14 @@ const selfCheckScript = `
         q('form.new-annotation button[type=submit]').click();
         await until('na_made', () => !!q('.tier[data-tier=words]'), 10000);
         await sleep2(600);
+        // made and shown in View: only the Edit switch leaves it (W154)
+        const madeInView = !isEditing();
+        toggleMode();
+        await sleep2(400);
         res.na_interval_lanes = Array.from(document.querySelectorAll('.tier[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
         res.na_point_lanes = Array.from(document.querySelectorAll('.pointlane[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
         res.na_panel_gone = !q('form.new-annotation');
-        res.na_editing = isEditing() && /Lane\s+words/.test(stat());
+        res.na_editing = madeInView && isEditing() && /Lane\s+words/.test(stat());
         res.na_counts = [document.querySelectorAll('.tier[data-tier=words] button.interval').length, document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length, document.querySelectorAll('.tier[data-tier="LEXI phoneme"] button.interval.empty').length].join(',');
         res.na_one_stretch = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 1 && document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length === 1;
         // A span dragged on the waveform opens the Annotate dialog (design 17), here on the one empty stretch of words: OK makes the interval, a span
@@ -2463,7 +2473,7 @@ const selfCheckScript = `
         }
         key('B'); key('B'); key('B'); await sleep(400); // the cursor back where it was
       }
-      // A right click on an interval changes its label, from View mode too (it switches to Edit mode), with the cursor where it was; the
+      // A right click on an interval changes its label in Edit mode, with the cursor where it was; in View the dialog is read-only, to play, and it stays View. The
       // browser's own menu is kept away on the page, and left alone in a field and for Shift.
       {
         const q = (sel) => document.querySelector(sel);
@@ -2474,6 +2484,19 @@ const selfCheckScript = `
         if (isEditing()) toggleMode();
         await sleep(300);
         const c0 = cursorAt();
+        const inView = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        ivl.dispatchEvent(inView);
+        await sleep(300);
+        res.rc_view = inView.defaultPrevented && !isEditing() && !!dlgLabel() && dlgLabel().readOnly && !q('dialog[open] button.ok') && !!q('dialog[open] button.play') && cursorAt() === c0;
+        // from there to the two cards of its boundary, to play only
+        const bb = q('dialog[open] button.boundary-end') || q('dialog[open] button.boundary-start');
+        if (bb) bb.click();
+        await sleep(600);
+        res.rc_view_boundary = !!bb && !q('dialog[open]') && !!q('.label-popup') && !isEditing();
+        const shut = q('.label-popup button.close') || Array.from(document.querySelectorAll('.label-popup button')).find((b) => b.textContent.trim() === 'Close');
+        if (shut) shut.click();
+        toggleMode();
+        await sleep(300);
         const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
         ivl.dispatchEvent(ev);
         await until('rc_popup', () => !!dlgLabel(), 3000);

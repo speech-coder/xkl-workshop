@@ -274,27 +274,38 @@ describe('one lane in View: the choice, the stepping lane and the selection agre
 		expect(view.intervalEnd).toEqual({ start: 100, end: 900 });
 	});
 
-	it('a right click on an interval with none chosen chooses its lane, and leaving Edit comes back to it with the selection (Copilot, #201)', () => {
+	it('a right click on an interval in View opens its dialog to read and play, stays View, and moves no cursor (W156)', () => {
+		const at = view.cursorSample;
 		const b = iv(1, 'b');
 		view.labelIntervalByMouse(tier(1), b);
 		flushSync();
-		expect(view.editMode).toBe(true);
-		expect(view.chosenLane).toBe(1);
-		view.setEditMode(false);
-		flushSync();
-		expect(view.chosenLane).toBe(1);
-		expect(view.selectedRef).toMatchObject({ item: 1, id: b.id });
+		expect(view.editMode).toBe(false);
+		expect(view.properties).toMatchObject({ id: b.id, view: {} });
+		expect(view.cursorSample).toBe(at);
+		const was = view.edits;
+		view.commitProperties({ label: 'changed', beginMs: 0, endMs: 1 });
+		expect(view.edits).toBe(was);
 	});
 
-	it('a right click on a landmark with none chosen does the same (Copilot, #201)', () => {
-		const burst = view.pointTiers.find((t) => t.item === 3)!;
-		view.labelLandmarkByMouse(burst, Math.round(0.5 * RATE));
+	it('a right click on a landmark in View changes nothing and says where to change it (W154)', () => {
+		view.labelLandmarkByMouse(view.pointTiers.find((t) => t.item === 3)!, Math.round(0.5 * RATE));
 		flushSync();
-		expect(view.chosenLane).toBe(3);
+		expect(view.editMode).toBe(false);
+		expect(view.properties).toBeNull();
+		expect(view.saveNote?.text).toBe('Click Edit to change a label.');
+	});
+
+	it('undo and redo are Edit\'s: in View the edits stay as they are (W154)', () => {
+		view.setEditMode(true);
+		flushSync();
 		view.setEditMode(false);
 		flushSync();
-		expect(view.chosenLane).toBe(3);
-		expect(view.selectedPoint).toMatchObject({ item: 3 });
+		const was = view.edits;
+		view.undoLabel(false);
+		expect(view.edits).toBe(was);
+		expect(view.saveNote?.text).toBe('Click Edit to undo.');
+		view.undoLabel(true);
+		expect(view.saveNote?.text).toBe('Click Edit to redo.');
 	});
 
 	it('leaving Edit with none looked at before: none, and the selection made in Edit goes with it (review)', () => {

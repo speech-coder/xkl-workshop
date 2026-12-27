@@ -18,7 +18,9 @@
 		onEdit = () => {},
 		onSubmit = (_: Values) => {},
 		onPlay = (_beginMs: number, _endMs: number) => {},
-		onClose = () => {}
+		onClose = () => {},
+		view = null,
+		onBoundary = (_: number) => {}
 	}: {
 		open?: boolean;
 		subject?: Subject | null;
@@ -31,12 +33,16 @@
 		/** Play the interval, as p does (in milliseconds). */
 		onPlay?: (beginMs: number, endMs: number) => void;
 		onClose?: () => void;
+		/** In View: nothing can be changed. The samples are the boundaries at the label's start and end, null where there is none. */
+		view?: { start: number | null; end: number | null } | null;
+		onBoundary?: (sample: number) => void;
 	} = $props();
 
 	let label = $state('');
 	let begin = $state('');
 	let end = $state('');
 	let field = $state<HTMLInputElement | null>(null);
+	let play = $state<HTMLButtonElement | null>(null);
 
 	const fmt = (samples: number | null) => (samples === null || !subject ? '' : String(Math.round(((samples / subject.sampleRate) * 1000) * 100) / 100));
 
@@ -45,7 +51,8 @@
 		begin = fmt(subject?.begin ?? null);
 		end = fmt(subject?.end ?? null);
 		await tick();
-		field?.select();
+		if (view) play?.focus();
+		else field?.select();
 	}
 
 	let isInterval = $derived(subject?.kind === 'interval');
@@ -79,7 +86,7 @@
 
 	function submit(event: Event) {
 		event.preventDefault();
-		if (why || !subject) return;
+		if (view || why || !subject) return;
 		if (times) onSubmit({ label: label.trim(), beginMs: times.beginMs, endMs: times.endMs });
 	}
 </script>
@@ -89,14 +96,14 @@
 		<h2 id="{uid}-title">{title}</h2>
 		<label>
 			<span>Label</span>
-			<input bind:this={field} bind:value={label} oninput={() => onEdit()} type="text" autocomplete="off" class="label" />
+			<input bind:this={field} bind:value={label} oninput={() => onEdit()} type="text" autocomplete="off" class="label" readonly={!!view} />
 		</label>
 		<div class="times">
 			<label>
 				<span>{isInterval ? 'Begin (ms)' : 'Time (ms)'}</span>
-				<input bind:value={begin} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="begin" readonly={isInterval && subject?.beginRoom === null} />
+				<input bind:value={begin} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="begin" readonly={!!view || (isInterval && subject?.beginRoom === null)} />
 				{#if times?.relative.begin}<small class="resolved" data-resolved="begin">= {shown(times.beginMs)}</small>{/if}
-				{#if snapChoices('begin').length > 0}
+				{#if !view && snapChoices('begin').length > 0}
 					<select class="snap" data-snap="begin" aria-label="Snap begin to" onchange={(e) => snap('begin', e)}>
 						<option value="">Snap to…</option>
 						{#each snapChoices('begin') as c (c.i)}
@@ -111,9 +118,9 @@
 			{#if isInterval}
 				<label>
 					<span>End (ms)</span>
-					<input bind:value={end} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="end" readonly={subject?.endRoom === null} />
+					<input bind:value={end} oninput={() => onEdit()} type="text" inputmode="decimal" autocomplete="off" class="end" readonly={!!view || subject?.endRoom === null} />
 					{#if times?.relative.end}<small class="resolved" data-resolved="end">= {shown(times.endMs)}</small>{/if}
-					{#if snapChoices('end').length > 0}
+					{#if !view && snapChoices('end').length > 0}
 						<select class="snap" data-snap="end" aria-label="Snap end to" onchange={(e) => snap('end', e)}>
 							<option value="">Snap to…</option>
 							{#each snapChoices('end') as c (c.i)}
@@ -128,19 +135,28 @@
 			{/if}
 		</div>
 		{#if duration !== null}<p class="duration" data-duration>Duration: {shown(duration)}</p>{/if}
-		{#if error}<p class="message" role="alert">{error}</p>{:else if why}<p class="message" role="status">{why}</p>{/if}
-		{#if isInterval}
+		{#if view}<p class="note">View: to change the label or its times, close this and click Edit.</p>
+		{:else if error}<p class="message" role="alert">{error}</p>{:else if why}<p class="message" role="status">{why}</p>{/if}
+		{#if isInterval && !view}
 			<p class="note">
 				An edge moves in this lane only. Type +10 or -10 to set it 10 ms from the other edge.
 			</p>
 		{/if}
 		<DialogActions>
+			{#if view && view.start !== null}
+				{@const at = view.start}
+				<button type="button" class="boundary-start" title="The boundary this label begins at: play each side and across" onclick={() => onBoundary(at)}>Start boundary…</button>
+			{/if}
+			{#if view && view.end !== null}
+				{@const at = view.end}
+				<button type="button" class="boundary-end" title="The boundary this label ends at: play each side and across" onclick={() => onBoundary(at)}>End boundary…</button>
+			{/if}
 			{#if subject && subject.kind === 'interval' && subject.end !== null}
 				{@const s = subject}
-				<button type="button" class="play" onclick={() => onPlay((s.begin / s.sampleRate) * 1000, ((s.end ?? s.begin) / s.sampleRate) * 1000)}>▶ Play</button>
+				<button bind:this={play} type="button" class="play" onclick={() => onPlay((s.begin / s.sampleRate) * 1000, ((s.end ?? s.begin) / s.sampleRate) * 1000)}>▶ Play</button>
 			{/if}
-			<button type="button" class="cancel" onclick={onClose}>Cancel</button>
-			<button type="submit" class="primary ok" disabled={!!why}>OK</button>
+			<button type="button" class="cancel" onclick={onClose}>{view ? 'Close' : 'Cancel'}</button>
+			{#if !view}<button type="submit" class="primary ok" disabled={!!why}>OK</button>{/if}
 		</DialogActions>
 	</form>
 </ModalDialog>

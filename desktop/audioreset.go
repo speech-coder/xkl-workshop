@@ -21,15 +21,16 @@ var wslgResetScript string
 // 30 waits of 0.5 s for a new server each with a wsl.exe call of its own, and 20 probes of up to 3 s each while the new one comes up.
 const resetTimeout = 3 * time.Minute
 
-// runResetScript runs the embedded script, with no option: it restarts the server only if it has hung. The script is an argument,
-// not stdin: wsl.exe reads stdin, and would eat the rest of a script fed that way.
+// runResetScript runs the embedded script with --force: it is run only when a person presses Reset sound, who does so because
+// the sound is stuck in a way the script's own checks do not always see (W157). The script is an argument, not stdin: wsl.exe
+// reads stdin, and would eat the rest of a script fed that way.
 func runResetScript(ctx context.Context) (out string, ok bool, err error) {
-	return runScript(ctx, wslgResetScript)
+	return runScript(ctx, wslgResetScript, "--force")
 }
 
 // runScript runs a bash script as the reset runs it: its own process group, all of which a cancel kills (inGroup).
-func runScript(ctx context.Context, script string) (out string, ok bool, err error) {
-	cmd := exec.CommandContext(ctx, "bash", "-c", script, "wslg-audio-reset")
+func runScript(ctx context.Context, script string, args ...string) (out string, ok bool, err error) {
+	cmd := exec.CommandContext(ctx, "bash", append([]string{"-c", script, "wslg-audio-reset"}, args...)...)
 	inGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second // and should anything still hold the pipes, it must not hold the reply
 	b, err := cmd.CombinedOutput()

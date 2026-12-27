@@ -2293,3 +2293,26 @@ and they follow the boundary as it moves (they are read from the lane, as what P
 - **A lock file says who is first, a socket beside it carries the request.** The system drops the lock with the process, so a killed mxklab leaves nothing to clear. The first one writes where the socket is into the folder; a path too long for the system gets a private folder under the temporary one.
 - **A first one that is starting or ending is waited for** (10 s), and then said to be not answering, with the folder.
 - **Raising the window is a request the desktop may decline:** some show only a mark in the task bar.
+
+**View changes nothing, and only the Edit switch leaves it (W154, amends W100, W150 and design 22).** 2026-12-27. Asked for by the
+owner: a click on a boundary in View moved the cursor, and a right click on a label switched to Edit.
+
+- **No gesture or key enters Edit but the Edit switch.** A right or double click on a label or landmark in View says "Click Edit to
+  change a label." A new annotation is made and shown in View.
+- **Undo and redo are Edit's:** Ctrl+Z and Ctrl+Y in View say to click Edit.
+- **A click on a boundary leaves the cursor where it is.** Within 4 px of the edge of a label's box, a single click selects nothing.
+  A double or right click there still opens the boundary's two cards, to play in View (W150).
+
+**A view's messages move nothing (W155).** 2026-12-27. Asked for by the owner: the message about a sound that would not play pushed the
+page down and brought up its scroll bar. A view's error and its keys' messages now float under its header, over what is there. An
+error stays until it is replaced or dismissed with its ×; a keys' message still leaves after 6 s.
+
+**In View a label opens to be played (W156, amends W154).** 2026-12-27. A right or double click on a label in View, or Enter or F2 on
+it, opens its Properties read-only: Play, Close, and **Start boundary…** / **End boundary…**, which open the boundary's two cards
+(W150) to play each side and across. A landmark has nothing to play and still says to click Edit.
+
+**Reset sound is always there under WSLg, and it restarts (W157, amends W143).** 2026-12-27. A stuck sound was not always noticed,
+so the button was not offered, and the script's own check could answer that the server was working. The button is in the editing
+toolbar beside Checks (in the header when there is no toolbar), and a press runs the script with `--force`. The page stops what
+plays and drops its playback, before and after. A window that has stopped answering cannot take the press: then run
+`desktop/wslg-audio-reset.sh --force` in a terminal.
