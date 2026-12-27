@@ -1,6 +1,6 @@
 # Building the mxklab desktop app: Windows, macOS and Linux
 
-Plan for building alpha releases of the desktop app (Wails v3.1 shell, embedded SvelteKit SPA, the `xkl-ws`
+Plan for building alpha releases of the desktop app (Wails v3.2 shell, embedded SvelteKit SPA, the `xkl-ws`
 C/C++ DSP service as a sidecar) on GitHub Actions, for testing with stakeholders.
 
 Status: **plan, nothing built yet.** The first draft of this document was generic Wails guidance; this revision
