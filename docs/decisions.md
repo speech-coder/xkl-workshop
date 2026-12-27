@@ -2293,3 +2293,12 @@ and they follow the boundary as it moves (they are read from the lane, as what P
 - **A lock file says who is first, a socket beside it carries the request.** The system drops the lock with the process, so a killed mxklab leaves nothing to clear. The first one writes where the socket is into the folder; a path too long for the system gets a private folder under the temporary one.
 - **A first one that is starting or ending is waited for** (10 s), and then said to be not answering, with the folder.
 - **Raising the window is a request the desktop may decline:** some show only a mark in the task bar.
+
+**View changes nothing, and only the Edit switch leaves it (W154, amends W100, W150 and design 22).** 2026-12-27. Asked for by the
+owner: a click on a boundary in View moved the cursor, and a right click on a label switched to Edit.
+
+- **No gesture or key enters Edit but the Edit switch.** A right or double click on a label or landmark in View says "Click Edit to
+  change a label." A new annotation is made and shown in View.
+- **Undo and redo are Edit's:** Ctrl+Z and Ctrl+Y in View say to click Edit.
+- **A click on a boundary leaves the cursor where it is.** Within 4 px of the edge of a label's box, a single click selects nothing.
+  A double or right click there still opens the boundary's two cards, to play in View (W150).

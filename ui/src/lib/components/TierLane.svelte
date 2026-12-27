@@ -556,12 +556,15 @@
 	onDestroy(cancelLane);
 
 	// Select tool: a click selects; with Shift it takes the run to this label; the click that ends a drag across the lane selects nothing more.
-	function selectClick(e: MouseEvent, iv: Interval) {
+	function selectClick(e: MouseEvent, iv: Interval, box: { clippedLeft: boolean }) {
 		if (draggedAway) {
 			draggedAway = false;
 			return;
 		}
 		if (e.shiftKey && e.detail !== 0 && onExtend) return onExtend(iv);
+		// A click on a boundary is not a click on the label beside it: the cursor stays where it is (W154). A click that
+		// is not a pointer's (Enter or Space) has no place and selects.
+		if (e.detail !== 0 && boundaryAt(e, box) !== null) return;
 		onSelect(iv);
 	}
 
@@ -600,15 +603,28 @@
 	const EDGE_PX = 4;
 
 	/**
+	 * The boundary a pointer is on: the edge of the label's box it is that near to, or null. An edge cut off by the view
+	 * is not one, nor are the signal's own start and end, and a box too narrow to have a middle is all label.
+	 */
+	function boundaryAt(e: MouseEvent, box: { clippedLeft: boolean }): number | null {
+		const el = e.currentTarget as HTMLElement;
+		const r = el.getBoundingClientRect();
+		const fromLeft = e.clientX - r.left;
+		const fromRight = r.right - e.clientX;
+		// inside the box only: an event with no place (a synthetic one, at 0) is on the label
+		if (fromLeft < 0 || fromRight < 0 || Math.min(fromLeft, fromRight) > EDGE_PX || r.width <= 3 * EDGE_PX) return null;
+		const iv = intervals.find((x) => x.id === el.dataset.id);
+		if (!iv) return null;
+		const edge = fromLeft <= fromRight ? (box.clippedLeft ? null : iv.start_sample) : iv.end_sample;
+		return edge === null || edge <= 0 || edge >= timeline.totalSamples ? null : edge;
+	}
+
+	/**
 	 * A double or right click on a label: on the boundary at either edge of its box when it is that near, else on the label. A box too
 	 * narrow to have a middle is the label's, wherever it is clicked: zoom in to open its boundaries.
 	 */
 	function openAt(e: MouseEvent, iv: Interval, clippedLeft: boolean) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const fromLeft = e.clientX - r.left;
-		const fromRight = r.right - e.clientX;
-		// inside the box only: an event with no place (a synthetic one, at 0) is on the label
-		const edge = fromLeft >= 0 && fromRight >= 0 && Math.min(fromLeft, fromRight) <= EDGE_PX && r.width > 3 * EDGE_PX ? (fromLeft <= fromRight ? (clippedLeft ? null : iv.start_sample) : iv.end_sample) : null;
+		const edge = boundaryAt(e, { clippedLeft });
 		if (edge !== null && onBoundaryOpen?.({ sample: edge }) === true) return;
 		onContext?.(iv);
 	}
@@ -692,7 +708,7 @@
 					class:empty={iv.empty !== undefined}
 					data-id={iv.id}
 					style="left: {box.left}px; width: {box.width}px"
-					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : selectClick(e, iv))}
+					onclick={(e) => (onInsertAt ? insertClick(e, iv) : onDeleteClick ? deleteClick(e, iv) : selectClick(e, iv, box))}
 					ondblclick={(e) => !onInsertAt && !onDeleteClick && openAt(e, iv, box.clippedLeft)}
 					oncontextmenu={(e) => {
 						if (!onContext && !onBoundaryOpen) return;

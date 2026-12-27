@@ -104,7 +104,7 @@ describe('the wheel and the click are bound once', () => {
 	it('leaves genuine controls their own click', () => {
 		// TierLane's intervals are buttons and keep seeking to the boundary
 		// they name; the stack handler skips anything inside a control.
-		expect(read('TierLane.svelte')).toMatch(/onclick=\{[^}]*selectClick\(e, iv\)/); // the behaviour is in TierLane.svelte.test.ts
+		expect(read('TierLane.svelte')).toMatch(/onclick=\{[^}]*selectClick\(e, iv, box\)/); // the behaviour is in TierLane.svelte.test.ts
 		expect(logic).toContain("closest('button, a, input, select, textarea')");
 	});
 });

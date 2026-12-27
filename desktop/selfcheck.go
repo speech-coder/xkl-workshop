@@ -426,10 +426,12 @@ const selfCheckScript = `
       await wait(2500);
       window.fetch = realFetch;
     }
-    // A double-click on a label does what a right click does: it enters Edit mode and opens the label's Properties (the one editor), in a
+    // A double-click on a label does what a right click does: in Edit mode it opens the label's Properties (the one editor), in a
     // dialog with the label in it. Cancel puts it away, and View mode is back for what follows.
     const sppOf = () => parseFloat((document.querySelector('header .meta').textContent.match(/([\d.]+) samples\/px/) || [])[1]);
     const lab = document.querySelectorAll('.interval')[2];
+    toggleMode();
+    await new Promise(r => setTimeout(r, 300));
     lab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await new Promise(r => setTimeout(r, 600));
     {
@@ -591,10 +593,14 @@ const selfCheckScript = `
         q('form.new-annotation button[type=submit]').click();
         await until('na_made', () => !!q('.tier[data-tier=words]'), 10000);
         await sleep2(600);
+        // made and shown in View: only the Edit switch leaves it (W154)
+        const madeInView = !isEditing();
+        toggleMode();
+        await sleep2(400);
         res.na_interval_lanes = Array.from(document.querySelectorAll('.tier[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
         res.na_point_lanes = Array.from(document.querySelectorAll('.pointlane[data-tier]')).map(e => e.getAttribute('data-tier')).join(',');
         res.na_panel_gone = !q('form.new-annotation');
-        res.na_editing = isEditing() && /Lane\s+words/.test(stat());
+        res.na_editing = madeInView && isEditing() && /Lane\s+words/.test(stat());
         res.na_counts = [document.querySelectorAll('.tier[data-tier=words] button.interval').length, document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length, document.querySelectorAll('.tier[data-tier="LEXI phoneme"] button.interval.empty').length].join(',');
         res.na_one_stretch = document.querySelectorAll('.tier[data-tier=words] button.interval').length === 1 && document.querySelectorAll('.tier[data-tier=words] button.interval.empty').length === 1;
         // A span dragged on the waveform opens the Annotate dialog (design 17), here on the one empty stretch of words: OK makes the interval, a span
@@ -2463,7 +2469,7 @@ const selfCheckScript = `
         }
         key('B'); key('B'); key('B'); await sleep(400); // the cursor back where it was
       }
-      // A right click on an interval changes its label, from View mode too (it switches to Edit mode), with the cursor where it was; the
+      // A right click on an interval changes its label in Edit mode, with the cursor where it was; in View it changes nothing and stays View. The
       // browser's own menu is kept away on the page, and left alone in a field and for Shift.
       {
         const q = (sel) => document.querySelector(sel);
@@ -2474,6 +2480,12 @@ const selfCheckScript = `
         if (isEditing()) toggleMode();
         await sleep(300);
         const c0 = cursorAt();
+        const inView = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        ivl.dispatchEvent(inView);
+        await sleep(300);
+        res.rc_view = inView.defaultPrevented && !isEditing() && !dlgLabel() && cursorAt() === c0;
+        toggleMode();
+        await sleep(300);
         const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
         ivl.dispatchEvent(ev);
         await until('rc_popup', () => !!dlgLabel(), 3000);

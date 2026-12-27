@@ -426,20 +426,13 @@ export class ViewController implements CardLike {
 	};
 
 	/**
-	 * Edit mode, for what needs it. A right click on a label says what is wanted, so it is entered if it is not on, unless the annotation
-	 * cannot be edited (then the reason is said).
+	 * Nothing in View changes the annotation, and nothing but the Edit switch leaves View (W154). False, with the hint
+	 * that says where to go, when the annotation is not being edited.
 	 */
-	openForEditing = (lane?: number): boolean => {
+	private editingOr = (what: string): boolean => {
 		if (this.editMode) return true;
-		if (this.setReadOnly) {
-			this.saveNote = { text: `Cannot edit: ${this.setReadOnly}.`, failed: false };
-			return false;
-		}
-		// the lane of the item opened is chosen in View first, as a click on it would (W139), so Edit records it as the lane looked at
-		// and leaving Edit comes back to it (Copilot's review of #201)
-		if (lane !== undefined) this.chooseViewLane(lane);
-		this.setEditMode(true);
-		return this.editMode;
+		this.saveNote = { text: this.setReadOnly ? `Cannot edit: ${this.setReadOnly}.` : `Click Edit to ${what}.`, failed: false };
+		return false;
 	};
 
 	/** Enter or F2 on a focused label: it is the selection and is edited, unless a run is selected (the editor is for one label). */
@@ -453,7 +446,7 @@ export class ViewController implements CardLike {
 
 	/** A right click inside an interval: its label in the popup. The cursor stays where it is, as it does for F2. */
 	labelIntervalByMouse = (tier: (ViewController['labelTiers'])[number], iv: { id: string; start_sample: number; end_sample: number }) => {
-		if (this.saving || !this.openForEditing(tier.item)) return;
+		if (this.saving || !this.editingOr('change a label')) return;
 		this.lookAt(tier.name, tier.item);
 		this.intervalEnd = { start: iv.start_sample, end: iv.end_sample };
 		this.selectedRef = { item: tier.item, id: iv.id };
@@ -549,7 +542,7 @@ export class ViewController implements CardLike {
 
 	/** A right click on a landmark: its label in the popup, the cursor where it was. */
 	labelLandmarkByMouse = (tier: (ViewController['pointTiers'])[number], sample: number) => {
-		if (this.saving || !this.openForEditing(tier.item)) return;
+		if (this.saving || !this.editingOr('change a label')) return;
 		this.lookAt(tier.name, tier.item);
 		this.selectLandmark(tier, sample);
 		this.intervalEnd = null;
@@ -1285,7 +1278,7 @@ export class ViewController implements CardLike {
 	};
 
 	undoLabel = (redo: boolean) => {
-		if (this.saving) return;
+		if (this.saving || !this.editingOr(redo ? 'redo' : 'undo')) return;
 		this.runTo = null; // undo hands back an earlier set of edits, whose labels were numbered otherwise
 		this.edits = redo ? redoEdit(this.edits) : undoEdit(this.edits);
 	};
@@ -1606,8 +1599,7 @@ export class ViewController implements CardLike {
 				const at = sets.findIndex((x) => x.source === made.source);
 				this.tierSetIndex = at >= 0 ? at : defaultSetIndex(sets);
 				this.tiersLoaded = true;
-				this.saveNote = { text: `Made ${made.source}. Each interval lane has one empty interval to cut and label.`, failed: false };
-				this.setEditMode(true);
+				this.saveNote = { text: `Made ${made.source}. Each interval lane has one empty interval: click Edit to cut and label it.`, failed: false };
 			} catch (e) {
 				// made, but not read back: say so, and offer to read again (the form would only meet "that name exists")
 				this.tiersLoaded = false;
