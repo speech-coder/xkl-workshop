@@ -2302,3 +2302,7 @@ owner: a click on a boundary in View moved the cursor, and a right click on a la
 - **Undo and redo are Edit's:** Ctrl+Z and Ctrl+Y in View say to click Edit.
 - **A click on a boundary leaves the cursor where it is.** Within 4 px of the edge of a label's box, a single click selects nothing.
   A double or right click there still opens the boundary's two cards, to play in View (W150).
+
+**A view's messages move nothing (W155).** 2026-12-27. Asked for by the owner: the message about a sound that would not play pushed the
+page down and brought up its scroll bar. A view's error and its keys' messages now float under its header, over what is there. An
+error stays until it is replaced or dismissed with its ×; a keys' message still leaves after 6 s.

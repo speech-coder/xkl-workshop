@@ -387,7 +387,11 @@ const selfCheckScript = `
       res.tracks_none_asked = asked.slice();
       res.tracks_none_cursor_moved = /2050|2\.05/.test((document.querySelector('.timelane .value') || {}).textContent || '');
       // A key for a hidden track says so.
+      const laneTop = () => document.querySelector('.workspace').getBoundingClientRect().top;
+      const topBefore = laneTop();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true, cancelable: true })); await wait(300);
+      // the message floats: the lanes are where they were
+      res.tracks_key_note_floats = !!document.querySelector('.notices [data-key-message]') && Math.abs(laneTop() - topBefore) < 0.5;
       res.tracks_key_note = (document.querySelector('[data-key-message]') || {}).textContent || null;
       // Another recording with every track hidden asks only for what it is (the manifest, as the 10 ms of energy), and
       // showing a track there asks for it then, once: the slice for the instant the cursor is on, the F0 contour, the energy.

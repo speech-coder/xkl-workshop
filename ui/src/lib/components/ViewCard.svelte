@@ -188,20 +188,23 @@
 		{/if}
 	</header>
 
-	{#if view.error}<p class="error" role="alert">
-			{view.error}{#if carriesAudioHint(view.error)}{@const shown = view.error}<SoundReset
-					onReset={(text, ok) => {
-						// A good reset is news, not an error: it goes where the keys' messages go; a failed one takes the red message's place.
-						// Only the message it was pressed on is replaced: one that came meanwhile (a failed save) stays, and the answer passes.
-						if (ok || view.error !== shown) {
-							if (view.error === shown) view.error = null;
-							view.sayKey(text);
-						} else view.error = text;
-					}}
-				/>{/if}
-		</p>{/if}
+	<!-- What is said for a while floats over what is below the header: nothing on the page moves for it. -->
+	<div class="notices">
+		{#if view.error}<p class="error" role="alert">
+				{view.error}{#if carriesAudioHint(view.error)}{@const shown = view.error}<SoundReset
+						onReset={(text, ok) => {
+							// A good reset is news, not an error: it goes where the keys' messages go; a failed one takes the red message's place.
+							// Only the message it was pressed on is replaced: one that came meanwhile (a failed save) stays, and the answer passes.
+							if (ok || view.error !== shown) {
+								if (view.error === shown) view.error = null;
+								view.sayKey(text);
+							} else view.error = text;
+						}}
+					/>{/if}<button class="xk-button xk-small dismiss" type="button" aria-label="Dismiss this message" title="Dismiss" onclick={() => (view.error = null)}>×</button>
+			</p>{/if}
+		{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
+	</div>
 	{#if view.missing}<p class="hint problem" role="note">The recording {view.missing} is not in the folder any more. Choose another from the list; this view keeps its place until you do.</p>{/if}
-	{#if view.keyMessage}<p class="hint" role="status" data-key-message>{view.keyMessage}</p>{/if}
 
 	{#if view.selected}
 		<!-- One wheel handler for the whole stack: every lane shows the same
@@ -986,7 +989,8 @@
 		.card :global(.name button),
 		.card :global(.name input),
 		.card :global(.name label),
-		.card :global(p.hint) {
+		.card :global(p.hint),
+		.notices .dismiss {
 			display: none !important;
 		}
 		/* the recording's name, as text rather than a control */
@@ -1050,6 +1054,26 @@
 	.error {
 		color: var(--danger);
 		font-size: 0.85rem;
+	}
+	/* A line of no height under the header (its negative margin takes back the card's gap): the messages hang from it. */
+	.notices {
+		position: relative;
+		z-index: 20;
+		height: 0;
+		margin-top: -0.75rem;
+	}
+	.notices > p {
+		width: fit-content;
+		max-width: 100%;
+		margin: 0 0 0.25rem;
+		padding: 0.4rem 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		background: var(--surface);
+		box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+	}
+	.notices .dismiss {
+		margin-left: 0.75rem;
 	}
 	/* Two columns above the breakpoint, one below it. minmax(0, …) rather
 	   than a bare fraction: without it a canvas refuses to shrink past its

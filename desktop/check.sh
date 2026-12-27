@@ -228,7 +228,7 @@ checks = [
   ("...an arrow key while the menu is open is the menu's, and does not move the cursor", d.get("tracks_menu_keeps_keys") is True),
   ("Waveform only draws no other lane, and the page is one column", d.get("tracks_none_lanes") == [] and d.get("tracks_none_single_column") is True),
   ("...and moving the cursor then asks the service for nothing (no slice, no analysis), though the cursor moves", d.get("tracks_none_asked") == [] and d.get("tracks_none_cursor_moved") is True),
-  ("...a key for a track that is hidden (u, the spectrogram's window) says so, naming the track", "spectrogram track, which is hidden" in (d.get("tracks_key_note") or "")),
+  ("...a key for a track that is hidden (u, the spectrogram's window) says so, naming the track, in a message that floats: nothing below it moves", d.get("tracks_key_note_floats") is True and "spectrogram track, which is hidden" in (d.get("tracks_key_note") or "")),
   ("another recording with every track hidden asks the service only for its manifest (10 ms of energy), nothing else", d.get("tracks_switch_asked") == ["energy@manifest"]),
   ("showing the slice asks for the slice at the cursor and for nothing else; showing the pitch asks for the F0 contour only; the energy, the whole energy contour only", bool(d.get("tracks_slice_on_asked")) and all(x == "slice" for x in d.get("tracks_slice_on_asked")) and d.get("tracks_f0_on_asked") == ["f0"] and d.get("tracks_energy_on_asked") == ["energy"] and d.get("tracks_some_lanes") == ["energy", "f0", "slice"]),
   ("hiding a track and showing it again asks for nothing: what was had is kept", d.get("tracks_f0_toggled_asked") == []),
