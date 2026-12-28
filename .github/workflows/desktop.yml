@@ -76,7 +76,7 @@ jobs:
             codesign --verify --deep --strict mxklab/mxklab.app
             app=mxklab/mxklab.app/Contents/MacOS/mxklab
           else
-            unzip -q "$zip"
+            7z x -bso0 "$zip"
             app=mxklab/mxklab.exe
           fi
           "./$app" -version
