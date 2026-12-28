@@ -91,6 +91,18 @@ func TestTIMIT(t *testing.T) {
 	}
 }
 
+// A label of no length inside another must not make a tier of its own.
+func TestTIMITNoLengthInsideAnother(t *testing.T) {
+	f, notes, err := read(t, map[string]string{"rec.phn": "0 1000 a\n100 100 q\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, f, "phones: 0-1=a")
+	if said := strings.Join(notes, " "); !strings.Contains(said, `"q"`) || strings.Contains(said, "overlap") {
+		t.Errorf("notes %q", notes)
+	}
+}
+
 func TestBuckeye(t *testing.T) {
 	const head = "signal s\ncolor 121\n#\n"
 	f, notes, err := read(t, map[string]string{

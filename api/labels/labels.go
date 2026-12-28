@@ -131,6 +131,12 @@ func (g *grid) sample(name string, t float64) (int64, error) {
 	return g.frames, nil
 }
 
+func (g *grid) noteLeftOut(tier string, labels []string) {
+	if len(labels) > 0 {
+		g.note("%s: %d label(s) of no length are left out: %s.", tier, len(labels), strings.Join(labels[:min(len(labels), 5)], ", "))
+	}
+}
+
 // tier adds an interval tier covering the whole audio: time that no label covers is an interval with no label.
 func (g *grid) tier(name string, ivs []tiers.Interval) error {
 	var out []tiers.Interval
@@ -164,9 +170,7 @@ func (g *grid) tier(name string, ivs []tiers.Interval) error {
 	if at < g.frames {
 		add(at, g.frames, "")
 	}
-	if len(dropped) > 0 {
-		g.note("%s: %d label(s) of no length are left out: %s.", name, len(dropped), strings.Join(dropped[:min(len(dropped), 5)], ", "))
-	}
+	g.noteLeftOut(name, dropped)
 	g.items++
 	g.file.Tiers = append(g.file.Tiers, tiers.Tier{Item: g.items, Name: name, Intervals: out})
 	return nil
@@ -197,6 +201,16 @@ func (g *grid) timit(files map[string]string) error {
 			}
 			ivs = append(ivs, tiers.Interval{T0: float64(a) / g.rate, T1: float64(b) / g.rate, Text: strings.TrimSpace(label)})
 		}
+		// Before the overlaps are sorted out: a label of no length inside another would get a tier of its own.
+		var none []string
+		ivs = slices.DeleteFunc(ivs, func(iv tiers.Interval) bool {
+			if iv.T0 < iv.T1 {
+				return false
+			}
+			none = append(none, fmt.Sprintf("%q at %g s", iv.Text, iv.T0))
+			return true
+		})
+		g.noteLeftOut(f.name, none)
 		// An interval tier cannot overlap, and TIMIT's words do where speech runs together: each overlapping one
 		// goes to a further tier, and no time is changed.
 		lanes := layers(ivs)

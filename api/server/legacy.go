@@ -76,7 +76,9 @@ func importLegacy(l legacy, rel string, info wavinfo.Info, infoErr error) (*docu
 		return nil, err.Error()
 	}
 	if l.set != nil && (len(notes) > 0 || d.Notes != "") {
-		d.Notes = "Imported from " + l.name + ". " + strings.Join(notes, " ")
+		// Import words its own remarks as a TextGrid's: keep them, under the files they came from.
+		notes = append(notes, strings.TrimPrefix(d.Notes, "Imported from a TextGrid. "))
+		d.Notes = strings.TrimSpace("Imported from " + l.name + ". " + strings.Join(notes, " "))
 	}
 	return d, ""
 }
