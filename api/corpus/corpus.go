@@ -158,11 +158,16 @@ func (c *Corpus) Resolve(id string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("no such item %q: %w", id, err)
 	}
-	rel, err := filepath.Rel(c.root, resolved)
+	// The root's own links are followed too, or a corpus reached through one is refused whole.
+	realRoot, err := filepath.EvalSymlinks(c.root)
+	if err != nil {
+		return "", fmt.Errorf("the corpus %s: %w", c.root, err)
+	}
+	rel, err := filepath.Rel(realRoot, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("item %q resolves outside the corpus", id)
 	}
-	return resolved, nil
+	return filepath.Join(c.root, rel), nil // under Root(), as List gives it
 }
 
 // Sha256 of a file, for cache keys and provenance.

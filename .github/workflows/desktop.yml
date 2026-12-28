@@ -1,0 +1,122 @@
+# The desktop app for Windows and both Macs: built, packaged with the xkl-ws release named in
+# desktop/packaging/xkl-ws.version, and checked from the package (it starts that xkl-ws and asks it
+# for one analysis; no window). A version tag publishes the packages, once the owner approves.
+name: Desktop
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-2025 }
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x64, os: macos-15-intel }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: desktop/go.sum
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: ui/package.json
+
+      - name: Build the page
+        run: |
+          (cd ui && bun install --frozen-lockfile && bun run build)
+          find desktop/web -mindepth 1 ! -name .gitkeep -delete
+          cp -r ui/build/. desktop/web/
+
+      - name: Build the app
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA:0:7}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          flags="-X main.version=$version"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CGO_ENABLED=0
+            flags="-H windowsgui $flags"   # no console window
+          fi
+          cd desktop && go build -tags desktop,production -ldflags "$flags" -o "$RUNNER_TEMP/mxklab-bin" .
+
+      - name: Package
+        run: |
+          python="$(command -v python3 || command -v python)"
+          "$python" scripts/package-desktop.py --name ${{ matrix.name }} --version "$VERSION" \
+            --binary "$RUNNER_TEMP/mxklab-bin"
+
+      # From the package, as a person gets it: this is what shows the app finds its xkl-ws.
+      - name: Check the package
+        run: |
+          zip="$PWD/dist/mxklab-$VERSION-${{ matrix.name }}.zip"
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -x -k "$zip" .
+            codesign --verify --deep --strict mxklab/mxklab.app
+            app=mxklab/mxklab.app/Contents/MacOS/mxklab
+          else
+            7z x -bso0 "$zip"
+            app=mxklab/mxklab.exe
+          fi
+          "./$app" -version
+          "./$app" -check-headless
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mxklab-${{ matrix.name }}
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    if: github.repository == 'speech-coder/xkl-workshop' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mxklab-*
+          path: dist
+          merge-multiple: true
+
+      # The packages hold libsoxr (LGPL, inside xkl-ws), so its source is offered beside them.
+      - name: Add the libsoxr source
+        run: |
+          ws="$(cat desktop/packaging/xkl-ws.version)"
+          curl -fsSL --retry 3 -o dist/libsoxr-source.tar.gz \
+            "https://github.com/speech-coder/xkl-ws/releases/download/$ws/libsoxr-source.tar.gz"
+          grep ' libsoxr-source.tar.gz$' desktop/packaging/xkl-ws.sha256 | (cd dist && sha256sum -c -)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum * > ../SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* SHA256SUMS --verify-tag --prerelease \
+            --title "mxklab $GITHUB_REF_NAME (early release)" --notes-file docs/install.md

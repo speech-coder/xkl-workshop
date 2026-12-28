@@ -177,3 +177,30 @@ func TestADottedRecordingsDocumentIsNotItsNeighbours(t *testing.T) {
 		t.Errorf("has_tiers: %v", got)
 	}
 }
+
+// A corpus is often reached through a link: macOS puts temporary folders under /var, a link to
+// /private/var. What Resolve gives back stays under the root as it was named.
+func TestResolveWorksWhenTheRootIsReachedThroughASymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privilege on Windows")
+	}
+	_, root := newCorpus(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(root), link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	named := filepath.Join(link, filepath.Base(root))
+	c, err := Open(named)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"utt001", "sub/utt003"} {
+		got, err := c.Resolve(id)
+		if err != nil {
+			t.Fatalf("Resolve(%q): %v", id, err)
+		}
+		if want := filepath.Join(named, filepath.FromSlash(id)+".wav"); got != want {
+			t.Errorf("Resolve(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
