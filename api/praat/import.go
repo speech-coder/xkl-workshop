@@ -32,6 +32,9 @@ const maxNotesKept = 10
 
 func (r *Report) note(format string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(format, a...)) }
 
+// NotesPrefix begins the notes Import writes. Who imports another format through it takes this off and says their own.
+const NotesPrefix = "Imported from a TextGrid. "
+
 // Import makes the document of a parsed TextGrid, for the recording `rec` (name, the audio's sample rate and its
 // length in samples) under the variant label `label`. Times are rounded to the nearest sample.
 //
@@ -96,7 +99,7 @@ func Import(tg *tiers.File, rec document.Recording, label string) (*document.Doc
 	if len(rep.Notes) > 0 {
 		// the document carries the first few: a badly aligned tier can have thousands, and the Report has them all
 		shown := rep.Notes[:min(len(rep.Notes), maxNotesKept)]
-		d.Notes = "Imported from a TextGrid. " + strings.Join(shown, " ")
+		d.Notes = NotesPrefix + strings.Join(shown, " ")
 		if more := len(rep.Notes) - len(shown); more > 0 {
 			d.Notes += fmt.Sprintf(" (and %d more)", more)
 		}
