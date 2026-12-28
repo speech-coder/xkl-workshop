@@ -54,3 +54,13 @@ two are -44 and -46 dB, which is not speech and silence.
 - A ten-minute recording opens, but at full zoom its 3,389 phone labels overlap into a block: the page does not
   thin labels out at low zoom.
 - Not opened in Praat.
+
+## In the app
+
+The app reads TIMIT and Buckeye label files itself (`api/labels`), by the same rules, so nothing needs converting
+first: keep `<name>.phn`, `.wrd` (and `.txt`) or `<name>.words`, `.phones` (and `.log`) beside `<name>.wav`. They are
+imported the first time the recording is opened, as the annotation `timit` or `buckeye`, and left as they are.
+Unlike the script, the app holds a label that ends under 10 ms after the audio at its end, and leaves out a label of
+no length, noting it in the annotation.
+
+The `.wav` must be a RIFF file. The `.WAV` files of TIMIT's original distribution are NIST SPHERE, which is not read.

@@ -35,6 +35,19 @@ If macOS still refuses, run this in Terminal, then open the app again:
 
 Recordings and annotations are kept on your computer, in your user folder. Nothing is uploaded.
 
+## Annotations
+
+mxklab reads annotations kept in the same folder as the recording, with the same name before the extension:
+
+| Corpus | Files beside `name.wav` |
+|---|---|
+| Praat (LaMIT) | `name.TextGrid`, or `name_something.TextGrid` |
+| TIMIT | `name.phn` and `name.wrd` (and `name.txt`) |
+| Buckeye | `name.words` and `name.phones` (and `name.log`) |
+
+They are imported when you first open the recording, into a `.annot.json` file beside it. The originals are not
+changed. For LaMIT, open each speaker's `Audio_and_labels` folder.
+
 ## Feedback
 
 Please report problems and suggestions at https://github.com/speech-coder/xkl-workshop/issues, with the

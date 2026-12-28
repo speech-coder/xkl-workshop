@@ -12,7 +12,6 @@ import (
 	"github.com/speech-coder/xkl-workshop/api/annotation"
 	"github.com/speech-coder/xkl-workshop/api/document"
 	"github.com/speech-coder/xkl-workshop/api/object"
-	"github.com/speech-coder/xkl-workshop/api/praat"
 	"github.com/speech-coder/xkl-workshop/api/settings"
 	"github.com/speech-coder/xkl-workshop/api/wavinfo"
 )
@@ -220,15 +219,19 @@ func (s *Server) createAnnotation(w http.ResponseWriter, r *http.Request) {
 	}
 	// A TextGrid of this recording that has not been imported yet would take this variant's name when it is: the
 	// document made now would hide it, and nothing would say so. Open the recording first, or give another variant.
-	tgs, err := sidecars(wav)
+	found, err := legacyAnnotations(wav)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cannot scan for annotations", err.Error())
 		return
 	}
-	for _, tg := range tgs {
-		if k, _ := document.Key(rel, praat.VariantLabel(wav, tg)); k == key {
-			writeError(w, http.StatusConflict, "a TextGrid would be that variant",
-				filepath.Base(tg)+" has not been opened yet and would be imported as that variant: open the recording first, or give another variant")
+	for _, l := range found {
+		if k, _ := document.Key(rel, l.label); k == key {
+			what := "a TextGrid would be that variant"
+			if l.set != nil {
+				what = "label files would be that variant"
+			}
+			writeError(w, http.StatusConflict, what,
+				l.name+" has not been opened yet and would be imported as that variant: open the recording first, or give another variant")
 			return
 		}
 	}

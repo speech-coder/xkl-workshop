@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/speech-coder/xkl-workshop/api/document"
+	"github.com/speech-coder/xkl-workshop/api/labels"
 	"github.com/speech-coder/xkl-workshop/api/praat"
 )
 
@@ -109,6 +110,9 @@ func (c *Corpus) List() ([]Item, error) {
 // file names in the recording's folder, read once for the whole folder.
 func hasAnnotation(audio string, siblings []string) bool {
 	name := strings.TrimSuffix(filepath.Base(audio), filepath.Ext(audio))
+	if len(labels.Detect(audio, siblings)) > 0 { // TIMIT's or Buckeye's own label files
+		return true
+	}
 	for _, f := range siblings {
 		switch {
 		case f == name+".tiers.json": // the sidecar of the first design (W8), still counted
