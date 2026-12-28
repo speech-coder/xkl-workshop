@@ -38,7 +38,7 @@ F11 key press** (WSLg does not deliver synthetic X key events to the window, so 
 
 - `main.go` is the shell. `ui.go` serves the built SPA (a file as itself, any other path as `index.html`).
   `sidecar/` starts and stops `xkl-ws` (found by `sidecar.Find`: `$WS_DIR` if set, else `xkl-ws/` beside the executable, inside a macOS bundle `Contents/Resources/xkl-ws/`, else the checkout at `~/xkl-ws/build/`) and ends it with the shell,
-  even on `kill -9` (Linux). `spike/` is the earlier experiment (below); `-tags desktop` leaves the cloud
+  even on `kill -9` (parent-death signal on Linux, job object on Windows, a watcher shell on macOS). `spike/` is the earlier experiment (below); `-tags desktop` leaves the cloud
   identity out; `-tags purego` is Wails' library-loading Linux backend. A window needs a display (WSLg works).
 - **Audio.** WebKitGTK will not play `<audio>` from the shell's own scheme (below), so the SPA fetches the bytes
   into a `blob:` URL on the first play wherever the page is not served over http(s)
@@ -154,3 +154,14 @@ keeps one instance per data folder with its own lock (`instance.go`), not with W
 - Audio **playback sound**: the elements were muted, and WSLg's audio path was not heard. Playback, seek and `currentTime` advancing were observed, not output.
 - Long recordings through the blob workaround (memory, time to first sound).
 - The real SPA in the window (the spike serves its own page), keychain, signing, packaging, CI.
+
+## The Windows icon
+
+`rsrc_windows_amd64.syso` puts `packaging/mxklab.png` in the `.exe` (resource 3, which Wails looks
+for). `go build` links it by its name. After changing the picture, remake it in `desktop/`:
+
+```sh
+go run github.com/tc-hib/go-winres@v0.3.3 make --in packaging/winres/winres.json --arch amd64 --out rsrc
+```
+
+macOS builds its icon from the same picture while packaging (`scripts/package-desktop.py`).
