@@ -6,17 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/speech-coder/xkl-workshop/api/annotation"
 	"github.com/speech-coder/xkl-workshop/api/document"
 	"github.com/speech-coder/xkl-workshop/api/object"
-	"github.com/speech-coder/xkl-workshop/api/praat"
-	"github.com/speech-coder/xkl-workshop/api/tiers"
 	"github.com/speech-coder/xkl-workshop/api/wavinfo"
 )
 
@@ -196,20 +192,19 @@ func (s *Server) annotationsOf(ctx context.Context, ds *document.Store, wav, rel
 	var skips []skipped
 	var memory []tierSet // read-only annotations that are not stored
 
-	tgs, err := sidecars(wav)
+	found, err := legacyAnnotations(wav)
 	if err != nil {
 		return nil, nil, err
 	}
 	var info wavinfo.Info
 	var infoErr error
-	if len(tgs) > 0 {
+	if len(found) > 0 {
 		info, infoErr = wavinfo.Read(wav)
 	}
 	imported := false
-	claimed := map[string]string{} // the key a TextGrid of this pass took, and which: two can have the same variant name
-	for _, tg := range tgs {
-		name := filepath.Base(tg)
-		label := praat.VariantLabel(wav, tg)
+	claimed := map[string]string{} // the key a file of this pass took, and which: two can have the same variant name
+	for _, l := range found {
+		name, label := l.name, l.label
 		key, err := document.Key(rel, label)
 		if err != nil {
 			skips = append(skips, skipped{name, err.Error()})
@@ -233,7 +228,7 @@ func (s *Server) annotationsOf(ctx context.Context, ds *document.Store, wav, rel
 		}
 		taken[key] = true
 		claimed[key] = name
-		d, why := importTextGrid(wav, tg, rel, label, info, infoErr)
+		d, why := importLegacy(l, rel, info, infoErr)
 		if why != "" {
 			skips = append(skips, skipped{name, why})
 			continue
@@ -272,29 +267,6 @@ func (s *Server) annotationsOf(ctx context.Context, ds *document.Store, wav, rel
 	sets = append(sets, memory...)
 	sort.SliceStable(sets, func(i, j int) bool { return sets[i].Source < sets[j].Source })
 	return sets, skips, nil
-}
-
-// importTextGrid makes the document of one TextGrid beside the recording, or says why it cannot: the audio's rate and
-// length are needed, and the TextGrid must be one Import accepts.
-func importTextGrid(wav, tg, rel, label string, info wavinfo.Info, infoErr error) (*document.Document, string) {
-	if infoErr != nil {
-		return nil, "the recording's sample rate is not known here (" + infoErr.Error() + ")"
-	}
-	f, err := os.Open(tg)
-	if err != nil {
-		return nil, err.Error()
-	}
-	parsed, err := tiers.Parse(f)
-	f.Close()
-	if err != nil {
-		return nil, err.Error()
-	}
-	rec := document.Recording{Name: strings.TrimSuffix(path.Base(rel), path.Ext(rel)), SampleRate: info.SampleRate, TotalSamples: info.Frames}
-	d, _, err := praat.Import(parsed, rec, label)
-	if err != nil {
-		return nil, err.Error()
-	}
-	return d, ""
 }
 
 // rulesFor is the schema's rules for the recording's lanes, or why they did not load (annotation.Load).
