@@ -2,7 +2,11 @@
 
 package sidecar
 
-// start is cmd.Start. Nothing ties the child to this process here: a hard kill of the shell
-// leaves it running (macOS has no parent-death signal; it needs the child to watch its parent,
-// or a launcher). Not done.
-func (s *Sidecar) start() error { return s.cmd.Start() }
+// start is cmd.Start with a watcher that ends the child when this process dies: macOS has no
+// parent-death signal (proc_unix.go, tieToParent).
+func (s *Sidecar) start() error {
+	if err := tieToParent(s.cmd); err != nil {
+		return err
+	}
+	return s.cmd.Start()
+}

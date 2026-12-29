@@ -50,7 +50,7 @@ func (s *Sidecar) Output() string {
 // on Unix, a job object on Windows), from its own folder (it reads config/config.yaml relative
 // to the working directory). It is tied to this process: if the shell dies without stopping it
 // (a crash, kill -9), the operating system ends it too, where that can be arranged (Linux's
-// parent-death signal in start_linux.go, a job object on Windows; macOS has nothing yet).
+// parent-death signal in start_linux.go, a job object on Windows, a watcher on macOS).
 func launch(dir, bin string, args ...string) (*Sidecar, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
